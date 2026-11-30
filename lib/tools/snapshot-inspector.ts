@@ -1,3 +1,5 @@
+import { LocaleType } from '@univerjs/core'
+
 export type SnapshotKind = 'sheets' | 'docs' | 'slides' | 'boards' | 'bases' | 'pdfs' | 'unknown'
 export interface ISnapshotIssue {
   code:
@@ -29,7 +31,7 @@ export const SNAPSHOT_SAMPLES = {
     id: 'sample-workbook',
     name: 'Snapshot example',
     appVersion: '1.0.0-rc.0',
-    locale: 'enUS',
+    locale: LocaleType.EN_US,
     sheetOrder: ['sheet-1'],
     styles: { heading: { bl: 1, bg: { rgb: '#E8EEFF' } } },
     sheets: {

@@ -12,15 +12,15 @@ SDK 内置 **[19 个界面语言与地区选项](#supported-locales)** 和 **7 �
 
 `ThemeService` 将完整色板与深色模式状态分开保存，变化分别通过 `currentTheme$` 和 `darkMode$` 发布。界面将色板展开为 `--univer-*` CSS 变量，并响应 `univer-dark` 类；渲染器订阅同一个服务，将受影响的组件标记为需要重绘。Canvas 的颜色服务负责解析 Token、为深色显示映射颜色，并缓存结果。
 
-本章的配置和示例以 `@univerjs/*`、`@univerjs-pro/*` **1.2.0** 为准。应用中各 SDK 依赖的版本应保持一致。
+应用中的 `@univerjs/*` 和 `@univerjs-pro/*` 包应使用一致的版本。
 
 | 配置 | 可选值与范围 | 运行时 API |
 | --- | --- | --- |
 | `theme` | 7 套内置色板，或完整的自定义 `Theme`。 | `setTheme()` |
 | `darkMode` | `true` / `false`，默认 `false`；与色板相互独立。 | `toggleDarkMode()` |
-| `locale` | 19 个内置 `LocaleType` 值；需先加载对应资源。 | `setLocale()` |
+| `locale` | 界面语言。建议使用对应的 `LocaleType` 枚举值。 | `setLocale()` |
 | `locales` | 按语言标识合并的产品、功能插件和应用翻译资源。 | `loadLocales()` |
-| `region` | 同一组 `LocaleType` 值；未显式设置时跟随界面语言。 | `setRegion()` |
+| `region` | 例如 `LocaleType.DE_DE`。默认跟随界面语言。 | `setRegion()` |
 | `direction` | `ltr` / `rtl`，默认 `ltr`；仅影响菜单等界面 UI，Canvas 内容区尚不支持 RTL。 | `setDirection()` |
 
 <Mermaid chart={"flowchart LR\nA[\"应用 / Facade\"] --> B[\"ThemeService<br/>主题 + 深色模式状态\"]\nB --> C[\"UI<br/>CSS 变量与深色模式类\"]\nB --> D[\"渲染器<br/>标记重绘与颜色映射\"]\nC --> E[\"六个产品与自定义扩展\"]\nD --> E"} />
@@ -254,9 +254,7 @@ Sheet、Doc、Slide、Relational Table、Canvases 和 PDF 均使用共享的主�
 | فارسی | `fa-IR` | `LocaleType.FA_IR` |
 | العربية | `ar-SA` | `LocaleType.AR_SA` |
 
-**跨产品的国际化资源：** 以当前 1.2.0 的源码为例，Web SDK 和 Pro 编辑器中的 **92 个模块**提供了 **1,751 个语言入口文件**，覆盖公共 UI、各产品编辑器，以及公式、数字格式、评论等功能。资源由各模块独立维护和发布，应用按启用的功能和目标语言组合资源。
-
-该数字统计的是两套源码中 `packages/*/src/locale` 下的语言入口 `.ts` 文件，不包含测试和生成目录。这并不表示每个模块都完整覆盖 19 个选项。部分模块还包含额外的语言，公共的内置选项以 [`LocaleType`](/reference/enums/locale-type) 为准。
+各插件分别提供语言包，应用可按启用的插件和需要的界面语言加载。部分插件还提供 [`LocaleType`](/reference/enums/locale-type) 内置选项之外的语言。
 
 ## 语言资源按插件组合，按需加载与切换 [#locales]
 
@@ -264,7 +262,7 @@ Sheet、Doc、Slide、Relational Table、Canvases 和 PDF 均使用共享的主�
 
 <Mermaid chart={"flowchart LR\nA[\"产品 / 功能 / 业务语言包\"] --> B[\"mergeLocales / loadLocales\"] --> C[\"LocaleService<br/>按命名空间查找\"] --> D[\"菜单、提示与插件文字\"]"} />
 
-下面的示例为前文介绍的 Sheet 实例添加中文资源，将界面切换为中文，并显式保留德国的地区习惯。`LocaleType.ZH_CN` 的值为 `zhCN`，`zh-CN` 则是语言包文件名和文档路由中使用的写法。
+下面的示例为前文介绍的 Sheet 实例添加中文资源，将界面切换为中文，并显式保留德国的地区习惯。
 
 ```typescript title="locales.ts"
 import type { FUniver } from '@univerjs/core/facade';
@@ -284,6 +282,14 @@ export function switchInterface(univerAPI: FUniver): void {
 `sales-report.generate` 这类键归属于对应的插件。翻译应写成完整的句子，动态值使用 `{0}`、`{1}` 占位，例如 `LocaleService.t('sales-report.ready', 'Alex')`。不要在模块初始化时缓存翻译。资源初始化完成后，当前实现中缺失的键会回退为键名本身。切换界面语言不会翻译正文，也不会重命名已有的 Unit。
 
 ## 区分语言、地区和内容格式 [#region]
+
+<Callout type="info">
+`locale`、`region` 和语言包的键均使用 [BCP 47](https://www.rfc-editor.org/info/bcp47/) 标签。对于内置语言和地区，建议使用对应的 `LocaleType` 枚举值，例如 `LocaleType.EN_US`（美国英语）。也可以直接传入标签，例如 `es-419`（拉丁美洲西班牙语）。
+</Callout>
+
+`getCurrentLocale()`、`getCurrentRegion()` 和变更通知返回大小写规范化后的标签，例如 `en-us` 会变为 `en-US`。初始化、切换语言或地区，以及注册语言包时，传入 `enUS` 这样的无效标签会抛出 `RangeError`。
+
+旧快照保存时保留原有拼写，比较时可使用 `@univerjs/core` 导出的 `getStoredLocaleTag(snapshot.locale)`。含紧凑标签的旧版 Pro 工作台链接仍可打开。
 
 | 层次 | 实际影响 |
 | --- | --- |
