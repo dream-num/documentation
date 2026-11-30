@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { LocaleType } from '@univerjs/core'
 import { format } from 'oxfmt'
 import {
   getJSDocTags,
@@ -486,10 +487,22 @@ export function renderMember(member, anchor, checker, links = new Map()) {
       `**Examples**\n\n${examples
         .map((example) => {
           // The published workbook builder example terminates its chain before build().
-          const corrected =
+          let corrected =
             member.owner === 'FWorkbook' && name === 'newDefinedNameBuilder'
               ? example.replace(".setComment('This is a comment');", ".setComment('This is a comment')")
               : example
+          if (member.owner === 'FUniver' || member.owner === 'FFormula') {
+            const packKey = member.owner === 'FFormula'
+            const pattern = packKey
+              ? /^([ \t]*)['"]?([a-z]{2,3})-?([A-Z]{2})['"]?(?=:\s*\{)/gm
+              : /(univerAPI\.(?:setLocale|setRegion|loadLocales)\()['"]([a-z]{2,3})-?([A-Z]{2})['"]/g
+            corrected = corrected.replace(pattern, (literal, prefix, language, region) => {
+              const key = `${language.toUpperCase()}_${region}`
+              if (!Object.hasOwn(LocaleType, key)) return literal
+              const value = `univerAPI.Enum.LocaleType.${key}`
+              return prefix + (packKey ? `[${value}]` : value)
+            })
+          }
           return markdown(corrected).replace(
             /^if \(!([\w]+)\) return;?$/gm,
             (_, variable) => `if (!${variable}) throw new Error('${variable} is not available');`,
