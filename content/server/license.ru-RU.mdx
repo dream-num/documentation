@@ -91,6 +91,55 @@ export UNIVER_LICENSE="$(cat license.txt)"
 export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 ```
 
+## Обновление лицензии без простоя [#update-without-downtime]
+
+При продлении и выпуске новой лицензии вы можете заменить учётные данные в работающем процессе без перезапуска сервиса, вызвав соответствующий API во время выполнения. Хранение и распространение лицензии (например, через базу данных, файлы или центр конфигурации) управляются вашим приложением; при многопроцессном развёртывании вызовите API обновления в каждом процессе.
+
+### Collaboration SDK [#update-collaboration-sdk]
+
+Вызовите `collabService.license.update({ license, licenseKey })` для атомарной замены лицензии. При ошибке проверки метод выбрасывает исключение и сохраняет текущую лицензию.
+
+```ts
+// Например, запуск обновления через защищённый внутренний эндпоинт
+app.post('/internal/license', express.json(), (req, res) => {
+  const { license, licenseKey } = req.body as { license: string; licenseKey: string }
+  collabService.license.update({ license, licenseKey })
+  res.json({ status: collabService.license.status, expiresAt: collabService.license.expiresAt })
+})
+```
+
+### Exchange [#update-exchange]
+
+Повторно вызовите `await configureExchange({ license, licenseKey })`, чтобы заменить учётные данные по умолчанию для последующих экспортов и запросов квоты:
+
+```ts
+await configureExchange({ license, licenseKey })
+```
+
+### Web SDK [#update-web-sdk]
+
+Получайте актуальное значение `license` динамически перед инициализацией и передавайте его в `UniverLicensePlugin` (или конфигурацию пресета), чтобы не пересобирать фронтенд. **Никогда не передавайте `licenseKey` на фронтенд.**
+
+```ts
+// Сервер: отдавать браузеру актуальный license во время выполнения (без licenseKey)
+app.get('/api/license', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ license: await loadCurrentLicense() })
+})
+```
+
+```ts
+// Браузер: получить license динамически перед инициализацией Univer
+const { license } = await fetch('/api/license', { cache: 'no-store' }).then((r) => r.json())
+
+createUniver({
+  plugins: [
+    [UniverLicensePlugin, { license: license || undefined }],
+    // ...другие плагины
+  ],
+})
+```
+
 ## Проверка настройки [#check]
 
 Если водяные знаки или ограничения Лицензии сохраняются, проверьте, что содержимое Лицензий является полным, все еще действительным, и охватывает эту функцию и выпуск, о котором идет речь. В режиме плагина также проверьте , что `UniverLicensePlugin` зарегистрирован перед другими плагинами. Если проблема сохраняется, обратитесь к поставщику Лицензионных услуг.

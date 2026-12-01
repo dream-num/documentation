@@ -91,6 +91,55 @@ export UNIVER_LICENSE="$(cat license.txt)"
 export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 ```
 
+## ダウンタイムなしでライセンスを更新する [#update-without-downtime]
+
+更新により新しいライセンスが発行された場合、サービスを再起動することなく、実行時に対応する API を呼び出してプロセス内の認証情報を差し替えられます。ライセンスの永続化や配信（データベース、ファイル、設定センターなど）はアプリケーション側で管理し、マルチプロセス構成では各プロセスでそれぞれ呼び出してください。
+
+### Collaboration SDK [#update-collaboration-sdk]
+
+`collabService.license.update({ license, licenseKey })` を呼び出してライセンスをアトミックに差し替えます。検証に失敗した場合はエラーをスローし、現在のライセンスを維持します。
+
+```ts
+// 例：認証で保護された内部エンドポイントから更新を実行する
+app.post('/internal/license', express.json(), (req, res) => {
+  const { license, licenseKey } = req.body as { license: string; licenseKey: string }
+  collabService.license.update({ license, licenseKey })
+  res.json({ status: collabService.license.status, expiresAt: collabService.license.expiresAt })
+})
+```
+
+### Exchange [#update-exchange]
+
+`await configureExchange({ license, licenseKey })` を再度呼び出して、以降のエクスポートおよびクォータ照会で使用する既定の認証情報を差し替えます。
+
+```ts
+await configureExchange({ license, licenseKey })
+```
+
+### Web SDK [#update-web-sdk]
+
+初期化前に最新の `license` を動的に取得して `UniverLicensePlugin`（またはプリセット設定）に渡すことで、フロントエンドを再ビルドせずに更新できます。**`licenseKey` は絶対にフロントエンドへ返さないでください。**
+
+```ts
+// サーバー側：フロントエンドへ実行時に license を返す（licenseKey は含めない）
+app.get('/api/license', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ license: await loadCurrentLicense() })
+})
+```
+
+```ts
+// フロントエンド：初期化前に license を動的に取得する
+const { license } = await fetch('/api/license', { cache: 'no-store' }).then((r) => r.json())
+
+createUniver({
+  plugins: [
+    [UniverLicensePlugin, { license: license || undefined }],
+    // ...その他のプラグイン
+  ],
+})
+```
+
 ## 設定の確認 [#check]
 
 アプリケーションを再オープンし、必要な機能をテストします。透かしまたはライセンス制限が主張している場合は、ライセンスの内容が完全であることを確認し、有効であり、問題の機能とリリースをカバーします。プラグインモードでは、`UniverLicensePlugin`が他のプラグインの前に登録されていることを確認します。問題が主張している場合はライセンスプロバイダにお問い合わせください。

@@ -91,6 +91,55 @@ export UNIVER_LICENSE="$(cat license.txt)"
 export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 ```
 
+## Mettre à jour sans interruption [#update-without-downtime]
+
+Lorsqu’un renouvellement génère une nouvelle licence, vous pouvez remplacer les identifiants du processus en cours sans redémarrer le service en appelant l’API correspondante à l’exécution. La persistance et la distribution de la licence (base de données, fichiers ou centre de configuration, par exemple) sont gérées par votre application ; dans un déploiement multiprocessus, appelez l’API de mise à jour dans chaque processus.
+
+### Collaboration SDK [#update-collaboration-sdk]
+
+Appelez `collabService.license.update({ license, licenseKey })` pour remplacer la licence de manière atomique. Si la vérification échoue, une erreur est levée et la licence actuelle reste en vigueur.
+
+```ts
+// Par exemple, déclencher la mise à jour via un point de terminaison interne authentifié
+app.post('/internal/license', express.json(), (req, res) => {
+  const { license, licenseKey } = req.body as { license: string; licenseKey: string }
+  collabService.license.update({ license, licenseKey })
+  res.json({ status: collabService.license.status, expiresAt: collabService.license.expiresAt })
+})
+```
+
+### Exchange [#update-exchange]
+
+Appelez de nouveau `await configureExchange({ license, licenseKey })` pour remplacer les identifiants par défaut utilisés par les exportations et requêtes de quota suivantes :
+
+```ts
+await configureExchange({ license, licenseKey })
+```
+
+### Web SDK [#update-web-sdk]
+
+Récupérez dynamiquement la dernière valeur de `license` avant l’initialisation et transmettez-la à `UniverLicensePlugin` (ou à la configuration du preset) afin d’éviter de reconstruire le frontend. **Ne renvoyez jamais `licenseKey` au frontend.**
+
+```ts
+// Serveur : exposer license au navigateur à l’exécution (sans licenseKey)
+app.get('/api/license', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ license: await loadCurrentLicense() })
+})
+```
+
+```ts
+// Navigateur : récupérer dynamiquement license avant d’initialiser Univer
+const { license } = await fetch('/api/license', { cache: 'no-store' }).then((r) => r.json())
+
+createUniver({
+  plugins: [
+    [UniverLicensePlugin, { license: license || undefined }],
+    // ...autres plugins
+  ],
+})
+```
+
 ## Vérifier la configuration [#check]
 
 Si des marques de flottaison ou des restrictions de licence persistent, vérifiez que le contenu de la licence est complet, toujours valide et couvre la fonctionnalité et la version en question. En mode plugin, vérifiez également que `UniverLicensePlugin` est enregistré avant les autres plugins. Si le problème persiste, contactez le fournisseur de licence.

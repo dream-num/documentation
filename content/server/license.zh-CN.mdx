@@ -91,6 +91,55 @@ export UNIVER_LICENSE="$(cat license.txt)"
 export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 ```
 
+## 不停机更新许可证 [#update-without-downtime]
+
+续签产生新许可证时，无需重启服务，可在运行时调用对应 API 替换当前进程中的凭证。许可证的持久化与分发（例如数据库、文件或配置中心）由应用自行管理；多进程部署时在各自进程分别调用。
+
+### Collaboration SDK [#update-collaboration-sdk]
+
+调用 `collabService.license.update({ license, licenseKey })` 原子替换许可证，校验失败时抛错并保持当前许可证不变。
+
+```ts
+// 例如通过受鉴权保护的内部接口触发更新
+app.post('/internal/license', express.json(), (req, res) => {
+  const { license, licenseKey } = req.body as { license: string; licenseKey: string }
+  collabService.license.update({ license, licenseKey })
+  res.json({ status: collabService.license.status, expiresAt: collabService.license.expiresAt })
+})
+```
+
+### Exchange [#update-exchange]
+
+重新调用 `await configureExchange({ license, licenseKey })` 替换后续导出和额度查询使用的默认凭证：
+
+```ts
+await configureExchange({ license, licenseKey })
+```
+
+### Web SDK [#update-web-sdk]
+
+改为在初始化前动态获取最新 `license` 传入 `UniverLicensePlugin`（或预设配置），无需重新构建前端。**切勿将 `licenseKey` 返回给前端。**
+
+```ts
+// 服务端：供前端运行时获取 license（不包含 licenseKey）
+app.get('/api/license', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ license: await loadCurrentLicense() })
+})
+```
+
+```ts
+// 前端：初始化前动态获取 license
+const { license } = await fetch('/api/license', { cache: 'no-store' }).then((r) => r.json())
+
+createUniver({
+  plugins: [
+    [UniverLicensePlugin, { license: license || undefined }],
+    // ...其他插件
+  ],
+})
+```
+
 ## 配置后检查 [#check]
 
 重新打开应用，验证所需功能。如果仍有水印或授权限制，请检查许可证内容是否完整、是否仍在有效期内、是否覆盖当前功能和版本。插件模式还需确认 `UniverLicensePlugin` 注册在其他插件之前。问题仍然存在时，联系许可证提供方。
