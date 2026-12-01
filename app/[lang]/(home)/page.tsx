@@ -16,65 +16,14 @@ import { Ecosystem } from '@/components/home/ecosystem'
 import { EnterprisePerformance } from '@/components/home/enterprise-performance'
 import { HeadingGlow } from '@/components/home/heading-glow'
 import { Headless } from '@/components/home/headless'
+import { HeroCircuit } from '@/components/home/hero-circuit'
 import { LogoCloud } from '@/components/home/logo-cloud'
 import { Scenes } from '@/components/home/scenes'
 import { AnimatedShinyText } from '@/components/magicui/animated-shiny-text'
 import { RainbowButton } from '@/components/magicui/rainbow-button'
-import { UniverIcon } from '@/components/univer-icon'
 import Univer from '@/components/univer/client'
 import { Link } from '@/i18n/navigation'
 import pkg from '@/package.json'
-
-const circuitProducts = [
-  {
-    id: 'sheets',
-    icon: 'SheetsAppIcon',
-    laserClass: 'text-[#35BD4B] [--laser-delay:0.0s]',
-    trackClass: 'opacity-25',
-    positionClass: 'left-[17.5%] top-[17.5%]',
-    path: 'M280 112H208Q196 112 188 120L108 200Q96 212 96 224V320',
-  },
-  {
-    id: 'docs',
-    icon: 'DocsAppIcon',
-    laserClass: 'text-[#4B7DFF] [--laser-delay:-1.3s]',
-    trackClass: 'opacity-20',
-    positionClass: 'left-[6%] top-[50%]',
-    path: 'M96 320H152Q160 320 166 326L234 394Q240 400 240 408V512',
-  },
-  {
-    id: 'slides',
-    icon: 'SlidesAppIcon',
-    laserClass: 'text-[#FF6B4B] [--laser-delay:-2.6s]',
-    trackClass: 'opacity-30',
-    positionClass: 'left-[15%] top-[80%]',
-    path: 'M240 512V552Q240 560 234 566L208 592Q202 598 194 598H-64',
-  },
-  {
-    id: 'bases',
-    icon: 'BasesAppIcon',
-    laserClass: 'text-[#14B8A6] [--laser-delay:-3.9s]',
-    trackClass: 'opacity-20',
-    positionClass: 'left-[86%] top-[25%]',
-    path: 'M1376 160H1440Q1448 160 1454 166L1498 210Q1504 216 1504 224V352',
-  },
-  {
-    id: 'boards',
-    icon: 'BoardsAppIcon',
-    laserClass: 'text-[#8B5CF6] [--laser-delay:-5.2s]',
-    trackClass: 'opacity-30',
-    positionClass: 'left-[94%] top-[55%]',
-    path: 'M1504 352V408Q1504 416 1498 422L1406 514Q1400 520 1392 520H1328',
-  },
-  {
-    id: 'pdf',
-    icon: 'PdfAppIcon',
-    laserClass: 'text-[#E5484D] [--laser-delay:-6.5s]',
-    trackClass: 'opacity-25',
-    positionClass: 'left-[83%] top-[81.25%]',
-    path: 'M1328 520V568Q1328 576 1334 582L1358 606Q1364 612 1372 612H1664',
-  },
-] as const
 
 interface IProps {
   params: Promise<{
@@ -179,68 +128,7 @@ export default async function Page({ params }: IProps) {
               {t('navigation.showcase')}
             </RainbowButton>
           </div>
-          <div
-            className="pointer-events-none absolute inset-0 -z-10 hidden lg:block dark:opacity-70"
-            aria-hidden="true"
-          >
-            <svg
-              viewBox="0 0 1600 640"
-              preserveAspectRatio="none"
-              fill="none"
-              className="size-full [&_path]:[vector-effect:non-scaling-stroke] [&_use]:[vector-effect:non-scaling-stroke]"
-            >
-              <path
-                d="M448-48V40Q448 48 442 54L390 106Q384 112 376 112H280M1664 16H1448Q1440 16 1434 22L1382 74Q1376 80 1376 88V160"
-                className="stroke-(--landing-muted) stroke-[1.3] opacity-15 [stroke-linecap:round]"
-              />
-              <path d="M-64 320H96M1504 352H1664" className="stroke-(--landing-muted) stroke-[1.3] opacity-10" />
-              {circuitProducts.map((product) => (
-                <g key={product.id} className={product.laserClass}>
-                  <defs>
-                    <path id={`circuit-${product.id}`} d={product.path} pathLength="1000" />
-                  </defs>
-                  <use
-                    href={`#circuit-${product.id}`}
-                    className={`stroke-(--landing-muted) stroke-[1.3] [stroke-linecap:round] ${product.trackClass}`}
-                  />
-                  <use
-                    href={`#circuit-${product.id}`}
-                    className="animate-circuit-flow stroke-current stroke-[1.8] drop-shadow-[0_0_3px_currentColor] [stroke-dasharray:45_955] [stroke-linecap:round] motion-reduce:animate-none motion-reduce:opacity-25 motion-reduce:[stroke-dasharray:none]"
-                  />
-                </g>
-              ))}
-            </svg>
-            {circuitProducts.map((product) => (
-              <svg
-                key={product.id}
-                data-circuit-product={product.id}
-                viewBox="-30 -30 60 60"
-                fill="none"
-                className={`absolute size-14 -translate-1/2 overflow-visible ${product.positionClass}`}
-              >
-                <g className="stroke-(--landing-line) stroke-[1.2]">
-                  <path d="M-30-10H-20M-30 0H-20M-30 10H-20M20-10H30M20 0H30M20 10H30M-10-30V-20M0-30V-20M10-30V-20M-10 20V30M0 20V30M10 20V30" />
-                  <rect
-                    x="-23"
-                    y="-23"
-                    width="46"
-                    height="46"
-                    rx="9"
-                    className="fill-(--landing-surface) stroke-(--landing-card) stroke-3 drop-shadow-[0_2px_3px_#30313912]"
-                  />
-                  <rect x="-17" y="-17" width="34" height="34" rx="5" className="fill-(--landing-surface)" />
-                  <UniverIcon
-                    name={product.icon}
-                    x={-11}
-                    y={-11}
-                    width={22}
-                    height={22}
-                    className="stroke-none text-(--landing-muted)"
-                  />
-                </g>
-              </svg>
-            ))}
-          </div>
+          <HeroCircuit />
         </header>
 
         <section
