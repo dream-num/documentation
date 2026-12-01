@@ -186,6 +186,7 @@ export function getGuideProductItems(items: IGuideNavItem[]): IGuideNavItem[] {
 
 export function getGuideSectionItems(items: IGuideNavItem[], pathname: string): IGuideNavItem[] {
   const sdk = getActiveGuideSdk(items, pathname)
+  if (sdk?.id === 'server') return []
   return sdk?.id === 'guides'
     ? getGuideProductItems(items)
     : (sdk?.children.filter((item) => item.type === 'folder') ?? [])
@@ -206,10 +207,17 @@ export function getGuideSectionSwitchHref(item: IGuideNavItem, pathname: string)
 }
 
 export function getGuideSidebarItems(items: IGuideNavItem[], pathname: string) {
+  const sdk = getActiveGuideSdk(items, pathname)
+  if (sdk?.id === 'server') {
+    return sdk.children.flatMap<IGuideNavItem>((item) =>
+      item.type === 'folder'
+        ? [{ id: item.id, type: 'separator', name: item.name, children: [] }, ...item.children]
+        : [item],
+    )
+  }
   const sections = getGuideSectionItems(items, pathname)
   const section = sections.find((item) => isGuideNavItemActive(item, pathname))
   if (section) return section.children
-  const sdk = getActiveGuideSdk(items, pathname)
   if (sdk) return sdk.children.filter((item) => !sections.includes(item))
 
   return items.filter((item) => /^\/overview(?:\/|$)/.test(getGuideNavItemHref(item) ?? ''))
