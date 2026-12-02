@@ -161,7 +161,7 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
               }}
             >
               {copied === row.path ? (
-                <Check aria-hidden="true" className="size-3.5" />
+                <Check aria-hidden="true" className="size-3.5 text-docs-accent" />
               ) : (
                 <Copy aria-hidden="true" className="size-3.5" />
               )}
@@ -187,10 +187,20 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
   }
 
   return (
-    <div ref={listRef} id={listId} data-config-options-list className={clsx('my-5', className)}>
+    <div
+      ref={listRef}
+      id={listId}
+      data-config-options-list
+      className={clsx('my-5 overflow-hidden rounded-md border border-(--separator) bg-card', className)}
+    >
       {parents.length > 0 && (
-        <div data-config-controls className="mb-1 flex justify-end">
+        <div
+          data-config-controls
+          className="flex h-9 items-center justify-between border-b border-(--separator) bg-docs-panel-head px-3"
+        >
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{rows.length}</span>
           <Button
+            className="h-6 rounded px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
             size="sm"
             variant="ghost"
             onClick={() => setCollapsed(collapsed.size > 0 ? new Set() : new Set(parents))}

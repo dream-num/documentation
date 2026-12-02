@@ -40,14 +40,17 @@ export function PrimaryNavigation({
     <nav
       aria-label={labels.primary}
       className={clsx(
-        'items-center gap-1',
-        mobile ? 'flex h-10 overflow-x-auto border-t px-4 lg:hidden' : 'hidden lg:flex',
+        'items-center gap-0.5',
+        mobile ? 'flex h-10 overflow-x-auto border-t border-(--separator) px-4 lg:hidden' : 'hidden h-12 lg:flex',
       )}
     >
       {links.map((link) => (
         <ActiveNavigationLink
-          activeClassName="bg-accent text-accent-foreground font-medium"
-          className="shrink-0 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground lg:px-2.5"
+          activeClassName="font-medium text-foreground after:pointer-events-none after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-docs-accent"
+          className={clsx(
+            'relative inline-flex shrink-0 items-center px-2.5 text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+            mobile ? 'h-10' : 'h-12',
+          )}
           href={link.url}
           activeHref={'activeHref' in link ? link.activeHref : link.url}
           key={link.url}

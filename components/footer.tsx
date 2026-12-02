@@ -8,8 +8,8 @@ export function Footer({ className, variant = 'site' }: { className?: string; va
   return (
     <footer
       className={clsx(
-        'w-full text-sm text-muted-foreground',
-        isContent ? 'mt-14 border-t pt-6 pb-1' : 'border-t bg-background px-4 py-3',
+        'w-full text-muted-foreground',
+        isContent ? 'mt-8 pt-2 pb-1 text-xs text-muted-foreground/80' : 'border-t bg-background px-4 py-3 text-sm',
         className,
       )}
       data-site-footer

@@ -59,11 +59,10 @@ function CopyableTag({
         onClick={handleCopy}
         type="button"
         className={clsx(
-          `group inline-flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-all outline-none focus-visible:ring-2`,
-          'focus-visible:ring-primary/50',
+          'group inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
           copied
-            ? `border-green-200 bg-green-50 text-green-600 dark:border-green-900/50 dark:bg-green-900/20 dark:text-green-400`
-            : `border-neutral-200 bg-white text-neutral-500 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:border-neutral-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-200`,
+            ? 'border-docs-accent-border bg-docs-accent-soft text-docs-accent'
+            : 'border-(--separator) bg-card text-muted-foreground hover:border-foreground/25 hover:bg-accent/60 hover:text-foreground',
         )}
       >
         {copied ? <Check className="size-3" /> : <Icon className="size-3" />}
@@ -111,33 +110,33 @@ function PackageRow({
   if (!client && !locale && !style && !facade) return null
 
   return (
-    <div className="flex flex-col gap-1.5 border-b border-neutral-100 py-1.5 last:border-0 sm:flex-row sm:items-center sm:justify-between dark:border-neutral-800">
+    <div className="flex flex-col gap-1.5 border-b border-(--separator) py-2 last:border-0 sm:flex-row sm:items-center sm:justify-between">
       {client && (
         <div className="flex min-w-0 items-center">
           <Tooltip content={copied ? labels.copied : client}>
             <button
-              className="group relative flex max-w-full cursor-pointer items-center gap-1 rounded-sm bg-neutral-100 px-1.5 py-0.5 font-mono text-xs text-neutral-700 transition-colors hover:bg-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="group relative flex max-w-full cursor-pointer items-center gap-1.5 rounded border border-(--separator) bg-(--code) px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:border-foreground/25"
               type="button"
               onClick={handleCopyClient}
             >
               <span className="truncate">{client}</span>
-              {copied && <Check className="size-3 text-green-500" />}
+              {copied && <Check className="size-3 shrink-0 text-docs-accent" />}
             </button>
           </Tooltip>
         </div>
       )}
 
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1.5">
         {client && headlessLabel && (
           <Tooltip content={<span className="block max-w-72">{headlessDescription}</span>}>
             <Link
               href="/overview/features/shared/server-calculation#headless-packages"
               aria-label={`${client}: ${headlessLabel}. ${headlessDescription}`}
               className={clsx(
-                'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium outline-none hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-primary/50 dark:hover:bg-neutral-800',
+                'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                 headless === 'supported'
-                  ? 'border-green-200 text-green-700 dark:border-green-900/50 dark:text-green-400'
-                  : 'border-neutral-200 text-neutral-500 dark:border-neutral-700 dark:text-neutral-400',
+                  ? 'border-docs-accent-border bg-docs-accent-soft text-docs-accent hover:bg-docs-accent/15'
+                  : 'border-(--separator) bg-card text-muted-foreground hover:border-foreground/25 hover:text-foreground',
               )}
             >
               <Terminal aria-hidden="true" className="size-3" />
@@ -197,6 +196,7 @@ export function MetaData(props: {
       label: t('mdx-meta-data.server-label'),
       description: t(server === 'optional' ? 'mdx-meta-data.server-optional' : 'mdx-meta-data.server-required'),
       href: '/server',
+      tone: 'neutral' as const,
     },
     {
       visible: meta.license === true,
@@ -204,48 +204,51 @@ export function MetaData(props: {
       label: t('mdx-meta-data.license-label'),
       description: t('mdx-meta-data.license-required'),
       href: '/server/license',
+      tone: 'warn' as const,
     },
     {
       visible: mobile === true,
       icon: Smartphone,
       label: t('mdx-meta-data.mobile-support'),
       description: t('mdx-meta-data.mobile-support-desc'),
+      tone: 'neutral' as const,
     },
     {
       visible: Boolean(meta.limitations),
       icon: CircleAlert,
       label: t('mdx-meta-data.limitations'),
       description: meta.limitations,
+      tone: 'warn' as const,
     },
   ].filter((item) => item.visible)
 
   return (
-    <div className="my-4 overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+    <div className="not-prose my-5 overflow-hidden rounded-md border border-(--separator) bg-card">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-neutral-50/30 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900/30">
-        <div className="flex items-center gap-2">
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-(--separator) bg-docs-panel-head px-2.5">
+        <div className="flex items-center">
           {showTabs ? (
-            <div className="flex items-center gap-0.5 rounded-md bg-neutral-200/50 p-0.5 dark:bg-neutral-800/50">
+            <div className="flex items-center gap-0.5">
               <button
+                type="button"
                 onClick={() => setMode('preset')}
                 className={clsx(
-                  `relative flex cursor-pointer items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2`,
-                  'focus-visible:ring-primary/50',
+                  'relative flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset',
                   mode === 'preset'
-                    ? `bg-white text-neutral-900 shadow-sm dark:bg-neutral-800 dark:text-white`
-                    : `text-neutral-500 hover:bg-neutral-200/50 dark:text-neutral-400 dark:hover:bg-neutral-700/50`,
+                    ? 'text-foreground after:bg-docs-accent'
+                    : 'text-muted-foreground after:bg-transparent hover:text-foreground',
                 )}
               >
                 <Box className="size-3.5" />
                 {t('mdx-meta-data.preset-mode')}
               </button>
               <button
+                type="button"
                 className={clsx(
-                  `relative flex cursor-pointer items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2`,
-                  'focus-visible:ring-primary/50',
+                  'relative flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset',
                   mode === 'plugin'
-                    ? `bg-white text-neutral-900 shadow-sm dark:bg-neutral-800 dark:text-white`
-                    : `text-neutral-500 hover:bg-neutral-200/50 dark:text-neutral-400 dark:hover:bg-neutral-700/50`,
+                    ? 'text-foreground after:bg-docs-accent'
+                    : 'text-muted-foreground after:bg-transparent hover:text-foreground',
                 )}
                 onClick={() => setMode('plugin')}
               >
@@ -254,45 +257,53 @@ export function MetaData(props: {
               </button>
             </div>
           ) : (
-            <div className="flex min-h-6.5 items-center gap-1.5 px-1.5">
+            <div className="flex h-9 items-center gap-1.5 px-1">
               {mode === 'preset' ? (
-                <Box className="size-4 text-neutral-500" />
+                <Box className="size-3.5 text-muted-foreground" />
               ) : (
-                <Puzzle className="size-4 text-neutral-500" />
+                <Puzzle className="size-3.5 text-muted-foreground" />
               )}
-              <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+              <span className="text-xs font-semibold text-foreground">
                 {mode === 'preset' ? t('mdx-meta-data.preset-info') : t('mdx-meta-data.plugins-info')}
               </span>
             </div>
           )}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {metadataItems.map(({ icon: Icon, label, description, ...item }) => {
-            const accessibleLabel = `${label}: ${description}`
-            const className =
-              'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/50'
-            const content = (
-              <span className="block max-w-64">
-                <strong className="mb-1 block">{label}</strong>
-                {description}
-              </span>
-            )
+        {metadataItems.length > 0 ? (
+          <div className="ml-auto flex flex-wrap items-center gap-1.5 py-1">
+            {metadataItems.map(({ icon: Icon, label, description, tone, ...item }) => {
+              const accessibleLabel = `${label}: ${description}`
+              const className = clsx(
+                'inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                tone === 'warn'
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
+                  : 'border-(--separator) bg-card text-foreground/80 hover:border-foreground/25 hover:text-foreground',
+              )
+              const content = (
+                <span className="block max-w-64">
+                  <strong className="mb-1 block">{label}</strong>
+                  {description}
+                </span>
+              )
 
-            return (
-              <Tooltip key={label} content={content}>
-                {'href' in item && item.href ? (
-                  <Link href={item.href} aria-label={accessibleLabel} className={className}>
-                    <Icon aria-hidden="true" className="size-3.5" />
-                  </Link>
-                ) : (
-                  <button type="button" aria-label={accessibleLabel} className={className}>
-                    <Icon aria-hidden="true" className="size-3.5" />
-                  </button>
-                )}
-              </Tooltip>
-            )
-          })}
-        </div>
+              return (
+                <Tooltip key={label} content={content}>
+                  {'href' in item && item.href ? (
+                    <Link href={item.href} aria-label={accessibleLabel} className={className}>
+                      <Icon aria-hidden="true" className="size-3 shrink-0" />
+                      <span>{label}</span>
+                    </Link>
+                  ) : (
+                    <button type="button" aria-label={accessibleLabel} className={className}>
+                      <Icon aria-hidden="true" className="size-3 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  )}
+                </Tooltip>
+              )
+            })}
+          </div>
+        ) : null}
       </div>
 
       {/* Content */}
@@ -302,10 +313,10 @@ export function MetaData(props: {
           <AnimatePresence mode="wait">
             <motion.div
               key={mode}
-              initial={{ opacity: 0, y: 5 }}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -5 }}
-              transition={{ duration: 0.15 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14 }}
             >
               {currentItems.length > 0 ? (
                 currentItems.map((item) => {
@@ -315,9 +326,7 @@ export function MetaData(props: {
                   return <PackageRow key={key} {...item} labels={labels} />
                 })
               ) : (
-                <div className="py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
-                  {t('mdx-meta-data.no-items')}
-                </div>
+                <div className="py-5 text-center text-xs text-muted-foreground">{t('mdx-meta-data.no-items')}</div>
               )}
             </motion.div>
           </AnimatePresence>

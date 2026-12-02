@@ -52,6 +52,9 @@ const config: NextConfig = {
 
   experimental: {
     globalNotFound: true,
+    // Keep generated MDX chunks compact in development while retaining their source maps.
+    turbopackMinify: { server: true },
+    serverSourceMaps: process.env.NODE_ENV === 'development',
     // Reuse parsed fallback content across full-document bundles instead of spawning a worker per locale.
     cpus: Math.min(4, availableParallelism()),
     // Hoisted Pro PDF code loses decoder assignments during minification.

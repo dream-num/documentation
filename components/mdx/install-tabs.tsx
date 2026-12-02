@@ -1,10 +1,9 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { isValidElement } from 'react'
-
 import type { InstallCommandOverride, PackageManager } from './install-command'
 import { CodeBlock } from './code-block'
 import { buildInstallCommand, PACKAGE_MANAGERS } from './install-command'
-import { Tab, Tabs } from './tabs'
+import { InstallTabsPanel } from './install-tabs-panel'
 
 export interface IInstallTabsProps {
   dev?: boolean
@@ -13,17 +12,11 @@ export interface IInstallTabsProps {
 }
 
 export function InstallTabs({ dev = false, overrides, packages }: IInstallTabsProps) {
-  return (
-    <Tabs items={[...PACKAGE_MANAGERS]} variant="install">
-      {PACKAGE_MANAGERS.map((manager) => (
-        <Tab key={manager}>
-          <CodeBlock className="px-4 text-sm/5" data-language="sh">
-            <code>{buildInstallCommand(manager, packages, dev, overrides?.[manager])}</code>
-          </CodeBlock>
-        </Tab>
-      ))}
-    </Tabs>
-  )
+  const commands = Object.fromEntries(
+    PACKAGE_MANAGERS.map((manager) => [manager, buildInstallCommand(manager, packages, dev, overrides?.[manager])]),
+  ) as Record<PackageManager, string>
+
+  return <InstallTabsPanel commands={commands} />
 }
 
 export function PackageInstallPre({ className, children, ...props }: ComponentProps<'pre'>) {

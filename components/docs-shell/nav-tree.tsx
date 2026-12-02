@@ -62,7 +62,7 @@ function NavTreeNode({
     return (
       <li
         data-nav-section-heading
-        className="sticky top-(--nav-section-top,0rem) z-10 bg-(--nav-section-background,var(--sidebar)) px-2 py-2 text-xs font-medium tracking-normal text-muted-foreground after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-2 after:bg-linear-to-b after:from-(--nav-section-background,var(--sidebar)) after:to-transparent"
+        className="sticky top-(--nav-section-top,0rem) z-10 bg-(--nav-section-background,var(--sidebar)) px-2 py-1.5 text-[11px] font-semibold tracking-[0.04em] text-muted-foreground/85 uppercase after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-2 after:bg-linear-to-b after:from-(--nav-section-background,var(--sidebar)) after:to-transparent"
         title={item.name}
       >
         <span className="block truncate">{item.name}</span>
@@ -75,8 +75,12 @@ function NavTreeNode({
   const hasChildren = item.children.length > 0
   const controlsId = hasChildren ? `nav-tree-${item.id.replace(/[^\w-]/g, '-')}` : undefined
   const rowClassName = clsx(
-    `flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm leading-5 transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent/70 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset`,
-    current ? 'bg-accent text-accent-foreground' : active ? 'text-foreground' : 'text-muted-foreground',
+    'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13.5px] leading-5 transition-colors focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset',
+    current
+      ? 'bg-docs-accent-soft font-medium text-docs-accent'
+      : active
+        ? 'font-medium text-foreground hover:bg-accent/70'
+        : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
   )
   const style = { paddingInlineStart: `${0.5 + level * 0.25}rem` }
 
@@ -86,7 +90,7 @@ function NavTreeNode({
         <details key={pathname} className="group" open={active || (item.defaultOpen ?? level === 0)}>
           <summary
             aria-controls={controlsId}
-            className={clsx(rowClassName, `cursor-pointer list-none [&::-webkit-details-marker]:hidden`)}
+            className={clsx(rowClassName, 'cursor-pointer list-none [&::-webkit-details-marker]:hidden')}
             style={style}
           >
             {item.url ? (
@@ -102,10 +106,10 @@ function NavTreeNode({
             ) : (
               <NavContent item={item} />
             )}
-            <ChevronRightIcon className="size-3.5 shrink-0 transition-transform [details[open]>summary>&]:rotate-90" />
+            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform [details[open]>summary>&]:rotate-90" />
           </summary>
           <ul
-            className="mt-0.5 space-y-0.5 border-l border-border/70 pl-1.5"
+            className="mt-0.5 space-y-0.5 border-l border-(--separator) pl-1.5"
             style={{ marginInlineStart: `${0.5 + level * 0.25 + (item.icon ? 0.75 : 0)}rem` }}
             id={controlsId}
           >

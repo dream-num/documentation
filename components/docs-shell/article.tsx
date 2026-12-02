@@ -30,21 +30,26 @@ export async function DocsArticle({
 
   return (
     <article className="mx-auto max-w-[50rem] min-w-0">
-      <div className="mb-5 flex items-center justify-between gap-3">
+      <div className="mb-4 flex items-center justify-between gap-3">
         {navigation.activeTrail.length > 0 ? (
           <nav
             aria-label={t('docs.breadcrumb')}
-            className="flex min-w-0 gap-2 overflow-x-auto text-sm text-muted-foreground"
+            className="flex min-w-0 items-center gap-1.5 overflow-x-auto text-xs text-muted-foreground"
           >
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-docs-accent" />
             {navigation.activeTrail.map((item, index) => (
-              <span className="inline-flex items-center gap-2 whitespace-nowrap" key={item.id}>
-                {index > 0 ? <span aria-hidden="true">/</span> : null}
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap" key={item.id}>
+                {index > 0 ? (
+                  <span aria-hidden="true" className="text-muted-foreground/50">
+                    /
+                  </span>
+                ) : null}
                 {item.url && index < navigation.activeTrail.length - 1 ? (
-                  <Link className="hover:text-foreground" href={item.url}>
+                  <Link className="transition-colors hover:text-foreground" href={item.url}>
                     {item.name}
                   </Link>
                 ) : (
-                  <span>{item.name}</span>
+                  <span className="text-foreground/85">{item.name}</span>
                 )}
               </span>
             ))}
@@ -56,23 +61,23 @@ export async function DocsArticle({
           <DocsPageActions githubUrl={githubUrl} markdownUrl={markdownUrl} />
         </div>
       </div>
-      <header className="border-b border-(--separator) pb-6">
-        <h1 className="text-[28px]/9 font-semibold tracking-normal">{title}</h1>
-        {description ? <p className="mt-3 max-w-2xl text-base/[26px] text-muted-foreground">{description}</p> : null}
+      <header className="border-b border-(--separator) pb-5">
+        <h1 className="text-[28px]/9 font-semibold tracking-[-0.025em] text-foreground">{title}</h1>
+        {description ? <p className="mt-2.5 max-w-2xl text-[15px]/6 text-muted-foreground">{description}</p> : null}
       </header>
-      <div className="mt-8 min-w-0">{children}</div>
-      <div className="mt-10">
+      <div className="mt-7 min-w-0">{children}</div>
+      <div className="mt-12 border-t border-(--separator) pt-6">
         <DocsFeedback lang={lang} url={url} />
+        <DocsPagination
+          previous={navigation.previous}
+          next={navigation.next}
+          labels={{
+            next: t('common.next-page'),
+            pagination: t('docs.pagination'),
+            previous: t('common.previous-page'),
+          }}
+        />
       </div>
-      <DocsPagination
-        previous={navigation.previous}
-        next={navigation.next}
-        labels={{
-          next: t('common.next-page'),
-          pagination: t('docs.pagination'),
-          previous: t('common.previous-page'),
-        }}
-      />
     </article>
   )
 }
