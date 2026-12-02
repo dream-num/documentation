@@ -27,11 +27,11 @@ export function CollapsibleCode({ children, collapsible }: { children: ReactNode
       <div
         className={clsx(
           'flex justify-center px-3 py-1',
-          expanded ? 'border-t border-(--separator) bg-background' : 'absolute inset-x-0 bottom-0',
+          expanded ? 'border-t border-(--separator) bg-docs-panel-head' : 'absolute inset-x-0 bottom-0',
         )}
       >
         <Button
-          className="h-6 gap-1 rounded-sm px-2 text-xs font-normal text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+          className="h-6 gap-1 rounded px-2 text-xs font-normal text-muted-foreground hover:bg-accent/70 hover:text-foreground"
           type="button"
           variant="ghost"
           size="sm"

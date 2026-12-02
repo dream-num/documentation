@@ -82,9 +82,15 @@ export function PlaygroundFrame({ slug, lang, clickToShow = false }: IProps) {
   const buttonLabel = t('playground.fullscreen-preview')
 
   return (
-    <div data-playground-frame className="my-4 overflow-hidden rounded-md border border-border bg-background">
+    <div
+      data-playground-frame
+      className="not-prose my-5 overflow-hidden rounded-md border border-(--separator) bg-card"
+    >
       <div
-        className={clsx('flex min-h-9 items-center justify-between gap-2 px-2', expanded && 'border-b border-border')}
+        className={clsx(
+          'flex h-9 items-center justify-between gap-2 bg-docs-panel-head pr-1.5 pl-3',
+          expanded && 'border-b border-(--separator)',
+        )}
       >
         {clickToShow ? (
           <button
@@ -92,16 +98,20 @@ export function PlaygroundFrame({ slug, lang, clickToShow = false }: IProps) {
             aria-expanded={expanded}
             aria-controls={contentId}
             onClick={() => setExpanded((value) => !value)}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded px-1 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex h-7 items-center gap-1.5 rounded px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-docs-accent" />
             <ChevronDownIcon
               aria-hidden="true"
               className={clsx('size-3.5 transition-transform', !expanded && '-rotate-90')}
             />
-            {t(expanded ? 'playground.click-to-hide' : 'playground.click-to-show')}
+            <span>{t(expanded ? 'playground.click-to-hide' : 'playground.click-to-show')}</span>
           </button>
         ) : (
-          <span className="px-1 text-xs font-medium text-muted-foreground">{t('playground.demo')}</span>
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-docs-accent" />
+            <span>{t('playground.demo')}</span>
+          </span>
         )}
         <button
           type="button"

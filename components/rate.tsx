@@ -11,19 +11,12 @@ import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { clsx } from '@/lib/clsx'
 
 const rateButtonVariants = cva(
-  `
-    inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-sm font-medium
-    disabled:cursor-not-allowed
-    [&_svg]:size-3
-  `,
+  'inline-flex h-7 items-center gap-1.5 rounded-md border border-(--separator) bg-card px-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed [&_svg]:size-3.5',
   {
     variants: {
       active: {
-        true: `
-          bg-accent text-accent-foreground
-          [&_svg]:fill-current
-        `,
-        false: 'text-muted-foreground',
+        true: 'border-docs-accent-border bg-docs-accent-soft text-docs-accent',
+        false: 'text-muted-foreground hover:border-foreground/20 hover:bg-accent hover:text-foreground',
       },
     },
   },
@@ -105,14 +98,13 @@ export function Rate({
 
   return (
     <Collapsible
-      className="border-y py-3"
       open={opinion !== null || previous !== null}
       onOpenChange={(v) => {
         if (!v) setOpinion(null)
       }}
     >
-      <div className="flex flex-row items-center gap-2">
-        <p className="pe-2 text-sm font-medium">{t('docs.feedback.question')}</p>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <p className="text-xs font-medium text-muted-foreground">{t('docs.feedback.question')}</p>
         <button
           className={clsx(
             rateButtonVariants({
@@ -132,9 +124,7 @@ export function Rate({
 
       <CollapsibleContent className="mt-3">
         {previous ? (
-          <div
-            className={`flex flex-col items-center gap-3 rounded-xl bg-card px-3 py-6 text-center text-sm text-muted-foreground`}
-          >
+          <div className="flex flex-col items-center gap-2.5 rounded-md border border-(--separator) bg-card px-4 py-5 text-center text-sm text-muted-foreground">
             <p className="m-0">{t('docs.feedback.thanks')}</p>
             <div className="flex flex-row items-center gap-2">
               <Button
@@ -151,9 +141,9 @@ export function Rate({
             </div>
           </div>
         ) : (
-          <form className="flex flex-col gap-3" onSubmit={submit}>
+          <form className="flex flex-col gap-2.5" onSubmit={submit}>
             <textarea
-              className={`resize-none rounded-lg border bg-secondary p-3 text-secondary-foreground placeholder:text-muted-foreground focus-visible:outline-none`}
+              className="resize-none rounded-md border border-(--separator) bg-card p-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-docs-accent focus-visible:outline-none"
               value={message}
               placeholder={t('docs.feedback.message')}
               autoFocus
@@ -165,7 +155,7 @@ export function Rate({
                 }
               }}
             />
-            <Button className="w-fit self-end" type="submit" disabled={isPending}>
+            <Button className="w-fit self-end" size="sm" type="submit" disabled={isPending}>
               {t('docs.feedback.submit')}
             </Button>
           </form>

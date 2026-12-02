@@ -4,9 +4,9 @@ import { getTranslations } from 'next-intl/server'
 import type { Locale } from '@/i18n/routing'
 import type { IDocsNavigation } from '@/lib/docs/navigation'
 import { Footer } from '@/components/footer'
-import { clsx } from '@/lib/clsx'
 import { createGuideNavigation } from '@/lib/guides/navigation'
 import { guideNavigationSource } from '@/lib/guides/navigation-source'
+import { DocsShell } from './docs-shell'
 import { DocsHeader } from './header'
 import { RootScrollLock } from './root-scroll-lock'
 import { DocsSidebar } from './sidebar'
@@ -30,14 +30,7 @@ export async function DocsShellLayout({
   const guideNavigation = createGuideNavigation(guideNavigationSource.pageTree[lang], '')
 
   return (
-    <div
-      className={clsx(
-        'min-h-dvh',
-        'bg-background text-foreground',
-        'lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-hidden',
-      )}
-      data-docs-shell
-    >
+    <DocsShell>
       <RootScrollLock />
       <DocsHeader
         guideItems={guideNavigation.items}
@@ -52,10 +45,11 @@ export async function DocsShellLayout({
           aria-label={t('docs.sidebar', { title })}
           className="hidden scroll-pt-11 scroll-pb-4 border-r border-(--separator) bg-sidebar lg:-ml-6 lg:block lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-3 lg:pb-5 lg:pl-2"
         >
-          <div className="pt-5">
+          <div className="pt-3.5">
             {searchScope === 'reference' ? (
-              <div className="mb-4">
-                <SidebarVersionSwitcher />
+              <div className="mb-3 flex items-center justify-between gap-2 border-b border-(--separator) px-2 pb-2.5">
+                <span className="truncate text-xs font-semibold text-foreground">{title}</span>
+                <SidebarVersionSwitcher compact />
               </div>
             ) : null}
             <DocsSidebar items={navigation.items} label={t('docs.sidebar-navigation', { title })} />
@@ -63,7 +57,7 @@ export async function DocsShellLayout({
         </aside>
         {children}
       </div>
-    </div>
+    </DocsShell>
   )
 }
 
@@ -83,15 +77,15 @@ export async function DocsShellPageLayout({
   return (
     <>
       <main
-        className="min-w-0 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:px-6 lg:pt-8 lg:pb-8"
+        className="min-w-0 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:px-6 lg:pt-7 lg:pb-8"
         data-doc-scroll-container
       >
         {children}
-        <Footer variant="content" />
+        <Footer className="mx-auto max-w-[50rem]" variant="content" />
       </main>
       <aside
         aria-label={t('docs.toc-panel')}
-        className="hidden xl:block xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain xl:pt-8 xl:pb-8 xl:pl-4"
+        className="hidden xl:block xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain xl:pt-7 xl:pb-8 xl:pl-4"
       >
         <DocsToc items={toc} lang={lang} />
         {tocFooter ? <div className="mt-6">{tocFooter}</div> : null}

@@ -31,23 +31,26 @@ export function Tabs({ items, children, className, variant = 'default' }: ITabsP
 
   return (
     <TabsRoot
-      className={clsx(install ? 'my-6' : 'my-6 gap-0 overflow-hidden rounded-lg border bg-card shadow-sm', className)}
+      className={clsx(
+        install ? 'my-5' : 'my-5 gap-0 overflow-hidden rounded-md border border-(--separator) bg-card',
+        className,
+      )}
       data-mdx-tabs
       defaultValue={defaultValue}
     >
       <TabsList
         className={clsx(
           install
-            ? 'inline-flex h-8 w-fit max-w-full self-start overflow-x-auto rounded-lg bg-muted p-[3px]'
-            : 'flex h-auto w-full max-w-full justify-start overflow-x-auto rounded-none border-b bg-muted/45 p-1',
+            ? 'inline-flex h-8 w-fit max-w-full self-start overflow-x-auto rounded-md border border-(--separator) bg-docs-panel-head p-0.5'
+            : 'flex h-9 w-full max-w-full justify-start gap-0.5 overflow-x-auto rounded-none border-b border-(--separator) bg-docs-panel-head px-1.5 py-0',
         )}
       >
         {labels.map((label) => (
           <TabsTrigger
             className={clsx(
               install
-                ? 'h-[calc(100%-1px)] flex-1 rounded-[calc(var(--radius)-0.125rem)] px-1.5 py-0.5 text-foreground/60 transition-all hover:text-foreground dark:hover:text-foreground'
-                : 'flex-none px-3 py-1.5',
+                ? 'h-[calc(100%-1px)] flex-1 rounded px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground data-active:bg-card data-active:text-foreground'
+                : 'relative h-9 flex-none rounded-none border-0 bg-transparent px-3 py-0 text-xs font-medium text-muted-foreground shadow-none transition-colors after:pointer-events-none after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:bg-transparent hover:text-foreground data-active:bg-transparent data-active:text-foreground data-active:shadow-none data-active:after:bg-docs-accent dark:data-active:border-transparent dark:data-active:bg-transparent',
             )}
             key={label}
             value={label}

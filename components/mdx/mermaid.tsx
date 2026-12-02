@@ -31,11 +31,11 @@ export function Mermaid({ chart }: IMermaidProps) {
       try {
         if (controller.signal.aborted) return
         const dark = resolvedTheme === 'dark'
-        const foreground = dark ? '#dedede' : '#292929'
-        const muted = dark ? '#9e9e9e' : '#666666'
-        const border = dark ? '#505050' : '#cccccc'
-        const surface = dark ? '#242424' : '#f4f4f4'
-        const background = dark ? '#101010' : '#fafafa'
+        const foreground = dark ? '#ececef' : '#232428'
+        const muted = dark ? '#90929b' : '#6b6d75'
+        const border = dark ? '#383a42' : '#d8dae0'
+        const surface = dark ? '#202227' : '#ffffff'
+        const background = dark ? '#16171a' : '#f6f7f9'
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'loose',
@@ -90,44 +90,50 @@ export function Mermaid({ chart }: IMermaidProps) {
   }, [svg])
 
   return (
-    <div className="not-prose my-5 overflow-hidden rounded-lg border border-border/60" data-mermaid>
-      <div className="flex h-9 items-center justify-end gap-0.5 border-b border-border/60 px-2 text-muted-foreground">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          aria-label={t('zoom-out')}
-          title={t('zoom-out')}
-          disabled={zoom <= 0.5}
-          onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
-        >
-          <Minus className="size-3.5" />
-        </Button>
-        <output className="w-11 text-center text-xs tabular-nums" aria-live="polite">
-          {Math.round(zoom * 100)}%
-        </output>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          aria-label={t('zoom-in')}
-          title={t('zoom-in')}
-          disabled={zoom >= 3}
-          onClick={() => setZoom((value) => Math.min(3, value + 0.25))}
-        >
-          <Plus className="size-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="ml-1 size-7"
-          aria-label={t('reset-zoom')}
-          title={t('reset-zoom')}
-          disabled={zoom === 1}
-          onClick={() => setZoom(1)}
-        >
-          <RotateCcw className="size-3.5" />
-        </Button>
+    <div className="not-prose my-5 overflow-hidden rounded-md border border-(--separator) bg-(--code)" data-mermaid>
+      <div className="flex h-9 items-center justify-between gap-2 border-b border-(--separator) bg-docs-panel-head pr-1.5 pl-3 text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-docs-accent" />
+          <span>{t('diagram')}</span>
+        </span>
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground hover:text-foreground"
+            aria-label={t('zoom-out')}
+            title={t('zoom-out')}
+            disabled={zoom <= 0.5}
+            onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+          >
+            <Minus className="size-3.5" />
+          </Button>
+          <output className="w-11 text-center font-mono text-[11px] tabular-nums" aria-live="polite">
+            {Math.round(zoom * 100)}%
+          </output>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground hover:text-foreground"
+            aria-label={t('zoom-in')}
+            title={t('zoom-in')}
+            disabled={zoom >= 3}
+            onClick={() => setZoom((value) => Math.min(3, value + 0.25))}
+          >
+            <Plus className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ml-0.5 size-7 text-muted-foreground hover:text-foreground"
+            aria-label={t('reset-zoom')}
+            title={t('reset-zoom')}
+            disabled={zoom === 1}
+            onClick={() => setZoom(1)}
+          >
+            <RotateCcw className="size-3.5" />
+          </Button>
+        </div>
       </div>
       <div
         className="max-h-[70vh] overflow-auto p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"

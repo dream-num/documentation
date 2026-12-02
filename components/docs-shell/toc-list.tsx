@@ -186,7 +186,7 @@ export function TocList({ items, compact = false }: { items?: TOCItemType[]; lan
           >
             <path
               ref={trackRef}
-              className="stroke-border"
+              className="stroke-(--separator)"
               d=""
               fill="none"
               strokeLinecap="round"
@@ -196,7 +196,7 @@ export function TocList({ items, compact = false }: { items?: TOCItemType[]; lan
             />
             <path
               ref={markerRef}
-              className="stroke-foreground transition-[stroke-dasharray,stroke-dashoffset] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+              className="stroke-docs-accent transition-[stroke-dasharray,stroke-dashoffset] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
               d=""
               fill="none"
               strokeDasharray="0 0 0 1"
@@ -214,12 +214,12 @@ export function TocList({ items, compact = false }: { items?: TOCItemType[]; lan
                 <li key={item.url} className="relative">
                   <a
                     className={clsx(
-                      'mr-1 block rounded-md py-1.5 pr-2 leading-snug transition-[color,transform] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transform-none motion-reduce:transition-none',
+                      'mr-1 block rounded-md py-1.5 pr-2 text-[13px] leading-snug transition-[color,translate] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-x-0 motion-reduce:transition-none',
                       'text-muted-foreground hover:text-foreground',
-                      '[&_code]:rounded-sm [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:font-normal',
+                      '[&_code]:rounded-sm [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:font-normal',
                       '[&_code]:bg-muted [&_code]:text-muted-foreground hover:[&_code]:text-foreground',
-                      active && 'translate-x-1 font-medium',
-                      active && 'text-foreground [&_code]:bg-accent [&_code]:text-foreground',
+                      active && 'translate-x-1 font-medium text-docs-accent',
+                      active && '[&_code]:bg-docs-accent-soft [&_code]:text-docs-accent',
                     )}
                     aria-current={item.url === currentUrl ? 'location' : undefined}
                     data-toc-link
