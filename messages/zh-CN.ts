@@ -544,6 +544,9 @@ const zhCNMessages = {
     toc: {
       title: '目录',
       'no-headings': '没有可用的目录',
+      'back-to-top': '顶部',
+      'expand-section': '展开章节',
+      'collapse-section': '折叠章节',
     },
     feedback: {
       question: '你觉得这篇文档如何？',

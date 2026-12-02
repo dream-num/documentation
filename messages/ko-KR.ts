@@ -552,6 +552,9 @@ const koKRMessages = {
     toc: {
       title: '목차',
       'no-headings': '표시할 목차가 없습니다',
+      'back-to-top': '맨 위로',
+      'expand-section': '섹션 펼치기',
+      'collapse-section': '섹션 접기',
     },
     feedback: {
       question: '이 가이드는 어떠셨나요?',
