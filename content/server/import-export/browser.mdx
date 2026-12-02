@@ -1,0 +1,54 @@
+---
+title: Browser configuration and OLE attachments
+icon: PanelsTopLeft
+---
+
+## Plugin configuration [#exchange-client-configuration]
+
+`UniverExchangeClientPlugin`
+
+| <span data-config-options="">Option</span> | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `downloadEndpointUrl` | `string` | `location.origin` | Base URL for file downloads. |
+| `uploadFileServerUrl` | `string` | `'/universer-api/stream/file/upload'` | Endpoint that receives uploaded files. |
+| `importServerUrl` | `string` | `'/universer-api/exchange/{type}/import'` | Endpoint that starts an import. Keep the `{type}` placeholder. |
+| `exportServerUrl` | `string` | `'/universer-api/exchange/{type}/export'` | Endpoint that starts an export. Keep the `{type}` placeholder. |
+| `getTaskServerUrl` | `string` | `'/universer-api/exchange/task/{taskID}'` | Endpoint for task status. Keep the `{taskID}` placeholder. |
+| `signUrlServerUrl` | `string` | `'/universer-api/file/{fileID}/sign-url'` | Endpoint that signs file URLs. Keep the `{fileID}` placeholder. |
+| `maxTimeoutTime` | `number` | `120000` | Maximum time to poll a conversion task, in milliseconds. |
+
+## OLE attachments [#ole-attachments]
+
+Sheets, Docs, and Slides store imported OLE files separately from their preview images. Users can download an original file when it is available, rename an occurrence, and remove an attachment if they have permission. Image and PDF attachments can be previewed. Office previews go through Exchange JSON conversion into a temporary read-only editor, and opening a preview does not create a persisted child document. Native Office applications and macros never run.
+
+Converting an Office attachment into an online document requires a collaborative host, edit permission, conversion support, and `getLink`. The conversion creates an independent document and stores its identity on the attachment, so later opens reuse that document. Editing the document does not overwrite the original attachment bytes. Missing, external, or unsupported attachments keep their status instead of turning into editable Office objects.
+
+Exports use `oleAttachmentSource: 'original'` by default. Set it to `'online'` to embed the current confirmed version of each converted online document in that one export; the stored originals are not rewritten. Edits must synchronize before an export, and the backend must authorize access to the referenced documents. Pass the option as the second argument to Docs and Slides export APIs, or as the fourth argument to Sheets export APIs. Snapshot variants accept it in the same position. See the [export API](/reference/facade/univer#exportsheetbyunitidasync).
+
+For persisted attachments, Exchange submits `fileID` and the `sourceUnitID` that owns it. Before converting by reference, the import backend must validate how the two relate and check the caller's access. Polling a task can return `progress.stage` as `reading`, `converting`, `creating`, or `done`. For a custom conversion UI, see the [attachment import and progress APIs](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress).
+
+## Configure OLE attachments [#ole-configuration]
+
+`UniverDrawingPlugin`
+
+| <span data-config-options="">Option</span> | Type | Default | What it does |
+| --- | --- | --- | --- |
+| <ConfigKey depth={0}>ole</ConfigKey> | `object` |  | Settings for OLE attachments. |
+| <ConfigKey depth={1}>getLink</ConfigKey> | `IOleConfig["getLink"]` |  | Builds the application link for an online attachment. |
+| <ConfigKey depth={1}>attachmentIo</ConfigKey> | `object` |  | Reads and writes the original attachment in application storage. |
+| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | Writes an attachment to application storage for this unit. |
+| <ConfigKey depth={2}>read</ConfigKey> | `(attachment: IBaseAttachment, signal?: AbortSignal) => Promise<Uint8Array>` |  | Reads the bytes of an attachment from application storage. |
+| <ConfigKey depth={1}>previewOffice</ConfigKey> | `IOleConfig["previewOffice"]` |  | Overrides the Office preview flow. |
+| <ConfigKey depth={1}>createOfficePreview</ConfigKey> | `IOleConfig["createOfficePreview"]` |  | Builds an Office preview with an application callback. |
+
+Add `ole` to the existing `UniverDrawingPlugin` registration before Exchange is registered. The route below belongs to the application and must point to the application's document UI; the optional second `getLink` argument carries the document type when needed. Exchange performs Office conversion and detects the collaboration state. Attachments keyed by a UUID also require `ole.attachmentIo`, with authorized `upload(file, targetUnitId)` and `read(attachment, signal)` callbacks. Office previews require the matching renderer or an application-provided `previewOffice` / `createOfficePreview` callback.
+
+```ts
+import { UniverDrawingPlugin } from '@univerjs/drawing'
+
+univer.registerPlugin(UniverDrawingPlugin, {
+  ole: {
+    getLink: (unitId) => `/documents/${encodeURIComponent(unitId)}`,
+  },
+})
+```

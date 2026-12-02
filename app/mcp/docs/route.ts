@@ -8,10 +8,12 @@ import { z } from 'zod'
 import { routing } from '@/i18n/routing'
 import { agentDocsCollections } from '@/lib/agent-docs/links'
 import { agentDocsPublication } from '@/lib/agent-docs/publication'
+import { readMarkdownSection } from '@/lib/agent-docs/section'
 import { searchDocumentation } from '@/lib/guides/search-server'
 import { stripLocalePrefix, withLocale } from '@/lib/locale-path'
 import {
   generateProject,
+  getDefaultMode,
   getFeatureAvailability,
   getFeatures,
   getProjectRequirements,
@@ -75,7 +77,7 @@ const handler = createMcpHandler(() => {
     'get_doc',
     {
       description:
-        'Read a published Univer page as Markdown, including code examples and source/version metadata. Pass a page path returned by search_docs, for example /guides/sheets/getting-started/installation. Anchors and .md suffixes are accepted; locale is selected separately. Continue from nextLine to read long pages. Only published documentation is readable; arbitrary URLs and local files are not accepted.',
+        'Read a published Univer page as Markdown, including code examples and source/version metadata. Pass a page path returned by search_docs, for example /guides/sheets/getting-started/installation. An anchor selects one section, with line numbers relative to that section. For Facade class methods the response includes their owning package and setup context. Continue from nextLine to read long pages. Only published documentation is readable; arbitrary URLs and local files are not accepted.',
       inputSchema: z.object({
         path: z.string().trim().startsWith('/').max(1000),
         locale: z.enum(routing.locales).default('en-US'),
@@ -85,7 +87,8 @@ const handler = createMcpHandler(() => {
       annotations: readOnly,
     },
     async ({ path, locale, startLine, lineCount }) => {
-      const pathname = stripLocalePrefix(path.split('#')[0]).replace(/\/$/, '').replace(/\.md$/, '')
+      const [pagePath, fragment = ''] = path.split('#', 2)
+      const pathname = stripLocalePrefix(pagePath).replace(/\/$/, '').replace(/\.md$/, '')
       try {
         const artifact = await agentDocsPublication.publish({
           lang: locale,
@@ -97,19 +100,37 @@ const handler = createMcpHandler(() => {
             content: [{ type: 'text', text: 'Page not found. Use a published path from search_docs.' }],
           }
         }
-        const lines = artifact.body.trimEnd().split('\n')
+        const section = fragment ? readMarkdownSection(artifact.body, fragment) : undefined
+        if (fragment && !section) {
+          return {
+            isError: true,
+            content: [
+              { type: 'text', text: 'Section not found. Read the page without an anchor to find its headings.' },
+            ],
+          }
+        }
+        const lines = section?.lines ?? artifact.body.trimEnd().split('\n')
+        const suffix = fragment ? `#${fragment}` : ''
         if (startLine > lines.length) {
           return {
             isError: true,
-            content: [{ type: 'text', text: `startLine exceeds the page length (${lines.length} lines).` }],
+            content: [
+              { type: 'text', text: `startLine exceeds the requested content length (${lines.length} lines).` },
+            ],
           }
         }
         const end = Math.min(startLine - 1 + lineCount, lines.length)
         const result = {
           version: packageJson.version,
           locale: artifact.contentLanguage,
-          url: `${origin}${artifact.humanPath}`,
-          markdownUrl: `${origin}${artifact.canonicalPath}`,
+          url: `${origin}${artifact.humanPath}${suffix}`,
+          sourceUrl: artifact.sourceUrl,
+          markdownUrl: `${origin}${artifact.canonicalPath}${suffix}`,
+          ...(section?.package && {
+            package: section.package,
+            facadeImport: section.facadeImport,
+            setup: section.setup,
+          }),
           startLine,
           totalLines: lines.length,
           nextLine: end < lines.length ? end + 1 : null,
@@ -157,10 +178,10 @@ const handler = createMcpHandler(() => {
     'generate_setup',
     {
       description:
-        'Generate the same browser starter files as the Univer initialization generator: exact dependencies, plugin/preset registration, Facade imports, CSS, locales and required configuration. Returns file contents without writing or executing them. Use list_features for IDs. Read framework guides for mounting and disposal, and Node guides for headless use. Presets support Sheets and Docs. Mobile generation supports Sheets and PDFs in plugin mode.',
+        'Generate the same browser starter files as the Univer initialization generator: exact dependencies, preset and plugin registration, Facade imports, CSS, locales and required configuration. Returns file contents without writing or executing them. Use list_features for IDs. Read framework guides for mounting and disposal, and Node guides for headless use. Desktop Sheets and Docs default to presets. Other products default to plugins. Mobile generation supports Sheets and PDFs in plugin mode.',
       inputSchema: z.object({
         product: z.enum(PRODUCTS),
-        mode: z.enum(['plugin', 'preset']).default('plugin'),
+        mode: z.enum(['preset', 'plugin']).optional(),
         locale: z.enum(SDK_LOCALES).default('en-US'),
         mobile: z.boolean().default(false),
         features: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
@@ -169,7 +190,7 @@ const handler = createMcpHandler(() => {
     },
     (input) => {
       try {
-        const options = { ...input, umd: false }
+        const options = { ...input, mode: input.mode ?? getDefaultMode(input.product, input.mobile), umd: false }
         const files = generateProject(options)
         const result = { version: SDK_VERSION, requirements: getProjectRequirements(options), files }
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }

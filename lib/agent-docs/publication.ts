@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { flattenTree } from 'fumadocs-core/page-tree'
 import type { Locale } from '@/i18n/routing'
 import type { AgentDocsCollection } from '@/lib/agent-docs/links'
 import { isAppLocale } from '@/i18n/locale-config'
@@ -11,7 +12,7 @@ import {
 } from '@/lib/agent-docs/links'
 import { resolveGuideContentSlug } from '@/lib/guides/content-placements'
 import { getContentLocale, withLocale } from '@/lib/locale-path'
-import { ai, guides, overview, reference, server } from '@/lib/source'
+import { ai, blog, getActiveBlogPage, getActiveBlogPages, guides, overview, reference, server } from '@/lib/source'
 import guidesMeta from '../../content/guides/meta.json'
 import packageJson from '../../package.json'
 
@@ -28,6 +29,7 @@ interface IAgentDocsArtifact {
   describedByPath: string
   digest: string
   humanPath?: string
+  sourceUrl?: string
 }
 
 interface IAgentDocsPublication {
@@ -59,22 +61,18 @@ const MARKDOWN_IMAGE_DESTINATION = /(!\[[^\]]*\]\()([^\s)]+)([^)]*\))/g
 const MARKDOWN_DELIMITER_ENTITY = /&#x(?:60|2a);/i
 const RAW_MDX_COMMENT = /\{\/\*|\*\/\}/
 const RAW_MDX_ELEMENT = /<\/?[A-Z][A-Za-z0-9.]*(?:\s|\/?>)/
-const REQUIRED_DEVELOPMENT_WORKFLOW = [
-  '## Required workflow before application development',
-  '',
-  'Do not begin development after reading only this index, a single documentation page, or isolated code snippets. Before writing code, complete the following steps:',
-  '',
-  '1. **Read the relevant documentation.** Read the relevant pages in full, including linked prerequisites and architecture guidance. Understand the recommended workflow, module responsibilities, and required packages.',
-  '2. **Read the complete examples implementation.** Clone the relevant examples repository unless an up-to-date local checkout already exists. Choose the closest example and read its README and complete source, not only its entry points or snippets shown in the documentation. Follow the actual execution flow through dependencies, configuration, entry points, module registration, shared code, data flow, and resource disposal. Continue into referenced files as needed until you understand how the complete example works.',
-  "3. **Read the relevant package READMEs.** Identify the SDK packages used by the application, then read the SDK's root README and every relevant package README. Confirm their responsibilities, public APIs, initialization, configuration, resource disposal, and version requirements. If the application uses a version different from the repository's default branch, use the installed package's types or source as the reference.",
-  "4. **Implement only after completing this research.** Use the documentation, the examples' complete assembly, and the package READMEs together. Do not invent APIs.",
-  '',
-  'Relevant repositories:',
-  '',
-  '- Collaboration: [examples repository](https://github.com/dream-num/univer-collaboration-examples) and [SDK repository](https://github.com/dream-num/univer-collaboration-sdk).',
-  '- CLI: [examples repository](https://github.com/dream-num/univer-cli-examples) and [SDK repository](https://github.com/dream-num/univer-cli-sdk).',
-  '',
-].join('\n')
+
+function renderTaskGuidance(lang: Locale) {
+  return [
+    '## Choose a reading path',
+    '',
+    `- Browser setup: read the [installation guide](${DOCS_ORIGIN}${withLocale(lang, '/guides/sheets/getting-started/installation.md')}) or call generate_setup. Start with the core preset for desktop Sheets and Docs. For other products and mobile UI, check the supported plugin setup.`,
+    `- API lookup: search the exact [Facade member](${DOCS_ORIGIN}${withLocale(lang, '/reference/facade.md')}), then read the returned page and anchor with get_doc. Check the owning package, runtime, signature and example against the installed SDK.`,
+    `- Shared editing: start with the [Server SDK collaboration quick start](${DOCS_ORIGIN}${withLocale(lang, '/server/collaboration/quick-start.md')}). Follow the matching client and server example to check identity, storage and synchronization in two sessions.`,
+    `- Agent operations: use the [AI SDK content operations example](${DOCS_ORIGIN}${withLocale(lang, '/ai/content-operations.md')}#range-example). Identify the Unit, inspect the target, apply the edit, then read it back. Shared revisions and Worktree require collaboration.`,
+    '',
+  ].join('\n')
+}
 
 function isAgentDocsCollection(value: string): value is AgentDocsCollection {
   return agentDocsCollections.includes(value as AgentDocsCollection)
@@ -116,6 +114,8 @@ function parseTarget(asset: string[]): AgentDocsTarget | undefined {
 
 function getPages(collection: AgentDocsCollection, lang: Locale): AgentDocsPage[] {
   switch (collection) {
+    case 'blog':
+      return getActiveBlogPages(lang)
     case 'overview':
       return overview.getPages(lang)
     case 'server':
@@ -131,6 +131,8 @@ function getPages(collection: AgentDocsCollection, lang: Locale): AgentDocsPage[
 
 function getPage(collection: AgentDocsCollection, slug: string[], lang: Locale): AgentDocsPage | undefined {
   switch (collection) {
+    case 'blog':
+      return getActiveBlogPage(slug, lang)
     case 'overview':
       return overview.getPage(slug, lang)
     case 'server':
@@ -146,6 +148,8 @@ function getPage(collection: AgentDocsCollection, slug: string[], lang: Locale):
 
 function resolveHref(collection: AgentDocsCollection, href: string, page: AgentDocsPage) {
   switch (collection) {
+    case 'blog':
+      return blog.resolveHref(href, page as typeof blog.$inferPage)
     case 'overview':
       return overview.resolveHref(href, page as GuidesPage)
     case 'server':
@@ -179,11 +183,38 @@ function oneLine(value: string | undefined) {
   return value?.replace(/\s+/g, ' ').trim()
 }
 
-function renderIndexPageEntry(lang: Locale, page: AgentDocsPage) {
-  const description = oneLine(page.data.description)
+async function renderIndexPageEntry(lang: Locale, page: AgentDocsPage) {
+  let description = oneLine(page.data.description)
+  if (!description) {
+    const raw = await page.data.getText('raw')
+    const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+    // A lead paragraph can follow imports or a feature's package metadata.
+    const lead = body
+      .replace(/<MetaData\b[\s\S]*?\/>/g, '')
+      .replace(/<Callout\b[^>]*>[\s\S]*?<\/Callout>/g, '')
+      .replace(/^import [^\n]*$/gm, '')
+      .trimStart()
+    const paragraph = lead.split(/\n\s*\n/, 1)[0]
+    if (/^[\p{L}*`[]/u.test(paragraph) && !/^(`{3}|\[!)/.test(paragraph)) {
+      const excerpt = oneLine(paragraph.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'))
+      if (excerpt) description = excerpt.length > 180 ? `${excerpt.slice(0, 179)}…` : excerpt
+    }
+    if (!description) {
+      const topics = [...body.matchAll(/^#{2,3} (.+?)(?: \[#.*?\])?$/gm)].slice(0, 3).map((match) => match[1])
+      description = topics.length ? topics.join(' · ') : undefined
+      if (!description && page.url.includes('/packages/presets/')) {
+        const factory = body.match(/import \{ (Univer\w+Preset) \} from/)?.[1]
+        if (factory) description = `Configure \`${factory}()\` in the browser editor’s presets array.`
+      }
+    }
+  }
   const contentLocale = getContentLocale(page.path)
   const fallback = contentLocale === lang ? '' : ` _(content in ${contentLocale})_`
-  return `- [${page.data.title}](${DOCS_ORIGIN}${getAgentMarkdownPath(lang, page.url)})${description ? `: ${description}` : ''}${fallback}`
+  const product = page.url.match(/\/guides\/(sheets|docs|slides|boards|bases|pdfs)\//)?.[1]
+  const title = product
+    ? `${product === 'pdfs' ? 'PDFs' : product[0].toUpperCase() + product.slice(1)} · ${page.data.title}`
+    : page.data.title
+  return `- [${title}](${DOCS_ORIGIN}${getAgentMarkdownPath(lang, page.url)})${description ? `: ${description}` : ''}${fallback}`
 }
 
 function restoreMarkdownDelimiters(markdown: string) {
@@ -374,10 +405,11 @@ async function renderPage(
     describedByPath,
     digest: getDigest(body),
     humanPath,
+    sourceUrl,
   }
 }
 
-function renderRootIndex(lang: Locale): IAgentDocsArtifact {
+async function renderRootIndex(lang: Locale): Promise<IAgentDocsArtifact> {
   const canonicalPath = getRootIndexPath(lang)
   const productPages = guidesMeta.pages
     .map((slug) => getPage('guides', slug === 'index' ? [] : [slug], lang))
@@ -392,20 +424,22 @@ function renderRootIndex(lang: Locale): IAgentDocsArtifact {
     `- [Full documentation bundle](${DOCS_ORIGIN}${getRootFullPath(lang)}): Development guidance followed by the complete Web SDK, Server SDK, AI SDK, and API reference content.`,
     `- [SDK MCP setup](${DOCS_ORIGIN}${withLocale(lang, '/overview/mcp.md')}): Connect to ${DOCS_ORIGIN}/mcp/docs to search documentation, read API references, inspect features, and generate browser initialization files.`,
     '',
-    REQUIRED_DEVELOPMENT_WORKFLOW,
+    renderTaskGuidance(lang),
     '## Documentation scope',
     '',
-    `- [Office SDK overview](${DOCS_ORIGIN}${withLocale(lang, '/overview')}): SDK responsibilities, composition, and getting started.`,
-    `- [Web SDK](${DOCS_ORIGIN}${withLocale(lang, '/guides')}): Embedded editors, headless runtimes, presets, plugins, Facade APIs, and frontend features.`,
-    `- [Server SDK](${DOCS_ORIGIN}${withLocale(lang, '/server')}): Self-hosted Collaboration SDK, storage, authorization, and Office import/export packages.`,
-    `- [AI SDK](${DOCS_ORIGIN}${withLocale(lang, '/ai')}): Agent content operations, visual inspection, CLI composition, and reviewable Worktrees.`,
+    `- [Office SDK overview](${DOCS_ORIGIN}${withLocale(lang, '/overview.md')}): SDK responsibilities, composition, and getting started.`,
+    `- [Web SDK](${DOCS_ORIGIN}${withLocale(lang, '/guides/sheets.md')}): Embedded editors, headless runtimes, presets, plugins, Facade APIs, and frontend features.`,
+    `- [Server SDK](${DOCS_ORIGIN}${withLocale(lang, '/server.md')}): Self-hosted Collaboration SDK, storage, authorization, and Office import/export packages.`,
+    `- [AI SDK](${DOCS_ORIGIN}${withLocale(lang, '/ai.md')}): Agent content operations, visual inspection, CLI composition, and reviewable Worktrees.`,
     '',
     '## Product guides',
     '',
-    ...productPages.map((page) => renderIndexPageEntry(lang, page)),
+    ...(await Promise.all(productPages.map((page) => renderIndexPageEntry(lang, page)))),
     '',
     '## Documentation indexes',
     '',
+    `- [Overview](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'overview')}): Choose a task, compare capabilities and find an example.`,
+    `- [Engineering articles](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'blog')}): Worked examples and implementation walkthroughs.`,
     `- [Server SDK](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'server')}): Collaboration and import/export.`,
     `- [AI SDK](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'ai')}): Agent operations and Worktree.`,
     `- [Guides](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'guides')}): Product setup, concepts, features, UI, recipes, and server integration.`,
@@ -441,25 +475,16 @@ async function renderRootFull(lang: Locale): Promise<IAgentDocsArtifact> {
     `- Documents: \`${documents.length}\``,
     `- Concise index: [${DOCS_ORIGIN}${getRootIndexPath(lang)}](${DOCS_ORIGIN}${getRootIndexPath(lang)})`,
     '',
-    REQUIRED_DEVELOPMENT_WORKFLOW,
-    '## Recommended AI Agent workflow',
-    '',
-    '1. Choose Web SDK for editors, Server SDK for collaboration and file exchange, or AI SDK for agent operations. Then select the relevant product or capability.',
-    '2. Begin with that product’s guide and installation page. Treat its package list, preset composition, and registration order as part of the integration contract.',
-    '3. Use feature guides to assemble the required capabilities. Do not infer that a feature is present merely because a related method appears in the API reference.',
-    '4. For application-level operations, start with the Facade API. Use lower-level plugin and service interfaces when the guide or required extension calls for them.',
-    '5. Consult the API reference for exact package exports, types, methods, parameters, and return values before writing code.',
-    '6. Follow the linked source and human documentation when a page is localized through fallback content or when implementation details need verification.',
-    '',
+    renderTaskGuidance(lang),
     '## SDK documentation',
     '',
-    `- [Web SDK](${DOCS_ORIGIN}${withLocale(lang, '/guides')}): Embedded editors, headless runtimes, presets, plugins, Facade APIs, and frontend features.`,
-    `- [Server SDK](${DOCS_ORIGIN}${withLocale(lang, '/server')}): Self-hosted Collaboration SDK, storage, authorization, and Office import/export packages.`,
-    `- [AI SDK](${DOCS_ORIGIN}${withLocale(lang, '/ai')}): Agent content operations, visual inspection, CLI composition, and reviewable Worktrees.`,
+    `- [Web SDK](${DOCS_ORIGIN}${withLocale(lang, '/guides/sheets.md')}): Embedded editors, headless runtimes, presets, plugins, Facade APIs, and frontend features.`,
+    `- [Server SDK](${DOCS_ORIGIN}${withLocale(lang, '/server.md')}): Self-hosted Collaboration SDK, storage, authorization, and Office import/export packages.`,
+    `- [AI SDK](${DOCS_ORIGIN}${withLocale(lang, '/ai.md')}): Agent content operations, visual inspection, CLI composition, and reviewable Worktrees.`,
     '',
     '## Reading this bundle',
     '',
-    '- Documents are grouped by collection in this order: Web SDK (including Icons), Server SDK, AI SDK, then API reference. Within each collection, documents are sorted by canonical URL.',
+    '- Documents are grouped by collection in this order: Overview, Web SDK, Server SDK, AI SDK, API reference and engineering articles. Within each collection, documents are sorted by canonical URL.',
     '- Each document starts with its own H1 and metadata, including human documentation, Agent Markdown, requested language, content language, version, and source links.',
     '- A language fallback notice means the requested locale does not yet have a dedicated source page; rely on the declared content language for interpretation.',
     '- Use the concise index for targeted retrieval. This full bundle is intended for bulk indexing, offline use, or models with sufficiently large context windows.',
@@ -481,9 +506,15 @@ async function renderRootFull(lang: Locale): Promise<IAgentDocsArtifact> {
   }
 }
 
-function renderCollectionIndex(lang: Locale, collection: AgentDocsCollection): IAgentDocsArtifact {
+async function renderCollectionIndex(lang: Locale, collection: AgentDocsCollection): Promise<IAgentDocsArtifact> {
   const canonicalPath = getCollectionIndexPath(lang, collection)
-  const pages = getPages(collection, lang).toSorted((a, b) => a.url.localeCompare(b.url))
+  const source = { overview, guides, server, ai, reference, blog }[collection]
+  const orderedUrls = flattenTree(source.getPageTree(lang).children).map((item) => item.url)
+  const order = new Map([...new Set(orderedUrls)].map((url, index) => [url, index]))
+  const pages = getPages(collection, lang).toSorted((a, b) => {
+    const difference = (order.get(a.url) ?? order.size) - (order.get(b.url) ?? order.size)
+    return difference || a.url.localeCompare(b.url)
+  })
   const body = [
     `# Univer ${collection}`,
     '',
@@ -495,7 +526,7 @@ function renderCollectionIndex(lang: Locale, collection: AgentDocsCollection): I
     '',
     '## Pages',
     '',
-    ...pages.map((page) => renderIndexPageEntry(lang, page)),
+    ...(await Promise.all(pages.map((page) => renderIndexPageEntry(lang, page)))),
     '',
   ].join('\n')
 

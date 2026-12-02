@@ -46,7 +46,7 @@ function Id({ children }: { children: React.ReactNode }) {
 const lb = '{'
 const rb = '}'
 
-const presetCode = `npm install @univerjs/presets @univerjs/preset-sheets-core
+const presetCode = `// npm install @univerjs/presets @univerjs/preset-sheets-core
 
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
@@ -66,9 +66,9 @@ const { univerAPI } = createUniver({
   ],
 })
 
-univerAPI.createWorkbook(data)`
+univerAPI.createWorkbook({})`
 
-const pluginCode = `npm install @univerjs/core @univerjs/design @univerjs/docs @univerjs/docs-ui @univerjs/engine-formula @univerjs/engine-render @univerjs/sheets @univerjs/sheets-formula @univerjs/sheets-formula-ui @univerjs/sheets-numfmt @univerjs/sheets-numfmt-ui @univerjs/sheets-ui @univerjs/ui react react-dom rxjs
+const pluginCode = `// npm install @univerjs/core @univerjs/design @univerjs/docs @univerjs/docs-ui @univerjs/engine-formula @univerjs/engine-render @univerjs/sheets @univerjs/sheets-formula @univerjs/sheets-formula-ui @univerjs/sheets-numfmt @univerjs/sheets-numfmt-ui @univerjs/sheets-ui @univerjs/ui react react-dom rxjs
 
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
@@ -141,7 +141,7 @@ function PresetBlock() {
   return (
     <pre className="overflow-x-auto p-4 text-xs/relaxed">
       <code className="text-neutral-700 dark:text-neutral-300">
-        <Co># npm install @univerjs/presets @univerjs/preset-sheets-core</Co>
+        <Co>{presetCode.split('\n', 1)[0]}</Co>
         {'\n\n'}
         <Kw>import</Kw> {lb} <Fn>createUniver</Fn>, <Fn>LocaleType</Fn>, <Fn>mergeLocales</Fn> {rb} <Kw>from</Kw>{' '}
         <St>&apos;@univerjs/presets&apos;</St>
@@ -176,7 +176,8 @@ function PresetBlock() {
         ],
         {'\n'}
         {rb}){'\n\n'}
-        <Id>univerAPI</Id>.<Fn>createWorkbook</Fn>(<Id>data</Id>)
+        <Id>univerAPI</Id>.<Fn>createWorkbook</Fn>({lb}
+        {rb})
       </code>
     </pre>
   )
@@ -186,11 +187,7 @@ function PluginBlock() {
   return (
     <pre className="overflow-x-auto p-4 text-xs/relaxed">
       <code className="text-neutral-700 dark:text-neutral-300">
-        <Co>
-          # npm install @univerjs/core @univerjs/design @univerjs/docs @univerjs/docs-ui @univerjs/engine-formula
-          @univerjs/engine-render @univerjs/sheets @univerjs/sheets-formula @univerjs/sheets-formula-ui
-          @univerjs/sheets-numfmt @univerjs/sheets-numfmt-ui @univerjs/sheets-ui @univerjs/ui react react-dom rxjs
-        </Co>
+        <Co>{pluginCode.split('\n', 1)[0]}</Co>
         {'\n\n'}
         <Kw>import</Kw> {lb} <Fn>LocaleType</Fn>, <Fn>mergeLocales</Fn>, <Fn>Univer</Fn>, <Fn>UniverInstanceType</Fn>{' '}
         {rb} <Kw>from</Kw> <St>&apos;@univerjs/core&apos;</St>
@@ -337,7 +334,7 @@ export function DeveloperExperience(props: IProps) {
     pluginLabel,
   } = props
 
-  const [mode, setMode] = useState<'preset' | 'plugin'>('plugin')
+  const [mode, setMode] = useState<'preset' | 'plugin'>('preset')
   const [copied, setCopied] = useState(false)
 
   async function handleCopy() {
@@ -374,8 +371,8 @@ export function DeveloperExperience(props: IProps) {
   ]
 
   const tabs = [
-    { key: 'plugin' as const, label: pluginLabel },
     { key: 'preset' as const, label: presetLabel },
+    { key: 'plugin' as const, label: pluginLabel },
   ]
 
   return (

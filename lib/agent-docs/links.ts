@@ -1,6 +1,6 @@
 import { withLocale } from '@/lib/locale-path'
 
-export const agentDocsCollections = ['overview', 'guides', 'server', 'ai', 'reference'] as const
+export const agentDocsCollections = ['overview', 'guides', 'server', 'ai', 'reference', 'blog'] as const
 
 export type AgentDocsCollection = (typeof agentDocsCollections)[number]
 

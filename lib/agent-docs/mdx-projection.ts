@@ -29,6 +29,7 @@ const AGENT_MDX_ELEMENTS = new Set([
   'InstallTabs',
   'Mermaid',
   'MetaData',
+  'UIArchitecture',
   'PlaygroundFrame',
   'Step',
   'Steps',
@@ -42,9 +43,13 @@ const AGENT_HTML_ELEMENTS = new Set([
   'code',
   'details',
   'div',
+  'figure',
+  'figcaption',
+  'p',
   'iframe',
   'img',
   'small',
+  'u',
   'span',
   'strong',
   'summary',
@@ -91,7 +96,7 @@ function annotateMdxImports(value: unknown, imports: ReadonlyMap<string, string>
     imports.has(value.name.split('.')[0])
   ) {
     const data = isRecord(value.data) ? value.data : {}
-    data.agentImportedComponent = true
+    data.agentImportedComponent = imports.get(value.name) !== '@/components/ui-architecture'
     value.data = data
   }
 
@@ -518,6 +523,12 @@ function stringifyAgentMdx(node: MdxElement, stringifier: Stringifier): string {
       if (!chart) throw new Error('Agent Markdown expected Mermaid.chart')
       return `\`\`\`mermaid\n${chart}\n\`\`\``
     }
+    case 'UIArchitecture':
+      return [
+        'Register a desktop UI component with `IUIPartsService.registerComponent(part, factory)`.',
+        'Inside the workbench: `BuiltInUIPart.CUSTOM_HEADER`, `TOOLBAR` (with `HEADER_MENU`), `LEFT_SIDEBAR`, `HEADER`, `CONTENT` and `FOOTER`. The internal Sidebar service manages the right sidebar.',
+        'Outside the workbench: `BuiltInUIPart.GLOBAL` and `BuiltInUIPart.FLOATING`.',
+      ].join('\n\n')
     case 'MetaData':
       return renderMetaData(attributes)
     case 'PlaygroundFrame': {
@@ -537,8 +548,12 @@ function stringifyAgentMdx(node: MdxElement, stringifier: Stringifier): string {
       return '  \n'
     case 'code':
       return `\`${children}\``
+    case 'figure':
+    case 'figcaption':
+    case 'p':
     case 'details':
     case 'div':
+    case 'u':
     case 'span':
       return children
     case 'small':
@@ -557,7 +572,7 @@ function stringifyAgentMdx(node: MdxElement, stringifier: Stringifier): string {
 }
 
 const agentMarkdownOptions = {
-  headingIds: false,
+  headingIds: true,
   filterElement: (node) => (isRecord(node.data) && node.data.agentImportedComponent ? 'children-only' : true),
 } satisfies LLMsOptions
 

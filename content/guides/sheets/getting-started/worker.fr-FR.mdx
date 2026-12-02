@@ -7,90 +7,6 @@ Les exemples ci-dessous montrent comment configurer un Worker[^web-worker] pour 
 
 Dans les feuilles, un worker s'occupe généralement de tâches à forte intensité de calcul telles que le calcul de la formule. L'exécution de ce travail dans un processus Worker réduit la charge sur le thread principal, de sorte que le rendu et l'interaction des pages restent réactifs lorsqu'un workbook contient de nombreuses formules.
 
-## Mode plugin
-
-Cette section commence à partir de la configuration en mode Plugin dans [installation](/guides/sheets/getting-started/installation). Les plugins Rendering et UI restent sur le thread principal. Remplacez les enregistrements des trois plugins de calcul par les versions ci-dessous, et enregistrez le plugin RPC fil principal avant de créer le cahier de travail.
-
-`UniverRPCMainThreadPlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `workerURL` | `string \| URL \| Worker` |  | Connecte l’éditeur à un Worker qui calcule les formules. |
-
-`UniverFormulaEnginePlugin` | `UniverSheetsPlugin` | `UniverSheetsFormulaPlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` | `false` | Désactive le calcul des formules sur le thread principal lorsque le Worker s’en charge. |
-
-```typescript title="main.ts"
-import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
-import { UniverRPCMainThreadPlugin } from '@univerjs/rpc'
-import { UniverSheetsPlugin } from '@univerjs/sheets'
-import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula'
-
-univer.registerPlugin(UniverRPCMainThreadPlugin, {
-  workerURL: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
-})
-univer.registerPlugin(UniverFormulaEnginePlugin, { notExecuteFormula: true })
-univer.registerPlugin(UniverSheetsPlugin, { notExecuteFormula: true })
-univer.registerPlugin(UniverSheetsFormulaPlugin, { notExecuteFormula: true })
-```
-
-Le Worker ne contient que les données et les plugins de calcul énumérés ci-dessous. Ne pas enregistrer l'interface utilisateur ou les plugins du rendu dans le Worker. Sur le thread principal, `notExecuteFormula: true` délègue le calcul de formule au Worker.
-
-`UniverSheetsPlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `onlyRegisterFormulaRelatedMutations` | `boolean` | `false` | Enregistre uniquement les modifications nécessaires au calcul des formules dans le Worker. |
-
-```typescript title="worker.ts"
-import { LocaleType, Univer } from '@univerjs/core'
-import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula/worker'
-import { UniverRPCWorkerThreadPlugin } from '@univerjs/rpc/worker'
-import { UniverSheetsPlugin } from '@univerjs/sheets/worker'
-import { UniverRemoteSheetsFormulaPlugin } from '@univerjs/sheets-formula/worker'
-
-const univer = new Univer({ locale: LocaleType.FR_FR })
-univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true })
-univer.registerPlugin(UniverFormulaEnginePlugin)
-univer.registerPlugin(UniverRPCWorkerThreadPlugin)
-univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
-```
-
-Le filtrage nécessite `UniverSheetsFilterPlugin` dans les deux threads. Sans ce plugin, des formules telles que `SUBTOTAL` ne peuvent pas déterminer quelles lignes de filtrage ont été cachées. Importez le plugin à partir de `@univerjs/sheets-filter` sur le thread principal et de `@univerjs/sheets-filter/worker` dans le Worker. `UniverSheetsFilterUIPlugin` reste sur le think principal.
-
-Pour des plugins de calcul supplémentaires dans le Worker, utilisez les points d'entrée ci-dessous. Le thread principal importe de l'entrée racine de chaque paquet. Toutes les versions du paquet SDK doivent rester alignées.
-
-```typescript title="worker.ts"
-import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula/worker'
-import { UniverSheetsPivotChartWorkerPlugin } from '@univerjs-pro/sheets-pivot-chart/worker'
-import { UniverSheetsPivotTablePlugin } from '@univerjs-pro/sheets-pivot/worker'
-import { UniverSheetsSlicerPlugin } from '@univerjs-pro/sheets-slicer/worker'
-import { UniverSheetsTablePlugin } from '@univerjs/sheets-table/worker'
-```
-
-Les tables pivot nécessitent une configuration différente. Remplacez `UniverFormulaEnginePlugin` par `UniverProFormulaEnginePlugin` dans les deux threads, et enregistrez `UniverLicensePlugin` et `UniverSheetsPivotTablePlugin` aussi. Dans le thread principal, définissez `notExecuteFormula: true` sur le moteur de formule Pro et le plugin PivotTable; dans le Worker, définissez-le à `false`. Les deux runtimes nécessitent la licence. L'interface utilisateur pivot reste sur le thread principale, et les implémentations de formule personnalisée doivent être enregistrées dans les deux moteurs de formule.
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenu du fichier de licence client. |
-
-`UniverProFormulaEnginePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` |  | Désactive le calcul des formules dans cet environnement quand le Worker s’en charge. |
-
-`UniverSheetsPivotTablePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` |  | Utilisez `true` sur le thread principal et `false` dans le Worker. Omettez cette option pour calculer dans un seul thread. |
-
 ## Mode preset
 
 `UniverSheetsCorePreset`
@@ -242,3 +158,87 @@ createUniver({
 ```
 
 [^web-worker]: Un Web Worker exécute JavaScript hors du thread principal du navigateur et communique par messages. Il ne peut pas accéder directement au DOM : déplacer les calculs ne déplace pas l’interface de l’éditeur.
+
+## Mode plugin
+
+Cette section commence à partir de la configuration en mode Plugin dans [installation](/guides/sheets/getting-started/installation). Les plugins Rendering et UI restent sur le thread principal. Remplacez les enregistrements des trois plugins de calcul par les versions ci-dessous, et enregistrez le plugin RPC fil principal avant de créer le cahier de travail.
+
+`UniverRPCMainThreadPlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `workerURL` | `string \| URL \| Worker` |  | Connecte l’éditeur à un Worker qui calcule les formules. |
+
+`UniverFormulaEnginePlugin` | `UniverSheetsPlugin` | `UniverSheetsFormulaPlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` | `false` | Désactive le calcul des formules sur le thread principal lorsque le Worker s’en charge. |
+
+```typescript title="main.ts"
+import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
+import { UniverRPCMainThreadPlugin } from '@univerjs/rpc'
+import { UniverSheetsPlugin } from '@univerjs/sheets'
+import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula'
+
+univer.registerPlugin(UniverRPCMainThreadPlugin, {
+  workerURL: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
+})
+univer.registerPlugin(UniverFormulaEnginePlugin, { notExecuteFormula: true })
+univer.registerPlugin(UniverSheetsPlugin, { notExecuteFormula: true })
+univer.registerPlugin(UniverSheetsFormulaPlugin, { notExecuteFormula: true })
+```
+
+Le Worker ne contient que les données et les plugins de calcul énumérés ci-dessous. Ne pas enregistrer l'interface utilisateur ou les plugins du rendu dans le Worker. Sur le thread principal, `notExecuteFormula: true` délègue le calcul de formule au Worker.
+
+`UniverSheetsPlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `onlyRegisterFormulaRelatedMutations` | `boolean` | `false` | Enregistre uniquement les modifications nécessaires au calcul des formules dans le Worker. |
+
+```typescript title="worker.ts"
+import { LocaleType, Univer } from '@univerjs/core'
+import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula/worker'
+import { UniverRPCWorkerThreadPlugin } from '@univerjs/rpc/worker'
+import { UniverSheetsPlugin } from '@univerjs/sheets/worker'
+import { UniverRemoteSheetsFormulaPlugin } from '@univerjs/sheets-formula/worker'
+
+const univer = new Univer({ locale: LocaleType.FR_FR })
+univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true })
+univer.registerPlugin(UniverFormulaEnginePlugin)
+univer.registerPlugin(UniverRPCWorkerThreadPlugin)
+univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
+```
+
+Le filtrage nécessite `UniverSheetsFilterPlugin` dans les deux threads. Sans ce plugin, des formules telles que `SUBTOTAL` ne peuvent pas déterminer quelles lignes de filtrage ont été cachées. Importez le plugin à partir de `@univerjs/sheets-filter` sur le thread principal et de `@univerjs/sheets-filter/worker` dans le Worker. `UniverSheetsFilterUIPlugin` reste sur le think principal.
+
+Pour des plugins de calcul supplémentaires dans le Worker, utilisez les points d'entrée ci-dessous. Le thread principal importe de l'entrée racine de chaque paquet. Toutes les versions du paquet SDK doivent rester alignées.
+
+```typescript title="worker.ts"
+import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula/worker'
+import { UniverSheetsPivotChartWorkerPlugin } from '@univerjs-pro/sheets-pivot-chart/worker'
+import { UniverSheetsPivotTablePlugin } from '@univerjs-pro/sheets-pivot/worker'
+import { UniverSheetsSlicerPlugin } from '@univerjs-pro/sheets-slicer/worker'
+import { UniverSheetsTablePlugin } from '@univerjs/sheets-table/worker'
+```
+
+Les tables pivot nécessitent une configuration différente. Remplacez `UniverFormulaEnginePlugin` par `UniverProFormulaEnginePlugin` dans les deux threads, et enregistrez `UniverLicensePlugin` et `UniverSheetsPivotTablePlugin` aussi. Dans le thread principal, définissez `notExecuteFormula: true` sur le moteur de formule Pro et le plugin PivotTable; dans le Worker, définissez-le à `false`. Les deux runtimes nécessitent la licence. L'interface utilisateur pivot reste sur le thread principale, et les implémentations de formule personnalisée doivent être enregistrées dans les deux moteurs de formule.
+
+`UniverLicensePlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `license` | `string` |  | Contenu du fichier de licence client. |
+
+`UniverProFormulaEnginePlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` |  | Désactive le calcul des formules dans cet environnement quand le Worker s’en charge. |
+
+`UniverSheetsPivotTablePlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` |  | Utilisez `true` sur le thread principal et `false` dans le Worker. Omettez cette option pour calculer dans un seul thread. |

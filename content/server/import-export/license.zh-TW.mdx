@@ -172,3 +172,31 @@ try {
 應用可以根據 `licenseStatus` 和 `expiresAt` 生成到期提醒。SDK 不單獨返回提示列表。
 
 出現授權用量處理錯誤後，不要僅憑錯誤本身推斷該次匯出是否已計入。應保留完整的錯誤資訊並聯系技術支援。
+
+## 匯出失敗與授權限制 [#export-errors]
+
+匯出可能在提交時失敗，也可能在輪詢任務時失敗。HTTP 請求成功並不表示檔案已經生成，還需要檢查協議中的 `error.code` 和任務狀態。Exchange 客戶端會把伺服器端的匯出錯誤儲存在 `IExchangeService.requestState$` 中，自定義匯出介面可以在發起操作前訂閱。
+
+```ts
+import { IExchangeService } from '@univerjs-pro/exchange-client'
+import { ErrorCode } from '@univerjs/protocol'
+
+const exchange = univer.__getInjector().get(IExchangeService)
+const subscription = exchange.requestState$.subscribe(({ error }) => {
+  if (!error || error.code === ErrorCode.OK) return
+  console.error(error.code, error.message)
+})
+```
+
+| ErrorCode | 處理方式 |
+| --- | --- |
+| `LICENSE_EXPORT_SIZE_EXCEEDED` | 縮小文件，或換用匯出上限更大的許可證。 |
+| `LICENSE_EXPORT_QUOTA_EXCEEDED` | 檢查剩餘匯出額度及重置規則。 |
+| `LICENSE_CONCURRENCY_TIMEOUT` | 待轉換容量可用後重試。 |
+| `LICENSE_VERSION_NOT_ALLOWED` | 改用伺服器端許可證覆蓋的版本。 |
+| `LICENSE_UNIT_TYPE_REJECTED` | 確認伺服器授權涵蓋此文件類型。 |
+| `LICENSE_POLICY_INVALID`, `LICENSE_USAGE_STATE_INVALID`, `LICENSE_USAGE_STORAGE_ERROR` | 檢查伺服器端許可證配置、用量狀態和儲存。 |
+
+判斷錯誤時應依據 `@univerjs/protocol` 中具名的 `ErrorCode`，不要解析翻譯後的提示文字。伺服器端返回的訊息應保留，以便排查問題。網路故障、格式錯誤的任務響應和輪詢超時可能只返回一個通用錯誤，這些情況都不能證明是許可證拒絕了本次匯出。移除編輯器時呼叫 `subscription.unsubscribe()` 釋放訂閱。
+
+如果應用在中間部署了自己的後端或代理，該後端或代理應將結構化錯誤響應原樣透傳，並將任務標記為失敗，而不是讓它一直停留在 pending 狀態。調大 `maxTimeoutTime` 只會為輪詢提供更多時間，不會增加匯出額度，也不會改變許可證覆蓋的範圍。

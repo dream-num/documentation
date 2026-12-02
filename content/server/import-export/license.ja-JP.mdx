@@ -172,3 +172,31 @@ try {
 アプリケーションは、`licenseStatus`と`expiresAt`から遠赤外線リマインダーを構築することができます。SDKは、通知の別のリストを返すことはありません。
 
 ライセンス使用処理エラー後、エクスポートがカウントされたかどうかだけ、エラーから差し込みません。 完全なエラーを保持し、技術的なサポートにお問い合わせください。
+
+## エクスポート失敗とライセンス制限 [#export-errors]
+
+タスクがポーリングされる間、エクスポートは、送信時に失敗することができます。 成功したHTTPレスポンスだけでは、ファイルが準備が整っているわけではありません。 プロトコルとタスク状態の`error.code`を確認してください。 交換クライアントは、`IExchangeService.requestState$`のサーバーのエクスポートエラーを保持しているため、動作を開始する前にカスタムエクスポートUIを購読できます。
+
+```ts
+import { IExchangeService } from '@univerjs-pro/exchange-client'
+import { ErrorCode } from '@univerjs/protocol'
+
+const exchange = univer.__getInjector().get(IExchangeService)
+const subscription = exchange.requestState$.subscribe(({ error }) => {
+  if (!error || error.code === ErrorCode.OK) return
+  console.error(error.code, error.message)
+})
+```
+
+| ErrorCode | 対処 |
+| --- | --- |
+| `LICENSE_EXPORT_SIZE_EXCEEDED` | 文書を小さくするか、エクスポート上限の大きいライセンスを使います。 |
+| `LICENSE_EXPORT_QUOTA_EXCEEDED` | 残りのエクスポート枠とリセット規則を確認します。 |
+| `LICENSE_CONCURRENCY_TIMEOUT` | 変換容量が利用可能になったら、後で再試行してください。 |
+| `LICENSE_VERSION_NOT_ALLOWED` | サーバーライセンスが対象とするバージョンを使います。 |
+| `LICENSE_UNIT_TYPE_REJECTED` | サーバーライセンスが文書形式を許可しているか確認します。 |
+| `LICENSE_POLICY_INVALID`, `LICENSE_USAGE_STATE_INVALID`, `LICENSE_USAGE_STORAGE_ERROR` | サーバのライセンス構成、使用状況、ストレージを調べます。 |
+
+`@univerjs/protocol` から名前付けされた `ErrorCode`値にマッチします。翻訳されたメッセージのテキストを解析しないでください。サーバーのメッセージは、診断のために保持します。ネットワークの失敗、マルフォームされたタスクの応答、およびポーリングのタイムアウトは、一般的な失敗として表面することができます。それらのどれも、ライセンスがエクスポートを拒否したことが証明されていません。エディタが削除されたときに `subscription.unsubscribe()`を呼び出します。
+
+アプリケーションが前面に独自のバックエンドまたはプロキシを展開する場合、そのバックエンドまたはプロキシは構造化されたエラー応答を経由して渡し、タスクが終わるのではなく失敗をマークしなければなりません。 `maxTimeoutTime` を上げることは、より多くの時間をポーリングするだけです。 エクスポートクォータを追加したり、ライセンスカバーを変更したりすることはありません。

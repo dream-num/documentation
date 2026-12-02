@@ -866,7 +866,7 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
       )
       if (entry.name === 'FUniver')
         sections.push(
-          '## Access\n\nAfter registering your plugins and importing their Facade entries, call `FUniver.newAPI(univer)` to obtain `univerAPI`. With presets, use the `univerAPI` returned by [`createUniver`](/reference/methods/create-univer).',
+          '## Access\n\nWith presets, use the `univerAPI` returned by [`createUniver`](/reference/methods/create-univer). In plugin mode, call `FUniver.newAPI(univer)` after registering the plugins and importing their Facade entries.',
         )
       else if (related.length)
         sections.push(
@@ -885,8 +885,14 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
           `## Example\n\n${markdown(classExamples).replace(/^if \(!([\w]+)\) return;?$/gm, (_, name) => `if (!${name}) throw new Error('${name} is not available')`)}`,
         )
       const product = ['docs', 'slides', 'boards', 'bases', 'pdfs'].includes(group) ? group : 'sheets'
+      const owner = `[\`${entry.source.package}\`](${packageLink(entry.source.package)})`
+      const facade = `\`${entry.source.package}/facade\``
+      const setup =
+        product === 'sheets' || product === 'docs'
+          ? `If your preset includes ${owner}, its Facade API is available when the editor starts. For individual plugin registration, import ${facade}.`
+          : `Load ${owner} and import ${facade}.`
       sections.push(
-        `## Setup\n\nRegister [\`${entry.source.package}\`](${packageLink(entry.source.package)}) or a preset that includes it. In plugin mode, import \`${entry.source.package}/facade\`. Additional methods below require their listed plugin packages. See [Facade setup](/guides/${product}/getting-started/facade).`,
+        `## Setup\n\n${setup} Additional methods below require their listed plugin packages. See [Facade setup](/guides/${product}/getting-started/facade).`,
       )
       const packages = [...new Set(entry.members.map((member) => member.source.package))].toSorted(
         (a, b) => Number(a.startsWith('@univerjs-pro/')) - Number(b.startsWith('@univerjs-pro/')) || a.localeCompare(b),

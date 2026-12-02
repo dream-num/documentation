@@ -1,0 +1,54 @@
+---
+title: Настройка браузера и вложений OLE
+icon: PanelsTopLeft
+---
+
+## Настройка плагинов [#exchange-client-configuration]
+
+`UniverExchangeClientPlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `downloadEndpointUrl` | `string` | `location.origin` | Базовый URL для загрузки файлов. |
+| `uploadFileServerUrl` | `string` | `'/universer-api/stream/file/upload'` | Конечная точка, которая получает загруженные файлы. |
+| `importServerUrl` | `string` | `'/universer-api/exchange/{type}/import'` | Конечная точка, с которой начинается импорт. Держите заполнитель `{type}`. |
+| `exportServerUrl` | `string` | `'/universer-api/exchange/{type}/export'` | Конечная точка, с которой начинается экспорт. Держите заполнитель `{type}`. |
+| `getTaskServerUrl` | `string` | `'/universer-api/exchange/task/{taskID}'` | Конечная точка для статуса задачи. Держите заполнитель `{taskID}`. |
+| `signUrlServerUrl` | `string` | `'/universer-api/file/{fileID}/sign-url'` | Конечная точка, которая подписывает URL-адреса файлов. Держите заполнитель `{fileID}`. |
+| `maxTimeoutTime` | `number` | `120000` | Максимальное время опроса задачи конвертации в миллисекундах. |
+
+## Вложения OLE [#ole-attachments]
+
+Листы, документы и слайды хранят импортированные OLE-файлы отдельно от их изображений предварительного просмотра. Пользователи могут загружать оригинальный файл, когда он доступен, переименовывать событие и удалять вложения, если у них есть разрешение. Вложения изображения и PDF могут быть предварительно просмотрены. Office previews проходят через преобразование Exchange JSON во временный редактор только для чтения, а открытие предварительного просмотра не создает постоянный детский документ. Приложения Native Office и макросы никогда не запускаются.
+
+Преобразование вложения Office в онлайн-документ требует совместного хоста, разрешения на редактирование, поддержки конверсии и `getLink`. Конверсия создает независимый документ и сохраняет его личность в вложении, поэтому позже открывает повторное использование этого документа. Редактирование документа не перезаписывает исходные байты вложений. Отсутствующие, внешние или неподдерживаемые вложения сохраняют свой статус вместо того, чтобы превращаться в редактируемые объекты Office.
+
+Экспорт использует `oleAttachmentSource: 'original'` по умолчанию. Установите его на `'online'` для встраивания текущей подтвержденной версии каждого преобразованного онлайн-документа в этот один экспорт; сохраненные оригиналы не переписываются. Редакции должны синхронизироваться перед экспортом, а бэкэнд должен разрешить доступ к указанным документам. Передайте опцию в качестве второго аргумента в Docs and Slides Export APIs или в качестве четвертого аргумента в Sheets Export APIs. Варианты снимков принимают его в той же позиции. См. [Экспортный API](/reference/facade/univer#exportsheetbyunitidasync).
+
+Для постоянных вложений Exchange отправляет `fileID` и `sourceUnitID`, которым он владеет. Перед конвертацией по ссылке, импортный бэкэнд должен проверить, как они связаны, и проверить доступ вызывающего абонента. Опрос задачи может вернуть `progress.stage` как `reading` , `converting` `creating` или `done`. Для пользовательского интерфейса преобразования см. [Импорт вложений и прогресс API](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress)
+
+## Настройка вложений OLE [#ole-configuration]
+
+`UniverDrawingPlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| <ConfigKey depth={0}>ole</ConfigKey> | `object` |  | Настройки для вложений OLE. |
+| <ConfigKey depth={1}>getLink</ConfigKey> | `IOleConfig["getLink"]` |  | Создает ссылку приложения для онлайн-вложения. |
+| <ConfigKey depth={1}>attachmentIo</ConfigKey> | `object` |  | Читает и пишет оригинальное вложение в хранилище приложений. |
+| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | Сохраняет вложение в хранилище приложения и связывает с текущей единицей. |
+| <ConfigKey depth={2}>read</ConfigKey> | `(attachment: IBaseAttachment, signal?: AbortSignal) => Promise<Uint8Array>` |  | Читает байты вложения из хранилища приложения. |
+| <ConfigKey depth={1}>previewOffice</ConfigKey> | `IOleConfig["previewOffice"]` |  | Перекрывает поток предварительного просмотра Office. |
+| <ConfigKey depth={1}>createOfficePreview</ConfigKey> | `IOleConfig["createOfficePreview"]` |  | Создает предварительный просмотр Office с помощью обратного вызова приложения. |
+
+Добавьте `ole` к существующей регистрации `UniverDrawingPlugin` до регистрации Exchange. Маршрут ниже относится к приложению и должен указывать на UI документа приложения; необязательный второй аргумент `getLink` несет тип документа при необходимости. Exchange выполняет преобразование Office и обнаруживает состояние совместной работы. Приложения, на которые настроен UUID, также требуют `ole.attachmentIo` с авторизованными обратными вызовами `upload(file, targetUnitId)` и `read(attachment, signal)`. Предварительные просмотры Office требуют соответствующего рендеринга или предоставленного приложением `previewOffice` / `createOfficePreview` обратного вызова.
+
+```ts
+import { UniverDrawingPlugin } from '@univerjs/drawing'
+
+univer.registerPlugin(UniverDrawingPlugin, {
+  ole: {
+    getLink: (unitId) => `/documents/${encodeURIComponent(unitId)}`,
+  },
+})
+```
