@@ -28,7 +28,6 @@ export async function DocsFeedback({ lang, url }: IDocsFeedbackProps) {
         posthog.capture({
           event: 'on_view_docs',
           distinctId: 'anonymous',
-          options: { process_person_profile: false },
           properties: {
             url: pathname,
             lang,
@@ -37,6 +36,7 @@ export async function DocsFeedback({ lang, url }: IDocsFeedbackProps) {
             $os: agent.os.name,
             $device_type:
               agent.device.type === 'mobile' ? 'Mobile' : agent.device.type === 'tablet' ? 'Tablet' : 'Desktop',
+            $process_person_profile: false,
           },
         })
         await posthog.shutdown()

@@ -4,7 +4,7 @@ This is the official documentation site for Univer Office SDK, which includes We
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) >= 22.22.0
+- [Node.js](https://nodejs.org/) >= 22.18
 - [pnpm](https://pnpm.io/) >= 12
 
 ## Local Development
