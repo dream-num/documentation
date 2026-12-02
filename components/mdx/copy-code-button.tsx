@@ -12,7 +12,7 @@ export function CopyCodeButton({ code }: { code: string }) {
   return (
     <Button
       aria-label={t('common.copy-code')}
-      className="size-8 text-muted-foreground transition-colors"
+      className="size-7 text-muted-foreground transition-colors hover:text-foreground"
       size="icon"
       type="button"
       variant="ghost"
@@ -27,7 +27,7 @@ export function CopyCodeButton({ code }: { code: string }) {
         window.setTimeout(setCopied, 1200, false)
       }}
     >
-      {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      {copied ? <CheckIcon className="size-3.5 text-docs-accent" /> : <CopyIcon className="size-3.5" />}
     </Button>
   )
 }

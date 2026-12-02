@@ -5,17 +5,17 @@ import { clsx } from '@/lib/clsx'
 const calloutStyles = {
   info: {
     icon: InfoIcon,
-    className: 'border-[var(--separator)] bg-muted/40 [&>svg]:text-muted-foreground',
+    className: 'border-docs-accent-border bg-docs-accent-soft [&>svg]:text-docs-accent',
   },
   warning: {
     icon: TriangleAlertIcon,
     className:
-      'border-amber-600/20 bg-amber-500/5 [&>svg]:text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/5 dark:[&>svg]:text-amber-400',
+      'border-amber-600/25 bg-amber-500/6 [&>svg]:text-amber-600 dark:border-amber-400/25 dark:bg-amber-400/8 dark:[&>svg]:text-amber-400',
   },
   error: {
     icon: CircleAlertIcon,
     className:
-      'border-red-600/20 bg-red-500/5 [&>svg]:text-red-700 dark:border-red-400/20 dark:bg-red-400/5 dark:[&>svg]:text-red-400',
+      'border-red-600/25 bg-red-500/6 [&>svg]:text-red-600 dark:border-red-400/25 dark:bg-red-400/8 dark:[&>svg]:text-red-400',
   },
 } as const
 

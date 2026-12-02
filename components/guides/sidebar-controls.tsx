@@ -19,7 +19,7 @@ import {
 
 function SectionIcon({ item }: { item?: IGuideNavItem }) {
   return (
-    <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md border bg-background text-primary *:grid! *:size-4! *:min-w-4! *:place-items-center! *:border-0! *:bg-transparent! *:p-0! *:shadow-none! [&_svg]:size-4!">
+    <span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded border border-docs-accent-border bg-docs-accent-soft text-docs-accent *:grid! *:size-4! *:min-w-4! *:place-items-center! *:border-0! *:bg-transparent! *:p-0! *:shadow-none! [&_svg]:size-4!">
       {item?.icon ? item.icon : <LayersIcon aria-hidden="true" />}
     </span>
   )
@@ -80,35 +80,48 @@ export function GuidesSidebarControls({
 
   return (
     <>
-      <div className="flex flex-col gap-2">
-        <div className="space-y-3 px-1 pb-2">
+      <div
+        className={clsx(
+          'flex flex-col gap-1.5 px-1',
+          hasSections ? 'pb-1.5' : 'mb-3 border-b border-(--separator) pb-2.5',
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
           {currentSdk ? (
             <Link
               href="/overview"
-              className="flex min-h-8 items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex min-h-6 min-w-0 items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <ArrowLeftIcon aria-hidden="true" className="size-3.5" />
-              {t('office.overview')}
+              <ArrowLeftIcon aria-hidden="true" className="size-3 shrink-0" />
+              <span className="truncate">{t('office.overview')}</span>
             </Link>
-          ) : null}
-          <h2 className="text-base font-semibold text-foreground">{currentSdk?.name ?? 'Office SDK'}</h2>
+          ) : (
+            <h2 className="truncate text-xs font-semibold text-foreground">Office SDK</h2>
+          )}
+          <SidebarVersionSwitcher compact />
         </div>
-        <SidebarVersionSwitcher />
+        {currentSdk && !hasSections ? (
+          <h2 className="truncate pt-0.5 text-sm font-semibold text-foreground">{currentSdk.name}</h2>
+        ) : null}
       </div>
 
       {hasSections ? (
         <>
           <div ref={sentinelRef} aria-hidden="true" className="-mb-px h-px" />
           {/* Keep the scroll range stable while the button compacts. */}
-          <div data-compact={compact} data-guide-sidebar-switcher className="sticky top-0 z-20 h-16 bg-sidebar pt-2">
+          <div
+            data-compact={compact}
+            data-guide-sidebar-switcher
+            className="sticky top-0 z-20 mb-2 h-14 border-b border-(--separator) bg-sidebar py-1.5"
+          >
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
                   <button
                     ref={sectionButtonRef}
                     className={clsx(
-                      'flex w-full items-center gap-2 rounded-md bg-sidebar p-1 text-left transition-[height,background-color,color] duration-150 ease-out hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent/70 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset motion-reduce:transition-none',
-                      compact ? 'h-10' : 'h-12',
+                      'flex w-full items-center gap-2 rounded-md border border-(--separator) bg-card px-2 text-left transition-[height,border-color,background-color,color] duration-150 ease-out hover:border-foreground/20 hover:bg-accent/60 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset motion-reduce:transition-none',
+                      compact ? 'h-9' : 'h-11',
                     )}
                     type="button"
                   />
@@ -116,26 +129,28 @@ export function GuidesSidebarControls({
               >
                 <SectionIcon item={currentSection ?? currentSdk} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-foreground">
+                  <span className="block truncate text-[13px] leading-tight font-semibold text-foreground">
                     {currentSection?.name ?? (isWebSdk ? labels.products : t('office.modules'))}
                   </span>
                   <span
                     aria-hidden={compact}
                     className={clsx(
-                      'block truncate text-sm text-muted-foreground transition-[height,opacity,visibility] duration-150 ease-out motion-reduce:transition-none',
-                      compact ? 'invisible h-0 opacity-0' : 'visible h-5 opacity-100',
+                      'block truncate text-[11px] leading-tight text-muted-foreground transition-[height,opacity,visibility] duration-150 ease-out motion-reduce:transition-none',
+                      compact ? 'invisible h-0 opacity-0' : 'visible mt-0.5 h-3.5 opacity-100',
                     )}
                   >
                     {currentSection?.description ?? currentSdk?.name}
                   </span>
                 </span>
-                <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
+                <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64">
+              <DropdownMenuContent align="start" className="w-60">
                 {!isWebSdk && sdkHref ? (
-                  <DropdownMenuItem render={<Link className="min-h-10 justify-between" href={sdkHref} />}>
+                  <DropdownMenuItem render={<Link className="min-h-9 justify-between" href={sdkHref} />}>
                     {t('navigation.overview')}
-                    {!currentSection ? <CheckIcon aria-hidden="true" className="ml-auto size-4" /> : null}
+                    {!currentSection ? (
+                      <CheckIcon aria-hidden="true" className="ml-auto size-3.5 text-docs-accent" />
+                    ) : null}
                   </DropdownMenuItem>
                 ) : null}
                 {sectionItems.map((item) => (
@@ -143,7 +158,7 @@ export function GuidesSidebarControls({
                     key={item.id}
                     render={
                       <Link
-                        className="min-h-10 justify-between"
+                        className="min-h-9 justify-between"
                         href={getGuideSectionSwitchHref(item, pathname) ?? '#'}
                       />
                     }
@@ -152,7 +167,9 @@ export function GuidesSidebarControls({
                       {item.icon ? <NavIconFrame icon={item.icon} /> : null}
                       <span className="truncate">{item.name}</span>
                     </span>
-                    {item.id === currentSection?.id ? <CheckIcon className="ml-auto size-4" /> : null}
+                    {item.id === currentSection?.id ? (
+                      <CheckIcon className="ml-auto size-3.5 text-docs-accent" />
+                    ) : null}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>

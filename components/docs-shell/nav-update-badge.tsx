@@ -33,11 +33,7 @@ export function NavUpdateBadge({
     return (
       <span
         title={description}
-        className={clsx(
-          'size-1.5 shrink-0 rounded-full bg-muted-foreground ring-2 ring-sidebar',
-          visibility,
-          className,
-        )}
+        className={clsx('size-1.5 shrink-0 rounded-full bg-docs-accent ring-2 ring-sidebar', visibility, className)}
       >
         <span className="sr-only">{description}</span>
       </span>
@@ -49,7 +45,7 @@ export function NavUpdateBadge({
       variant="outline"
       title={description}
       className={clsx(
-        'rounded-full border-border/70 bg-background px-1.5 py-0 text-[11px] leading-[18px] text-muted-foreground',
+        'rounded border-docs-accent-border bg-docs-accent-soft px-1.5 py-0 font-mono text-[10px] leading-[17px] text-docs-accent',
         visibility,
         className,
       )}

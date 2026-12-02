@@ -1,11 +1,11 @@
 'use client'
 
-import { CheckIcon, ChevronsUpDownIcon, TagIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, ChevronsUpDownIcon, TagIcon } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { getGuideVersionHref, guideVersions } from '@/lib/guides/versions'
 
-export function SidebarVersionSwitcher() {
+export function SidebarVersionSwitcher({ compact = false }: { compact?: boolean }) {
   const locale = useLocale()
   const t = useTranslations('docs')
   const currentVersion = guideVersions.find((version) => version.isCurrent) ?? guideVersions[0]
@@ -14,28 +14,41 @@ export function SidebarVersionSwitcher() {
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button
-            className="flex w-full items-center gap-2 rounded-md p-1 text-left transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent/70 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset"
-            type="button"
-          />
+          compact ? (
+            <button
+              aria-label={`${t('version')}: ${currentVersion?.label ?? ''}`}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-(--separator) bg-card px-1.5 font-mono text-[11px] font-medium text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none"
+              type="button"
+            />
+          ) : (
+            <button
+              className="flex h-9 w-full items-center gap-2 rounded-md border border-(--separator) bg-card px-2.5 text-left transition-colors hover:border-foreground/20 hover:bg-accent/60 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset"
+              type="button"
+            />
+          )
         }
       >
-        <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md border bg-background text-primary">
-          <TagIcon className="size-4" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-foreground">{t('version')}</span>
-          <span className="block truncate text-sm text-muted-foreground">{currentVersion?.label}</span>
-        </span>
-        <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
+        {compact ? (
+          <>
+            <span>{currentVersion?.label}</span>
+            <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+          </>
+        ) : (
+          <>
+            <TagIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{t('version')}</span>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">{currentVersion?.label}</span>
+            <ChevronsUpDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          </>
+        )}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
+      <DropdownMenuContent align={compact ? 'end' : 'start'} className="w-56">
         {guideVersions.map((version) => {
           const href = getGuideVersionHref(version, locale)
           const content = (
             <>
-              <span>{version.label}</span>
-              {version.isCurrent ? <CheckIcon className="size-4" /> : null}
+              <span className="font-mono text-xs">{version.label}</span>
+              {version.isCurrent ? <CheckIcon className="size-3.5 text-docs-accent" /> : null}
             </>
           )
 
