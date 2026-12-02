@@ -557,6 +557,9 @@ const ruRUMessages = {
     toc: {
       title: 'Содержание',
       'no-headings': 'Заголовков нет',
+      'back-to-top': 'Наверх',
+      'expand-section': 'Развернуть раздел',
+      'collapse-section': 'Свернуть раздел',
     },
     feedback: {
       question: 'Насколько полезно это руководство?',

@@ -558,6 +558,9 @@ const frFRMessages = {
     toc: {
       title: 'Table des matières',
       'no-headings': 'Aucun titre disponible',
+      'back-to-top': 'Haut',
+      'expand-section': 'Déplier la section',
+      'collapse-section': 'Replier la section',
     },
     feedback: {
       question: 'Que pensez-vous de ce guide ?',

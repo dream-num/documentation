@@ -544,6 +544,9 @@ const zhTWMessages = {
     toc: {
       title: '目錄',
       'no-headings': '沒有可用的目錄',
+      'back-to-top': '頂部',
+      'expand-section': '展開章節',
+      'collapse-section': '摺疊章節',
     },
     feedback: {
       question: '你覺得這篇文檔如何？',

@@ -558,6 +558,9 @@ const esESMessages = {
     toc: {
       title: 'Tabla de contenido',
       'no-headings': 'Sin encabezados disponible',
+      'back-to-top': 'Arriba',
+      'expand-section': 'Expandir sección',
+      'collapse-section': 'Contraer sección',
     },
     feedback: {
       question: '¿Cómo es esta guía?',

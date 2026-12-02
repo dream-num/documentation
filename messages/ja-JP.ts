@@ -554,6 +554,9 @@ const jaJPMessages = {
     toc: {
       title: '目次',
       'no-headings': '利用可能な目次がありません',
+      'back-to-top': '先頭へ',
+      'expand-section': 'セクションを展開',
+      'collapse-section': 'セクションを折りたたむ',
     },
     feedback: {
       question: 'このガイドはいかがですか？',
