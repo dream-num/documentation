@@ -1,32 +1,28 @@
 import { readFile } from 'node:fs/promises'
-
-import type { IStructuredData, ITocItem } from '@amamo/mdx'
+import type { IStructuredData } from '@amamo/mdx'
 import type { StructuredData } from 'fumadocs-core/mdx-plugins/remark-structure'
 import type { PageData, StaticSource } from 'fumadocs-core/source'
-import type { MDXContent, MDXModule } from 'mdx/types'
-
+import type { MDXContent } from 'mdx/types'
+import type { IGeneratedDocument } from '@/.amamo-mdx/collections.mjs'
 import type { IAmamoMetaData, IFileInfo } from './amamo-metadata'
 import { renderAgentMarkdown } from './agent-docs/mdx-projection'
 import { createAmamoMetadataSource } from './amamo-metadata'
 
-interface IAmamoModule<TFrontmatter> extends MDXModule {
+type AmamoModule<TFrontmatter> = Awaited<ReturnType<IGeneratedDocument['load']>> & {
   default: MDXContent
-  frontmatter: TFrontmatter
-  structuredData: IStructuredData
-  toc: readonly ITocItem[]
+  frontmatter: Readonly<TFrontmatter>
 }
 
 type AmamoPageData<TFrontmatter extends PageData> = TFrontmatter & {
   getText: (type: 'processed' | 'raw') => Promise<string>
   info: IFileInfo
-  load: () => Promise<IAmamoModule<TFrontmatter>>
+  load: () => Promise<AmamoModule<TFrontmatter>>
   structuredData: () => Promise<StructuredData>
 }
 
-export interface IAmamoDocument<TFrontmatter extends PageData> {
+export interface IAmamoDocument<TFrontmatter extends PageData> extends IGeneratedDocument {
   readonly frontmatter: Readonly<TFrontmatter>
-  readonly key: string
-  readonly load: () => Promise<IAmamoModule<TFrontmatter>>
+  readonly load: () => Promise<AmamoModule<TFrontmatter>>
 }
 
 function toFumadocsStructuredData(data: IStructuredData): StructuredData {
@@ -47,7 +43,7 @@ export async function createAmamoSource<TFrontmatter extends PageData>(
     // Metadata pages preserve the document order and precede folder metadata.
     const document = documents[index]
     const { fullPath } = file.data.info
-    let contentModulePromise: Promise<IAmamoModule<TFrontmatter>> | undefined
+    let contentModulePromise: Promise<AmamoModule<TFrontmatter>> | undefined
     let sourcePromise: Promise<string> | undefined
     let processedPromise: Promise<string> | undefined
     const load = () => (contentModulePromise ??= document.load())
