@@ -2,16 +2,16 @@
 title: Next.js에 통합
 ---
 
-[설치 및 기본 사용](/guides/pdfs/getting-started/installation)로 시작하십시오. 아래 예로는 Next.js 앱 라우터를 사용하여 Univer Pdf를 컨테이너에 명시된 높이로 마운트합니다.
+시작하기 전에 [설치 및 기본 사용법](/guides/pdfs/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer PDFs를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
 
-`ssr: false`[^ssr] 클라이언트 구성 요소에서 편집기를로드하십시오. `use client` 지시어는 혼자서 사전 렌더링을 비활성화하지 않습니다. [Next.js](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)를 참조하십시오.
+`next/dynamic`에 `ssr: false`[^ssr]를 지정해 에디터를 불러오세요. `'use client'` 지시어만으로는 클라이언트 경계만 표시될 뿐, Next.js는 기본적으로 서버에서 초기 프리렌더링을 수행합니다. 자세한 내용은 [Next.js: SSR 건너뛰기](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)를 참고하세요.
 
-`YOUR_CLIENT_LICENSE`가 나타낸 클라이언트 라이선스 콘텐츠를 배치합니다. 파일 경로는 여기에 작동하지 않습니다. [라이센스 구성](/server/license)를 참조하십시오.
+## 빠른 시작(App Router)
 
 ### 통합 단계
 
-1. `useEffect`에서 Univer 인스턴스를 만듭니다.
-2. `useEffect`의 정리 함수에서 인스턴스를 해제합니다.
+1. 클라이언트 에디터 컴포넌트를 작성하고 `useEffect` 안에서 Univer를 마운트 및 정리합니다.
+2. `dynamic(..., { ssr: false })`를 가벼운 클라이언트 로더 컴포넌트로 분리해 `page.tsx`를 기본 Server Component로 유지합니다.
 
 ### 플러그인 설정 [#plugin-configuration]
 
@@ -19,31 +19,22 @@ title: Next.js에 통합
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 편집기를 마운트할 DOM 요소 또는 요소 ID입니다. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 클라이언트 라이선스 파일의 내용입니다. |
+| `container` | `string \| HTMLElement` |  | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
 ### 예제 코드
-
-각 마운트는 자신의 아이 컨테이너를 가져옵니다. Disposal은 React 정리 후 마이크로 작업에서 실행되므로 React 루트가 React 커밋에서 비동기적으로 마운트되지 않습니다.
 
 ```tsx title="univer-editor.tsx"
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIkoKR from '@univerjs-pro/pdfs-ui/locale/ko-KR'
+import PdfsUIKoKR from '@univerjs-pro/pdfs-ui/locale/ko-KR'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignkoKR from '@univerjs/design/locale/ko-KR'
+import DesignKoKR from '@univerjs/design/locale/ko-KR'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIkoKR from '@univerjs/ui/locale/ko-KR'
+import UIKoKR from '@univerjs/ui/locale/ko-KR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -65,16 +56,13 @@ export default function UniverEditor() {
       locale: LocaleType.KO_KR,
       locales: {
         [LocaleType.KO_KR]: mergeLocales(
-          DesignkoKR,
-          UIkoKR,
-          PdfsUIkoKR,
+          DesignKoKR,
+          UIKoKR,
+          PdfsUIKoKR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'YOUR_CLIENT_LICENSE',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -94,16 +82,37 @@ export default function UniverEditor() {
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: 서버 사이드 렌더링(SSR)은 브라우저가 페이지를 로드하기 전에 렌더링 코드를 실행합니다. 이 환경에는 `window`와 DOM이 없습니다. Client Component도 사전 렌더링될 수 있으므로 편집기 컴포넌트의 SSR을 별도로 꺼야 합니다.
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## 핵심 동작 원리 및 추가 설정
+
+### 별도의 클라이언트 로더로 분리하는 이유
+
+App Router의 `page.tsx`는 기본적으로 Server Component이며, Next.js 15 이상에서는 Server Component 내부에서 직접 `dynamic(..., { ssr: false })`를 호출할 수 없습니다. `'use client'` 로더로 분리하면 `page.tsx`의 서버 기능을 그대로 유지할 수 있고, `loading`에 동일한 높이(`600px`)를 지정해 하이드레이션 시 레이아웃 이동(CLS)도 방지할 수 있습니다.
+
+### Pages Router 및 패키지 트랜스파일 설정
+
+Pages Router(`pages/`)를 사용하는 경우 페이지 파일 상단에서 바로 `dynamic(() => import('../components/univer-editor'), { ssr: false })`를 호출하면 됩니다. 모노레포나 커스텀 번들러 구성에서 ESM 해석 오류가 발생하면 `next.config.ts`의 `transpilePackages`에 해당 패키지를 추가하세요:
+
+[^ssr]: 서버 사이드 렌더링(SSR)은 브라우저가 페이지를 받기 전에 Node.js에서 컴포넌트를 먼저 실행하므로 `window`, `document`, Canvas가 존재하지 않습니다. 에디터의 SSR을 끄면 브라우저에서만 로드 및 실행됩니다.

@@ -112,7 +112,7 @@ export function GuidesSidebarControls({
           <div
             data-compact={compact}
             data-guide-sidebar-switcher
-            className="sticky top-0 z-20 mb-2 h-14 border-b border-(--separator) bg-sidebar py-1.5"
+            className="sticky top-0 z-20 mb-2 h-14 bg-sidebar/95 py-1.5 backdrop-blur-xs"
           >
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -120,7 +120,7 @@ export function GuidesSidebarControls({
                   <button
                     ref={sectionButtonRef}
                     className={clsx(
-                      'flex w-full items-center gap-2 rounded-md border border-(--separator) bg-card px-2 text-left transition-[height,border-color,background-color,color] duration-150 ease-out hover:border-foreground/20 hover:bg-accent/60 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset motion-reduce:transition-none',
+                      'flex w-full items-center gap-2 rounded-lg border border-(--separator) bg-card px-2 text-left shadow-2xs transition-[height,border-color,background-color,color] duration-150 ease-out hover:border-border hover:bg-accent/50 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:outline-none focus-visible:ring-inset motion-reduce:transition-none',
                       compact ? 'h-9' : 'h-11',
                     )}
                     type="button"

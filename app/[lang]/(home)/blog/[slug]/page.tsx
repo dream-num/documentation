@@ -3,6 +3,7 @@ import { getTranslations } from 'next-intl/server'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Locale } from '@/i18n/routing'
+import { AgentDocsLinks } from '@/components/agent-docs-links'
 import { DocsToc } from '@/components/docs-shell/toc'
 import { Footer } from '@/components/footer'
 import { getGuidesMDXComponents } from '@/components/mdx/components'
@@ -92,6 +93,7 @@ export default async function Page({ params }: IProps) {
 
   return (
     <>
+      <AgentDocsLinks collection="blog" lang={lang} pageUrl={page.url} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }}

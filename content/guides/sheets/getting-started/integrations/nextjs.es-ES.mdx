@@ -2,34 +2,34 @@
 title: Integrar en Next.js
 ---
 
-Antes de comenzar, lea [instalación y uso básico](/guides/sheets/getting-started/installation). El ejemplo monta las hojas Univer en un contenedor con una altura explícita, utilizando el router de aplicación Next.js .
+Antes de integrar Univer Sheets, revisa [instalación y uso básico](/guides/sheets/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
-Cargar al editor de un componente cliente con `ssr: false`[^ssr]. Una directiva `use client` por sí sola no desactiva prerendering. Ver [Next.js: SSR de salto](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr) para detalles.
+Carga el editor mediante `next/dynamic` con `ssr: false`[^ssr]. Añadir `'use client'` solo marca la frontera de cliente, pero Next.js sigue prerenderizando los Client Components en el servidor de forma predeterminada. Consulta [Next.js: omitir SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
+
+## Inicio rápido (App Router)
 
 ### Pasos de integración
 
-1. Inicializa Univer dentro de `useEffect`.
-2. Desplazamiento de Univer en la función de limpieza devuelta por `useEffect`.
+1. Crea el Client Component del editor e inicializa Univer dentro de `useEffect`.
+2. Encapsula `dynamic(..., { ssr: false })` en un cargador cliente ligero para que `page.tsx` siga siendo un Server Component.
 
-### Configuración de preajustes [#preset-configuration]
+### Configuración del preset [#preset-configuration]
 
 `UniverSheetsCorePreset`
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor, o su ID. |
 
-### Código de ejemplo
-
-Cada montura utiliza su propio contenedor para niños. La eliminación de aplazamientos de limpieza a un microtarea, por qué punto React ha terminado su propia limpieza, por lo que las raíces React anidadas nunca se montan sincrónicamente durante un compromiso React.
+### Ejemplo
 
 ```tsx title="univer-editor.tsx"
 'use client'
 
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { useEffect, useRef } from 'react'
+import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
+import UniverPresetSheetsCoreEsES from '@univerjs/preset-sheets-core/locales/es-ES'
+import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
 
@@ -44,10 +44,10 @@ export default function UniverEditor() {
     host.append(container)
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.ES_ES,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.ES_ES]: mergeLocales(
+          UniverPresetSheetsCoreEsES,
         ),
       },
       presets: [
@@ -67,22 +67,54 @@ export default function UniverEditor() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: El renderizado del lado del servidor (SSR) ejecuta el código de renderizado antes de cargar la página en el navegador, sin `window` ni DOM. Un Client Component también puede prerenderizarse, por lo que debe desactivar el SSR del componente del editor.
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## Detalles clave y configuración
+
+### Por qué usar un cargador cliente separado
+
+En App Router, `page.tsx` es un Server Component de forma predeterminada y Next.js 15+ no permite llamar a `dynamic(..., { ssr: false })` directamente dentro de un Server Component. Aislar la importación dinámica en `univer-editor-loader.tsx` mantiene `page.tsx` en el servidor, mientras que el marcador `loading` con la misma altura (`600px`) evita saltos de diseño (CLS) al hidratar.
+
+### Pages Router y transpilación de paquetes
+
+En Pages Router (`pages/`), puedes llamar a `dynamic(() => import('../components/univer-editor'), { ssr: false })` directamente en el nivel superior del archivo de página. Si un monorepo o configuración personalizada arroja errores de resolución ESM, añade los paquetes de Univer a `transpilePackages` en `next.config.ts`:
+
+```typescript title="next.config.ts"
+import type { NextConfig } from 'next'
+
+const nextConfig: NextConfig = {
+  transpilePackages: [
+    '@univerjs/presets',
+    '@univerjs/preset-sheets-core',
+  ],
+}
+
+export default nextConfig
+```
+
+[^ssr]: El renderizado en servidor (SSR) evalúa los módulos de componentes en Node.js antes de enviar HTML al navegador, donde no existen `window`, `document` ni Canvas. Desactivar SSR garantiza que el editor solo se cargue y ejecute en el navegador.

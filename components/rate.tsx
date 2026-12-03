@@ -124,7 +124,7 @@ export function Rate({
 
       <CollapsibleContent className="mt-3">
         {previous ? (
-          <div className="flex flex-col items-center gap-2.5 rounded-md border border-(--separator) bg-card px-4 py-5 text-center text-sm text-muted-foreground">
+          <div className="flex flex-col items-center gap-2.5 rounded-lg border border-(--separator) bg-card px-4 py-5 text-center text-sm text-muted-foreground">
             <p className="m-0">{t('docs.feedback.thanks')}</p>
             <div className="flex flex-row items-center gap-2">
               <Button
@@ -143,7 +143,7 @@ export function Rate({
         ) : (
           <form className="flex flex-col gap-2.5" onSubmit={submit}>
             <textarea
-              className="resize-none rounded-md border border-(--separator) bg-card p-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-docs-accent focus-visible:outline-none"
+              className="resize-none rounded-lg border border-(--separator) bg-card p-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-docs-accent focus-visible:outline-none"
               value={message}
               placeholder={t('docs.feedback.message')}
               autoFocus

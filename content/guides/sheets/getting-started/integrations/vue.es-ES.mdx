@@ -3,56 +3,55 @@ title: Integrar en Vue
 ---
 
 <Callout>
-  Para utilizar los componentes Vue como componentes personalizados en el editor, consulte [componentes personalizados](/guides/sheets/ui/components#vue).
+  Para renderizar componentes de Vue dentro de barras laterales o diálogos de Univer, consulta [componentes personalizados](/guides/sheets/ui/components#vue).
 </Callout>
 
-Antes de integrar Univer en un proyecto Vue, lea [instalación y uso básico](/guides/sheets/getting-started/installation) y familiaricese con los componentes Vue con ganchos de ciclo de vida.
+Antes de integrar Univer Sheets, revisa [instalación y uso básico](/guides/sheets/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
 ## Vue 3.x
 
-### Notas antes de la integración
-
-- No proxy las instancias Univer o FUniver. Los ejes pueden causar errores impredecibles o problemas de rendimiento.
-
 ### Pasos de integración
 
-1. Inicializar Univer en `onMounted`.
-2. Desplazamiento de Univer en `onBeforeUnmount`.
+1. Guarda la instancia en una variable normal e inicializa Univer en `onMounted`.
+2. Llama a `dispose()` en `onBeforeUnmount` y restablece la variable a `null`.
 
-### Configuración de preajustes [#preset-configuration]
+### Configuración del preset [#preset-configuration]
 
 `UniverSheetsCorePreset`
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor, o su ID. |
 
 ### Ejemplo
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
+import UniverPresetSheetsCoreEsES from '@univerjs/preset-sheets-core/locales/es-ES'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
-    locale: LocaleType.EN_US,
+    locale: LocaleType.ES_ES,
     locales: {
-      [LocaleType.EN_US]: mergeLocales(
-        UniverPresetSheetsCoreEnUS,
+      [LocaleType.ES_ES]: mergeLocales(
+        UniverPresetSheetsCoreEsES,
       ),
     },
     presets: [
       UniverSheetsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -69,40 +68,47 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
+### Notas sobre reactividad, estilos y SSR
+
+- **Nunca envuelvas Univer en `ref()` ni `reactive()`**: la instrumentación profunda con `Proxy` de Vue 3 intercepta el contenedor de inyección de dependencias y los flujos internos de `Univer` y `FUniver`, provocando errores o caídas de rendimiento. Usa una variable `let` normal, o bien `shallowRef()` / `markRaw()` si necesitas reactividad en la referencia.
+- **Límites de `<style scoped>`**: los estilos `scoped` no afectan al DOM interno generado dinámicamente por Univer ni a los menús, diálogos o tooltips montados en `document.body`. Coloca las personalizaciones en una hoja global o usa `:deep()`.
+- **Nuxt y Vue SSR**: en Nuxt 3 u otros entornos SSR, envuelve el componente del editor en `<ClientOnly>` (o nómbralo `*.client.vue`), o importa dinámicamente los paquetes de Univer con `import()` dentro de `onMounted`.
+
 ## Vue 2.x [#vue-2x]
 
-Esta sección está destinada a aplicaciones que ya usan Vue 2. El ejemplo utiliza Vue **2.7.16**, Vite **6.3.6** y `@vitejs/plugin-vue2` **2.3.3**. Para proyectos nuevos, usa Vue 3.
+Esta sección cubre aplicaciones Vue 2 existentes (probado con Vue **2.7.16**, Vite **6.3.6** y `@vitejs/plugin-vue2` **2.3.3**; inicia proyectos nuevos en Vue 3). Para probar una configuración funcional de inmediato, descarga el [proyecto mínimo de Vue 2](/assets/examples/vue2/univer-vue2-starter.zip) y ejecuta `npm install && npm run dev`.
 
-Para probar el ejemplo de un proyecto vacío, descargue y extraiga el [starter](/assets/examples/vue2/univer-vue2-starter.zip), ejecute `npm install` y `npm run dev`; abra la URL impresa en el terminal. La interfaz de inicio está en inglés. Si ya tiene un proyecto Vue 2, siga los pasos a continuación.
+### Instalar dependencias alineadas
 
-### Instalar dependencias coherentes
+Instala Univer junto con las dependencias pares explícitas de React 18 y RxJS (especialmente al usar `pnpm` o `yarn`):
 
 ```bash
 npm install @univerjs/presets @univerjs/preset-sheets-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### Añadir el componente a tu página
+### Montar con Options API
 
-Mantenga la instancia Univer y los objetos Facade fuera de `data`. Crear el editor en `mounted`, una vez que el contenedor existe, y llamar `univer.dispose()` en `beforeDestroy`. No deseche de nuevo la misma instancia a través de Facade.
+No declares `univerInstance` dentro de `data()`, ya que Vue 2 recorrería recursivamente sus propiedades internas para hacerlas reactivas. Asígnalo directamente en `this` dentro de `mounted()` y límpialo en `beforeDestroy()`:
 
 ```vue
 <script>
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
+import UniverPresetSheetsCoreEsES from '@univerjs/preset-sheets-core/locales/es-ES'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
 export default {
   mounted() {
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.ES_ES,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.ES_ES]: mergeLocales(
+          UniverPresetSheetsCoreEsES,
         ),
       },
       presets: [
@@ -112,20 +118,18 @@ export default {
       ],
     })
 
-    this.univerInstance = univer
-    this.univerAPI = univerAPI
-
     const workbook = univerAPI.createWorkbook({})
     workbook.getActiveSheet().getRange('A1:D3').setValues([
       ['Item', 'Quantity', 'Unit price', 'Total'],
       ['Notebook', 3, 12, '=B2*C2'],
       ['Pen', 5, 2, '=B3*C3'],
     ])
+
+    this.univerInstance = univer
   },
   beforeDestroy() {
     this.univerInstance?.dispose()
     this.univerInstance = null
-    this.univerAPI = null
   },
 }
 </script>
@@ -135,20 +139,36 @@ export default {
 </template>
 ```
 
-### Comprobar el resultado
+Tras el montaje, la celda `D2` calcula **36**; al cambiar `B2` de **3** a **4**, el total pasa automáticamente a **48**.
 
-El total en la primera fila es **36**. Cambia la cantidad de **3** a **4**, y el total se convierte en **48** . Luego retira y remonta el componente para verificar que la limpieza funciona.
+### Solución de problemas
 
-### Si falla la inicialización
-
-Si se produce un error `setConfig`, compare su configuración con el starter e inspeccione el árbol de dependencia con el comando abajo. Mantenga un conjunto de paquetes Univer compatible, además de un par React/ReactDOM compatible. Un rastro de pila por sí solo no prueba que Vue 2 no es compatible.
+**Errores `setConfig` o de inyección al iniciar**: revisa el árbol de dependencias para confirmar que todos los paquetes `@univerjs/*` comparten exactamente la misma versión y que solo se resuelve una copia de `react` / `react-dom`:
 
 ```bash
 npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-sheets-core react react-dom
 ```
 
-Si sólo el área del editor está en blanco, compruebe que su contenedor tiene una altura y que el preset CSS es importado. No haga que la instancia Univer sea reactivada únicamente para mantenerla en el componente.
+**Aviso `ResizeObserver loop limit exceeded` en desarrollo**: algunos overlays de desarrollo en Vue 2 muestran notificaciones benignas de `ResizeObserver` al redimensionar paneles. Puedes aplicar un debounce en desarrollo para silenciarlo:
 
-### Webpack 4 / Vue CLI 3–4
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
 
-El starter utiliza Vite y las exportaciones de paquetes, por lo que una construcción exitosa no verifica Webpack 4. Si su construcción heredada no puede resolver las exportaciones de Facade o locale, actualice la herramienta de construcción. Copiar parte de una lista de alias puede ocultar módulos perdidos o duplicados.
+**Webpack 4 / Vue CLI 3–4**: los paquetes de Univer dependen del campo `exports` de `package.json` para resolver subrutas como `/facade` y `/locales/*`. Webpack 4 no soporta `exports`; actualiza a Vite o Webpack 5 en lugar de mantener alias manuales incompletos.

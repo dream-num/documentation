@@ -191,7 +191,7 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
       ref={listRef}
       id={listId}
       data-config-options-list
-      className={clsx('my-5 overflow-hidden rounded-md border border-(--separator) bg-card', className)}
+      className={clsx('my-5 overflow-hidden rounded-lg border border-(--separator) bg-card', className)}
     >
       {parents.length > 0 && (
         <div

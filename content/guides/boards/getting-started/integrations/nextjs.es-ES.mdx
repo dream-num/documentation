@@ -2,16 +2,16 @@
 title: Integrar en Next.js
 ---
 
-Lea el [instalación y uso básico](/guides/boards/getting-started/installation) primero. Este ejemplo monta las tablas Univer de un cliente de router de aplicaciones Next.js Componente en un contenedor con una altura explícita.
+Antes de integrar Univer Boards, revisa [instalación y uso básico](/guides/boards/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
-Cargar al editor de un componente de cliente con `ssr: false`[^ssr]. Agregar `use client` no desactiva prerendering por sí mismo. Ver [SSR de esquí en Next.js](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
+Carga el editor mediante `next/dynamic` con `ssr: false`[^ssr]. Añadir `'use client'` solo marca la frontera de cliente, pero Next.js sigue prerenderizando los Client Components en el servidor de forma predeterminada. Consulta [Next.js: omitir SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
 
-Reemplazamiento `YOUR_CLIENT_LICENSE` con el contenido de licencia del cliente, no con una ruta de archivo. [Configuración de la licencia](/server/license).
+## Inicio rápido (App Router)
 
 ### Pasos de integración
 
-1. Inicializa Univer en `useEffect`.
-2. Libera Univer en `useEffect cleanup`.
+1. Crea el Client Component del editor e inicializa Univer dentro de `useEffect`.
+2. Encapsula `dynamic(..., { ssr: false })` en un cargador cliente ligero para que `page.tsx` siga siendo un Server Component.
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -19,17 +19,9 @@ Reemplazamiento `YOUR_CLIENT_LICENSE` con el contenido de licencia del cliente, 
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
-
-Cada montaje crea su propio contenedor hijo. La instancia se libera en una microtarea tras la limpieza del componente React contenedor. Así se evita desmontar de forma síncrona las raíces React anidadas durante un commit.
+### Ejemplo
 
 ```tsx title="univer-editor.tsx"
 'use client'
@@ -37,21 +29,20 @@ Cada montaje crea su propio contenedor hijo. La instancia se libera en una micro
 import { useEffect, useRef } from 'react'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIesES from '@univerjs-pro/boards-ui/locale/es-ES'
+import BoardsUIEsES from '@univerjs-pro/boards-ui/locale/es-ES'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIesES from '@univerjs-pro/ink-ui/locale/es-ES'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIEsES from '@univerjs-pro/ink-ui/locale/es-ES'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignesES from '@univerjs/design/locale/es-ES'
+import DesignEsES from '@univerjs/design/locale/es-ES'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIesES from '@univerjs/docs-ui/locale/es-ES'
+import DocsUIEsES from '@univerjs/docs-ui/locale/es-ES'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIesES from '@univerjs/drawing-ui/locale/es-ES'
+import DrawingUIEsES from '@univerjs/drawing-ui/locale/es-ES'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIesES from '@univerjs/ui/locale/es-ES'
+import UIEsES from '@univerjs/ui/locale/es-ES'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -74,19 +65,16 @@ export default function UniverEditor() {
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          DocsUIesES,
-          DrawingUIesES,
-          InkUIesES,
-          BoardsUIesES,
+          DesignEsES,
+          UIEsES,
+          DocsUIEsES,
+          DrawingUIEsES,
+          InkUIEsES,
+          BoardsUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'YOUR_CLIENT_LICENSE',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -111,16 +99,37 @@ export default function UniverEditor() {
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: El renderizado del lado del servidor (SSR) ejecuta el código de renderizado antes de cargar la página en el navegador, sin `window` ni DOM. Un Client Component también puede prerenderizarse, por lo que debe desactivar el SSR del componente del editor.
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## Detalles clave y configuración
+
+### Por qué usar un cargador cliente separado
+
+En App Router, `page.tsx` es un Server Component de forma predeterminada y Next.js 15+ no permite llamar a `dynamic(..., { ssr: false })` directamente dentro de un Server Component. Aislar la importación dinámica en `univer-editor-loader.tsx` mantiene `page.tsx` en el servidor, mientras que el marcador `loading` con la misma altura (`600px`) evita saltos de diseño (CLS) al hidratar.
+
+### Pages Router y transpilación de paquetes
+
+En Pages Router (`pages/`), puedes llamar a `dynamic(() => import('../components/univer-editor'), { ssr: false })` directamente en el nivel superior del archivo de página. Si un monorepo o configuración personalizada arroja errores de resolución ESM, añade los paquetes de Univer a `transpilePackages` en `next.config.ts`:
+
+[^ssr]: El renderizado en servidor (SSR) evalúa los módulos de componentes en Node.js antes de enviar HTML al navegador, donde no existen `window`, `document` ni Canvas. Desactivar SSR garantiza que el editor solo se cargue y ejecute en el navegador.

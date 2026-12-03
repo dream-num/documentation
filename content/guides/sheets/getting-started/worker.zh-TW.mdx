@@ -7,90 +7,6 @@ icon: CircuitBoard
 
 在 Sheets 中，Worker 通常承擔公式計算等計算密集型任務。把這類工作放到 Worker 程序中執行，可以減輕主執行緒的負擔；工作簿包含大量公式時，頁面渲染和互動不會受到影響。
 
-## 外掛模式
-
-本節以[安裝和基本使用](/guides/sheets/getting-started/installation)中的外掛模式為基礎。渲染和 UI 外掛保留在主執行緒。請將下面三個計算外掛的註冊替換為範例中的寫法，並在建立工作簿之前註冊主執行緒 RPC 外掛。
-
-`UniverRPCMainThreadPlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `workerURL` | `string \| URL \| Worker` |  | 連線至負責公式計算的 Worker。 |
-
-`UniverFormulaEnginePlugin` | `UniverSheetsPlugin` | `UniverSheetsFormulaPlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` | `false` | 公式交給 Worker 計算時，略過主執行緒的公式計算。 |
-
-```typescript title="main.ts"
-import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
-import { UniverRPCMainThreadPlugin } from '@univerjs/rpc'
-import { UniverSheetsPlugin } from '@univerjs/sheets'
-import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula'
-
-univer.registerPlugin(UniverRPCMainThreadPlugin, {
-  workerURL: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
-})
-univer.registerPlugin(UniverFormulaEnginePlugin, { notExecuteFormula: true })
-univer.registerPlugin(UniverSheetsPlugin, { notExecuteFormula: true })
-univer.registerPlugin(UniverSheetsFormulaPlugin, { notExecuteFormula: true })
-```
-
-Worker 中只包含下面列出的資料和計算外掛，不應註冊 UI 或渲染外掛。在主執行緒中，`notExecuteFormula: true` 表示把公式計算交給 Worker。
-
-`UniverSheetsPlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `onlyRegisterFormulaRelatedMutations` | `boolean` | `false` | 在 Worker 中只註冊公式計算所需的變更。 |
-
-```typescript title="worker.ts"
-import { LocaleType, Univer } from '@univerjs/core'
-import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula/worker'
-import { UniverRPCWorkerThreadPlugin } from '@univerjs/rpc/worker'
-import { UniverSheetsPlugin } from '@univerjs/sheets/worker'
-import { UniverRemoteSheetsFormulaPlugin } from '@univerjs/sheets-formula/worker'
-
-const univer = new Univer({ locale: LocaleType.ZH_TW })
-univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true })
-univer.registerPlugin(UniverFormulaEnginePlugin)
-univer.registerPlugin(UniverRPCWorkerThreadPlugin)
-univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
-```
-
-使用篩選功能時，兩個執行緒都需要註冊 `UniverSheetsFilterPlugin`。缺少該外掛時，`SUBTOTAL` 等公式無法判斷哪些行已被篩選隱藏。主執行緒從 `@univerjs/sheets-filter` 匯入該外掛，Worker 從 `@univerjs/sheets-filter/worker` 匯入。`UniverSheetsFilterUIPlugin` 保留在主執行緒。
-
-Worker 中如需新增其他計算外掛，請使用下面列出的入口；主執行緒從對應包的根入口匯入。所有 SDK 包的版本需保持一致。
-
-```typescript title="worker.ts"
-import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula/worker'
-import { UniverSheetsPivotChartWorkerPlugin } from '@univerjs-pro/sheets-pivot-chart/worker'
-import { UniverSheetsPivotTablePlugin } from '@univerjs-pro/sheets-pivot/worker'
-import { UniverSheetsSlicerPlugin } from '@univerjs-pro/sheets-slicer/worker'
-import { UniverSheetsTablePlugin } from '@univerjs/sheets-table/worker'
-```
-
-使用透視表需要不同的配置。兩個執行緒都要把 `UniverFormulaEnginePlugin` 替換為 `UniverProFormulaEnginePlugin`，並同時註冊 `UniverLicensePlugin` 和 `UniverSheetsPivotTablePlugin`。主執行緒的 Pro 公式引擎和透視表外掛設 `notExecuteFormula: true`，Worker 中設 `false`。兩個執行環境都需要傳入許可證。透視表 UI 保留在主執行緒，自定義公式的實現也需要在兩個公式引擎中註冊。
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 用戶端授權檔的內容。 |
-
-`UniverProFormulaEnginePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` |  | 公式交由 Worker 計算時，略過目前執行環境的公式計算。 |
-
-`UniverSheetsPivotTablePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` |  | 主執行緒傳 `true`，Worker 傳 `false`。採用單執行緒計算時省略。 |
-
 ## 預設模式
 
 `UniverSheetsCorePreset`
@@ -242,3 +158,87 @@ createUniver({
 ```
 
 [^web-worker]: Web Worker 在瀏覽器主執行緒之外執行 JavaScript，透過訊息與主執行緒通訊，無法直接存取頁面 DOM。將計算移入 Worker 不代表將編輯器介面也移入其中。
+
+## 外掛模式
+
+本節以[安裝和基本使用](/guides/sheets/getting-started/installation)中的外掛模式為基礎。渲染和 UI 外掛保留在主執行緒。請將下面三個計算外掛的註冊替換為範例中的寫法，並在建立工作簿之前註冊主執行緒 RPC 外掛。
+
+`UniverRPCMainThreadPlugin`
+
+| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
+| --- | --- | --- | --- |
+| `workerURL` | `string \| URL \| Worker` |  | 連線至負責公式計算的 Worker。 |
+
+`UniverFormulaEnginePlugin` | `UniverSheetsPlugin` | `UniverSheetsFormulaPlugin`
+
+| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` | `false` | 公式交給 Worker 計算時，略過主執行緒的公式計算。 |
+
+```typescript title="main.ts"
+import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
+import { UniverRPCMainThreadPlugin } from '@univerjs/rpc'
+import { UniverSheetsPlugin } from '@univerjs/sheets'
+import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula'
+
+univer.registerPlugin(UniverRPCMainThreadPlugin, {
+  workerURL: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
+})
+univer.registerPlugin(UniverFormulaEnginePlugin, { notExecuteFormula: true })
+univer.registerPlugin(UniverSheetsPlugin, { notExecuteFormula: true })
+univer.registerPlugin(UniverSheetsFormulaPlugin, { notExecuteFormula: true })
+```
+
+Worker 中只包含下面列出的資料和計算外掛，不應註冊 UI 或渲染外掛。在主執行緒中，`notExecuteFormula: true` 表示把公式計算交給 Worker。
+
+`UniverSheetsPlugin`
+
+| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
+| --- | --- | --- | --- |
+| `onlyRegisterFormulaRelatedMutations` | `boolean` | `false` | 在 Worker 中只註冊公式計算所需的變更。 |
+
+```typescript title="worker.ts"
+import { LocaleType, Univer } from '@univerjs/core'
+import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula/worker'
+import { UniverRPCWorkerThreadPlugin } from '@univerjs/rpc/worker'
+import { UniverSheetsPlugin } from '@univerjs/sheets/worker'
+import { UniverRemoteSheetsFormulaPlugin } from '@univerjs/sheets-formula/worker'
+
+const univer = new Univer({ locale: LocaleType.ZH_TW })
+univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true })
+univer.registerPlugin(UniverFormulaEnginePlugin)
+univer.registerPlugin(UniverRPCWorkerThreadPlugin)
+univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
+```
+
+使用篩選功能時，兩個執行緒都需要註冊 `UniverSheetsFilterPlugin`。缺少該外掛時，`SUBTOTAL` 等公式無法判斷哪些行已被篩選隱藏。主執行緒從 `@univerjs/sheets-filter` 匯入該外掛，Worker 從 `@univerjs/sheets-filter/worker` 匯入。`UniverSheetsFilterUIPlugin` 保留在主執行緒。
+
+Worker 中如需新增其他計算外掛，請使用下面列出的入口；主執行緒從對應包的根入口匯入。所有 SDK 包的版本需保持一致。
+
+```typescript title="worker.ts"
+import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula/worker'
+import { UniverSheetsPivotChartWorkerPlugin } from '@univerjs-pro/sheets-pivot-chart/worker'
+import { UniverSheetsPivotTablePlugin } from '@univerjs-pro/sheets-pivot/worker'
+import { UniverSheetsSlicerPlugin } from '@univerjs-pro/sheets-slicer/worker'
+import { UniverSheetsTablePlugin } from '@univerjs/sheets-table/worker'
+```
+
+使用透視表需要不同的配置。兩個執行緒都要把 `UniverFormulaEnginePlugin` 替換為 `UniverProFormulaEnginePlugin`，並同時註冊 `UniverLicensePlugin` 和 `UniverSheetsPivotTablePlugin`。主執行緒的 Pro 公式引擎和透視表外掛設 `notExecuteFormula: true`，Worker 中設 `false`。兩個執行環境都需要傳入許可證。透視表 UI 保留在主執行緒，自定義公式的實現也需要在兩個公式引擎中註冊。
+
+`UniverLicensePlugin`
+
+| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
+| --- | --- | --- | --- |
+| `license` | `string` |  | 用戶端授權檔的內容。 |
+
+`UniverProFormulaEnginePlugin`
+
+| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` |  | 公式交由 Worker 計算時，略過目前執行環境的公式計算。 |
+
+`UniverSheetsPivotTablePlugin`
+
+| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` |  | 主執行緒傳 `true`，Worker 傳 `false`。採用單執行緒計算時省略。 |

@@ -2,14 +2,16 @@
 title: Integrate in Astro
 ---
 
-Before you begin, read [installation and basic usage](/guides/sheets/getting-started/installation). The example below mounts Univer Sheets in a container with an explicit height on an Astro page.
+Before integrating Univer Sheets, read [installation and basic usage](/guides/sheets/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
 
-Initialize the editor from a plain `<script>` element so that the code runs in the browser. Run the initialization on the first load and again on `astro:page-load`, and dispose of the editor before `astro:before-swap` when ClientRouter is enabled. Keep editor imports out of the Astro frontmatter. For details, see [Astro navigation events](https://docs.astro.build/en/reference/modules/astro-transitions/).
+Keep Univer imports out of the Astro frontmatter (`---`), which runs at build/server time. For standard Astro pages, initialize the editor inside a browser `<script>` tag; if you wrap Univer in a React or Vue component island, mount it with `client:only`.
+
+## Integrate with a client script
 
 ### Integration steps
 
-1. Initialize Univer in `mount()` and on `astro:page-load`.
-2. Dispose of Univer in `astro:before-swap`.
+1. Mount Univer on initial load and on `astro:page-load`.
+2. Dispose of the active instance on `astro:before-swap` before page transitions.
 
 ### Preset configuration [#preset-configuration]
 
@@ -17,7 +19,7 @@ Initialize the editor from a plain `<script>` element so that the code runs in t
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | The element into which Univer is mounted, or the DOM ID of that element. |
+| `container` | `string \| HTMLElement` | `'app'` | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
@@ -27,7 +29,7 @@ Initialize the editor from a plain `<script>` element so that the code runs in t
 <script>
   import type { Univer } from '@univerjs/presets'
   import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-  import UniverPresetSheetsCoreenUS from '@univerjs/preset-sheets-core/locales/en-US'
+  import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
   import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
   import '@univerjs/preset-sheets-core/lib/index.css'
@@ -40,11 +42,20 @@ Initialize the editor from a plain `<script>` element so that the code runs in t
 
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.EN_US,
-      locales: { [LocaleType.EN_US]: mergeLocales(UniverPresetSheetsCoreenUS) },
-      presets: [UniverSheetsCorePreset({ container })],
+      locales: {
+        [LocaleType.EN_US]: mergeLocales(
+          UniverPresetSheetsCoreEnUS,
+        ),
+      },
+      presets: [
+        UniverSheetsCorePreset({
+          container,
+        }),
+      ],
     })
 
     univerAPI.createWorkbook({})
+
     univerInstance = univer
   }
 
@@ -58,3 +69,21 @@ Initialize the editor from a plain `<script>` element so that the code runs in t
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### Navigation lifecycle and mount guard
+
+Without Astro's `<ClientRouter />`, `mount()` runs once when the page loads. When `<ClientRouter />` (View Transitions) is enabled, Astro also dispatches [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) on the initial visit and after every navigation—so the `if (!container || univerInstance) return` guard is essential to prevent double initialization. Importing the CSS inside `<script>` bundles it globally; avoid placing Univer style overrides inside Astro's scoped `<style>` tags.
+
+## Integrate via UI framework islands
+
+If you encapsulate Univer inside a `@astrojs/react` or `@astrojs/vue` component (following the React or Vue guide), render it with the `client:only` directive so Astro skips server rendering completely:
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+Do not use `client:load`, `client:idle`, or `client:visible`—those directives still prerender the component on the server first and fail on browser-only APIs.

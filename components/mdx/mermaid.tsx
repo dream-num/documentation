@@ -90,7 +90,7 @@ export function Mermaid({ chart }: IMermaidProps) {
   }, [svg])
 
   return (
-    <div className="not-prose my-5 overflow-hidden rounded-md border border-(--separator) bg-(--code)" data-mermaid>
+    <div className="not-prose my-5 overflow-hidden rounded-lg border border-(--separator) bg-(--code)" data-mermaid>
       <div className="flex h-9 items-center justify-between gap-2 border-b border-(--separator) bg-docs-panel-head pr-1.5 pl-3 text-muted-foreground">
         <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
           <span aria-hidden="true" className="size-1.5 rounded-full bg-docs-accent" />

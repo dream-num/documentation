@@ -3,57 +3,55 @@ title: Integrar en Vue
 ---
 
 <Callout>
-  Para utilizar los componentes Vue como componentes personalizados, consulte [componentes personalizados](/guides/docs/ui/components#vue).
+  Para renderizar componentes de Vue dentro de barras laterales o diálogos de Univer, consulta [componentes personalizados](/guides/docs/ui/components#vue).
 </Callout>
 
-Antes de añadir Univer a un proyecto Vue, lea [instalación y uso básico](/guides/docs/getting-started/installation) y asegúrese de entender cómo funcionan los componentes Vue con ganchos de ciclo de vida.
+Antes de integrar Univer Docs, revisa [instalación y uso básico](/guides/docs/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
 ## Vue 3.x
 
-### Notas antes de la integración
-
-- No envuelva las instancias Univer y FUniver en un proxy. Los ejes pueden causar errores impredecibles y problemas de rendimiento.
-
 ### Pasos de integración
 
-1. Inicializar Univer en `onMounted`.
-2. Desórtelo en `onBeforeUnmount`.
+1. Guarda la instancia en una variable normal e inicializa Univer en `onMounted`.
+2. Llama a `dispose()` en `onBeforeUnmount` y restablece la variable a `null`.
 
-### Configuración de preajustes [#preset-configuration]
+### Configuración del preset [#preset-configuration]
 
 `UniverDocsCorePreset`
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor, o su ID. |
 
 ### Ejemplo
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCoreEnUS from '@univerjs/preset-docs-core/locales/en-US'
+import UniverPresetDocsCoreEsES from '@univerjs/preset-docs-core/locales/es-ES'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import '@univerjs/preset-docs-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
-    locale: LocaleType.EN_US,
+    locale: LocaleType.ES_ES,
     locales: {
-      [LocaleType.EN_US]: mergeLocales(
-        UniverPresetDocsCoreEnUS,
+      [LocaleType.ES_ES]: mergeLocales(
+        UniverPresetDocsCoreEsES,
       ),
     },
     presets: [
       UniverDocsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -70,51 +68,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
-## Vue 2.x
+### Notas sobre reactividad, estilos y SSR
 
-### Notas antes de la integración
+- **Nunca envuelvas Univer en `ref()` ni `reactive()`**: la instrumentación profunda con `Proxy` de Vue 3 intercepta el contenedor de inyección de dependencias y los flujos internos de `Univer` y `FUniver`, provocando errores o caídas de rendimiento. Usa una variable `let` normal, o bien `shallowRef()` / `markRaw()` si necesitas reactividad en la referencia.
+- **Límites de `<style scoped>`**: los estilos `scoped` no afectan al DOM interno generado dinámicamente por Univer ni a los menús, diálogos o tooltips montados en `document.body`. Coloca las personalizaciones en una hoja global o usa `:deep()`.
+- **Nuxt y Vue SSR**: en Nuxt 3 u otros entornos SSR, envuelve el componente del editor en `<ClientOnly>` (o nómbralo `*.client.vue`), o importa dinámicamente los paquetes de Univer con `import()` dentro de `onMounted`.
 
-- Cuando instale `@univerjs/presets` con pnpm, también puede necesitar instalar `react` y `react-dom` por separado.
-- Si una advertencia "ResizeObserver loop limit overed" aparece durante el desarrollo, puede ser ignorada o suprimida con el snippet abajo:
+## Vue 2.x [#vue-2x]
 
-```typescript
-if (process.env.NODE_ENV === 'development') {
-  const _ResizeObserver = window.ResizeObserver
-  function debounce(fn, delay) {
-    let timer = null
-    return function () {
-      if (timer) {
-        clearTimeout(timer)
-      }
-      timer = setTimeout(() => {
-        fn.apply(this, arguments)
-      }, delay)
-    }
-  }
-  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
-    constructor(callback) {
-      callback = debounce(callback, 50)
-      super(callback)
-    }
-  }
-}
+Esta sección cubre aplicaciones Vue 2.7 existentes compiladas con Vite y `@vitejs/plugin-vue2` (inicia proyectos nuevos en Vue 3).
+
+### Instalar dependencias alineadas
+
+Instala Univer junto con las dependencias pares explícitas de React 18 y RxJS (especialmente al usar `pnpm` o `yarn`):
+
+```bash
+npm install @univerjs/presets @univerjs/preset-docs-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### Pasos de integración
+### Montar con Options API
 
-1. Inicializar Univer en `mounted`.
-2. Desórtelo en `beforeDestroy`.
-
-### Ejemplo
+No declares `univerInstance` dentro de `data()`, ya que Vue 2 recorrería recursivamente sus propiedades internas para hacerlas reactivas. Asígnalo directamente en `this` dentro de `mounted()` y límpialo en `beforeDestroy()`:
 
 ```vue
 <script>
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCoreEnUS from '@univerjs/preset-docs-core/locales/en-US'
+import UniverPresetDocsCoreEsES from '@univerjs/preset-docs-core/locales/es-ES'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-docs-core/lib/index.css'
@@ -122,10 +105,10 @@ import '@univerjs/preset-docs-core/lib/index.css'
 export default {
   mounted() {
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.ES_ES,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetDocsCoreEnUS,
+        [LocaleType.ES_ES]: mergeLocales(
+          UniverPresetDocsCoreEsES,
         ),
       },
       presets: [
@@ -150,3 +133,35 @@ export default {
   <div ref="container" style="height: 600px" />
 </template>
 ```
+
+### Solución de problemas
+
+**Errores `setConfig` o de inyección al iniciar**: revisa el árbol de dependencias para confirmar que todos los paquetes `@univerjs/*` comparten exactamente la misma versión y que solo se resuelve una copia de `react` / `react-dom`:
+
+```bash
+npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-docs-core react react-dom
+```
+
+**Aviso `ResizeObserver loop limit exceeded` en desarrollo**: algunos overlays de desarrollo en Vue 2 muestran notificaciones benignas de `ResizeObserver` al redimensionar paneles. Puedes aplicar un debounce en desarrollo para silenciarlo:
+
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
+
+**Webpack 4 / Vue CLI 3–4**: los paquetes de Univer dependen del campo `exports` de `package.json` para resolver subrutas como `/facade` y `/locales/*`. Webpack 4 no soporta `exports`; actualiza a Vite o Webpack 5 en lugar de mantener alias manuales incompletos.

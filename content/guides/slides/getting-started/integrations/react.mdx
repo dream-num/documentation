@@ -2,12 +2,18 @@
 title: Integrate in React
 ---
 
-Read [installation and basic usage](/guides/slides/getting-started/installation) first. The example below mounts Univer Slides in a React component and sets an explicit height on the container.
+<Callout>
+  To render React components inside Univer sidebars, dialogs, or popups, see [custom components](/guides/slides/ui/components#react).
+</Callout>
+
+Before integrating Univer Slides, read [installation and basic usage](/guides/slides/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
+
+## React 18 and 19
 
 ### Integration steps
 
-1. Initialize Univer in `useEffect`.
-2. Dispose of the instance in `useEffect cleanup`.
+1. Create a dedicated child `div` inside `useEffect` and mount Univer into it.
+2. Defer `univer.dispose()` and child container removal with `queueMicrotask` in the cleanup function.
 
 ### Plugin configuration [#plugin-configuration]
 
@@ -15,41 +21,32 @@ Read [installation and basic usage](/guides/slides/getting-started/installation)
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Mount element or its DOM ID. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Client license file contents. |
+| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
-Each mount receives its own child container. Disposal runs in a microtask after React completes the surrounding cleanup, so nested React roots are not unmounted synchronously during a React commit.
-
 ```tsx
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
 import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-import SlidesUIenUS from '@univerjs-pro/slides-ui/locale/en-US'
-import SlidesenUS from '@univerjs-pro/slides/locale/en-US'
+import SlidesUIEnUS from '@univerjs-pro/slides-ui/locale/en-US'
+import SlidesEnUS from '@univerjs-pro/slides/locale/en-US'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignenUS from '@univerjs/design/locale/en-US'
+import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIenUS from '@univerjs/docs-ui/locale/en-US'
+import DocsUIEnUS from '@univerjs/docs-ui/locale/en-US'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIenUS from '@univerjs/ui/locale/en-US'
+import UIEnUS from '@univerjs/ui/locale/en-US'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
 import '@univerjs/docs-ui/lib/index.css'
 import '@univerjs-pro/slides-ui/lib/index.css'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -63,28 +60,20 @@ export function UniverEditor() {
       locale: LocaleType.EN_US,
       locales: {
         [LocaleType.EN_US]: mergeLocales(
-          DesignenUS,
-          UIenUS,
-          DocsUIenUS,
-          SlidesenUS,
-          SlidesUIenUS,
+          DesignEnUS,
+          UIEnUS,
+          DocsUIEnUS,
+          SlidesEnUS,
+          SlidesUIEnUS,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
-    univer.registerPlugin(UniverUIPlugin, {
-      container,
-    })
-
+    univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
     univer.registerPlugin(UniverDocsUIPlugin)
     univer.registerPlugin(UniverDrawingPlugin)
-
-
     univer.registerPlugin(UniverSlidesPlugin)
     univer.registerPlugin(UniverSlidesUIPlugin)
 
@@ -101,3 +90,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### Why a child container and microtask cleanup are used
+
+- **`<StrictMode>` double-invocation safety**: In development, React 18 and 19 `<StrictMode>` mounts, unmounts, and remounts effects to surface side-effect bugs. Allocating a fresh child `div` per effect run isolates the two lifecycles so a pending teardown never touches the remounted container.
+- **Avoiding synchronous nested root unmounts**: Univer mounts its own internal React root inside the container. Calling `univer.dispose()` synchronously while the outer React tree is committing an unmount triggers React's nested unmount warning; `queueMicrotask` waits until the current commit finishes.
+
+## React 16.9+ and 17 compatibility [#react-16-17]
+
+Univer's view layer is built against React 18.3.1. Existing React 16.9+ and 17 applications can run Univer via a `react-dom/client` compatibility shim, though upgrading to React 18+ is recommended for long-term support.
+
+### Alias `react-dom/client` in your bundler
+
+React 16.9+ and 17 do not ship `react-dom/client`. Create a small wrapper that exposes both `render` and `unmount`, then point `react-dom/client` to it in your bundler:
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+Point `resolve.alias['react-dom/client']` in your bundler config (`vite.config.ts` or `webpack.config.js`) to `./src/client.ts`.

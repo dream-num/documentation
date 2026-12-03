@@ -2,12 +2,18 @@
 title: Integrar en Vue
 ---
 
-Lea el [instalación y uso básico](/guides/slides/getting-started/installation) primero. El ejemplo a continuación monta las diapositivas Univer en un componente Vue y establece una altura explícita en el contenedor.
+<Callout>
+  Para renderizar componentes de Vue dentro de barras laterales o diálogos de Univer, consulta [componentes personalizados](/guides/slides/ui/components#vue).
+</Callout>
+
+Antes de integrar Univer Slides, revisa [instalación y uso básico](/guides/slides/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
+
+## Vue 3.x
 
 ### Pasos de integración
 
-1. Inicializa Univer en `onMounted`.
-2. Difusión de la instancia en `onBeforeUnmount`.
+1. Guarda la instancia en una variable normal e inicializa Univer en `onMounted`.
+2. Llama a `dispose()` en `onBeforeUnmount` y restablece la variable a `null`.
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -17,31 +23,24 @@ Lea el [instalación y uso básico](/guides/slides/getting-started/installation)
 | --- | --- | --- | --- |
 | `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
+### Ejemplo
 
 ```vue
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
 import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-import SlidesUIesES from '@univerjs-pro/slides-ui/locale/es-ES'
-import SlidesesES from '@univerjs-pro/slides/locale/es-ES'
+import SlidesUIEsES from '@univerjs-pro/slides-ui/locale/es-ES'
+import SlidesEsES from '@univerjs-pro/slides/locale/es-ES'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignesES from '@univerjs/design/locale/es-ES'
+import DesignEsES from '@univerjs/design/locale/es-ES'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIesES from '@univerjs/docs-ui/locale/es-ES'
+import DocsUIEsES from '@univerjs/docs-ui/locale/es-ES'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIesES from '@univerjs/ui/locale/es-ES'
+import UIEsES from '@univerjs/ui/locale/es-ES'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -49,7 +48,7 @@ import '@univerjs/docs-ui/lib/index.css'
 import '@univerjs-pro/slides-ui/lib/index.css'
 
 const containerRef = ref<HTMLDivElement | null>(null)
-let univerInstance: Univer | undefined
+let univerInstance: Univer | null = null
 
 onMounted(() => {
   const container = containerRef.value
@@ -59,39 +58,49 @@ onMounted(() => {
     locale: LocaleType.ES_ES,
     locales: {
       [LocaleType.ES_ES]: mergeLocales(
-        DesignesES,
-        UIesES,
-        DocsUIesES,
-        SlidesesES,
-        SlidesUIesES,
+        DesignEsES,
+        UIEsES,
+        DocsUIEsES,
+        SlidesEsES,
+        SlidesUIEsES,
       ),
     },
   })
 
-  univer.registerPlugin(UniverLicensePlugin, {
-    license: 'your license.txt',
-  })
   univer.registerPlugin(UniverRenderEnginePlugin)
-  univer.registerPlugin(UniverUIPlugin, {
-    container,
-  })
-
+  univer.registerPlugin(UniverUIPlugin, { container })
   univer.registerPlugin(UniverDocsPlugin)
   univer.registerPlugin(UniverDocsUIPlugin)
   univer.registerPlugin(UniverDrawingPlugin)
-
-
   univer.registerPlugin(UniverSlidesPlugin)
   univer.registerPlugin(UniverSlidesUIPlugin)
 
   univer.createUnit(UniverInstanceType.UNIVER_SLIDE, {})
+
   univerInstance = univer
 })
 
-onBeforeUnmount(() => univerInstance?.dispose())
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
 </script>
 
 <template>
   <div ref="containerRef" style="height: 600px" />
 </template>
 ```
+
+### Notas sobre reactividad, estilos y SSR
+
+- **Nunca envuelvas Univer en `ref()` ni `reactive()`**: la instrumentación profunda con `Proxy` de Vue 3 intercepta el contenedor de inyección de dependencias y los flujos internos de `Univer` y `FUniver`, provocando errores o caídas de rendimiento. Usa una variable `let` normal, o bien `shallowRef()` / `markRaw()` si necesitas reactividad en la referencia.
+- **Límites de `<style scoped>`**: los estilos `scoped` no afectan al DOM interno generado dinámicamente por Univer ni a los menús, diálogos o tooltips montados en `document.body`. Coloca las personalizaciones en una hoja global o usa `:deep()`.
+- **Nuxt y Vue SSR**: en Nuxt 3 u otros entornos SSR, envuelve el componente del editor en `<ClientOnly>` (o nómbralo `*.client.vue`), o importa dinámicamente los paquetes de Univer con `import()` dentro de `onMounted`.
+
+## Vue 2.x [#vue-2x]
+
+Esta sección cubre aplicaciones Vue 2.7 existentes compiladas con Vite y `@vitejs/plugin-vue2` (inicia proyectos nuevos en Vue 3).
+
+- **Dependencias alineadas**: mantén exactamente la misma versión en todos los paquetes de Univer e instala explícitamente `react@18.3.1`, `react-dom@18.3.1` y `rxjs@7.8.2` (usa `npm ls` para verificar duplicados si aparece un error `setConfig` o de DI).
+- **Ciclo de vida en Options API**: reutiliza la misma inicialización dentro de `mounted()` usando `this.$refs.container`, guarda la instancia directamente en `this.univerInstance` (nunca en `data()`) y llama a `this.univerInstance?.dispose()` en `beforeDestroy()`.
+- **Empaquetador y avisos en desarrollo**: Univer depende del campo `exports` de `package.json`; usa Vite (`@vitejs/plugin-vue2`) o Webpack 5 en lugar de Webpack 4 / Vue CLI 3–4. Los avisos benignos de `ResizeObserver loop limit exceeded` en desarrollo pueden ignorarse o silenciarse con debounce.

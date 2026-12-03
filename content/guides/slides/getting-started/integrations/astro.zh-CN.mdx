@@ -2,14 +2,16 @@
 title: 在 Astro 中集成
 ---
 
-请先阅读[安装和基本使用](/guides/slides/getting-started/installation)。下面的示例在 Astro 页面中挂载 Univer Slides，并为容器设置明确的高度。
+开始之前，请先阅读[安装和基本使用](/guides/slides/getting-started/installation)。下文演示如何将 Univer Slides 挂载到具有明确高度的容器中，并在宿主卸载时安全销毁。
 
-普通的 `<script>` 即可在浏览器中初始化编辑器。首次加载时执行一次初始化，使用 ClientRouter 时在 `astro:page-load` 中再次初始化，并在 `astro:before-swap` 之前销毁实例。编辑器相关的导入不要写入 Astro frontmatter，相关行为参见 [Astro 导航事件](https://docs.astro.build/en/reference/modules/astro-transitions/)。
+请勿在 Astro 文件顶部的 frontmatter（`---` 代码块）中导入 Univer，该区域仅在服务端或构建期运行。普通 Astro 页面可直接在客户端 `<script>` 标签中初始化编辑器；若通过 React、Vue 等框架组件封装，则需配合 `client:only` 指令挂载。
+
+## 使用客户端 `<script>` 接入
 
 ### 集成步骤
 
-1. 在 `mount()` / `astro:page-load` 中初始化 Univer。
-2. 在 `astro:before-swap` 中销毁实例。
+1. 在首次加载及 `astro:page-load` 事件中挂载 Univer。
+2. 在 `astro:before-swap` 事件触发前销毁当前实例。
 
 ### 插件配置 [#plugin-configuration]
 
@@ -17,13 +19,7 @@ title: 在 Astro 中集成
 
 | <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 编辑器挂载的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 客户端许可证文件的内容。 |
+| `container` | `string \| HTMLElement` |  | 编辑器挂载的 DOM 元素，或该元素的 ID。 |
 
 ### 示例代码
 
@@ -31,20 +27,19 @@ title: 在 Astro 中集成
 <div id="univer-slides" style="height: 600px"></div>
 
 <script>
-  import { UniverLicensePlugin } from '@univerjs-pro/license'
   import { UniverSlidesPlugin } from '@univerjs-pro/slides'
   import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-  import SlidesUIzhCN from '@univerjs-pro/slides-ui/locale/zh-CN'
-  import SlideszhCN from '@univerjs-pro/slides/locale/zh-CN'
+  import SlidesUIZhCN from '@univerjs-pro/slides-ui/locale/zh-CN'
+  import SlidesZhCN from '@univerjs-pro/slides/locale/zh-CN'
   import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-  import DesignzhCN from '@univerjs/design/locale/zh-CN'
+  import DesignZhCN from '@univerjs/design/locale/zh-CN'
   import { UniverDocsPlugin } from '@univerjs/docs'
   import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-  import DocsUIzhCN from '@univerjs/docs-ui/locale/zh-CN'
+  import DocsUIZhCN from '@univerjs/docs-ui/locale/zh-CN'
   import { UniverDrawingPlugin } from '@univerjs/drawing'
   import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
   import { UniverUIPlugin } from '@univerjs/ui'
-  import UIzhCN from '@univerjs/ui/locale/zh-CN'
+  import UIZhCN from '@univerjs/ui/locale/zh-CN'
 
   import '@univerjs/design/lib/index.css'
   import '@univerjs/ui/lib/index.css'
@@ -61,32 +56,25 @@ title: 在 Astro 中集成
       locale: LocaleType.ZH_CN,
       locales: {
         [LocaleType.ZH_CN]: mergeLocales(
-          DesignzhCN,
-          UIzhCN,
-          DocsUIzhCN,
-          SlideszhCN,
-          SlidesUIzhCN,
+          DesignZhCN,
+          UIZhCN,
+          DocsUIZhCN,
+          SlidesZhCN,
+          SlidesUIZhCN,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
-    univer.registerPlugin(UniverUIPlugin, {
-      container,
-    })
-
+    univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
     univer.registerPlugin(UniverDocsUIPlugin)
     univer.registerPlugin(UniverDrawingPlugin)
-
-
     univer.registerPlugin(UniverSlidesPlugin)
     univer.registerPlugin(UniverSlidesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_SLIDE, {})
+
     univerInstance = univer
   }
 
@@ -100,3 +88,21 @@ title: 在 Astro 中集成
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### 导航生命周期与防重守卫
+
+未启用 `<ClientRouter />` 时，页面加载会直接执行一次 `mount()`。启用 `<ClientRouter />`（视图过渡）后，Astro 在首次访问和每次客户端路由切换完成时都会派发 [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) 事件，因此 `mount()` 开头的 `if (!container || univerInstance) return` 守卫必不可少，用于防止首次加载重复初始化。此外，在 `<script>` 中导入的 CSS 会作为全局样式打包；请勿将 Univer 样式覆盖写在带作用域隔离的 `<style>` 标签内。
+
+## 通过 UI 框架组件（Islands）接入
+
+如果项目已集成 `@astrojs/react` 或 `@astrojs/vue` 并按对应框架指南封装了编辑器组件，在 `.astro` 页面中渲染时**必须使用 `client:only` 指令**，以彻底跳过服务端预渲染：
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+请勿使用 `client:load`、`client:idle` 或 `client:visible`——这些指令仍会先在服务端执行一次组件渲染，进而因缺少浏览器 DOM 报错。

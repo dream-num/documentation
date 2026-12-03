@@ -2,16 +2,16 @@
 title: 在 Next.js 中整合
 ---
 
-請先閱讀[安裝和基本使用](/guides/boards/getting-started/installation)。這個範例在 Next.js App Router 的客戶端元件中掛載 Univer Boards，容器需要設定明確的高度。
+開始之前，請先閱讀[安裝和基本使用](/guides/boards/getting-started/installation)。下文示範如何將 Univer Boards 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
-在客戶端元件中使用動態匯入載入編輯器，並設定 `ssr: false`[^ssr]。僅新增 `use client` 不會關閉預渲染。參見 [Next.js 文件中關於跳過 SSR 的說明](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)。
+請透過 `next/dynamic` 並設定 `ssr: false`[^ssr] 來載入編輯器元件。僅宣告 `'use client'` 只能標記客戶端邊界，Next.js 預設仍會在伺服器端對 Client Component 執行一次預渲染。詳見 [Next.js：跳過 SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)。
 
-`YOUR_CLIENT_LICENSE` 需要替換為客戶端許可證的內容，不能填寫檔案路徑。參見[許可證配置](/server/license)。
+## 快速接入（App Router）
 
 ### 整合步驟
 
-1. 在 `useEffect` 中初始化 Univer。
-2. 在 `useEffect cleanup` 中銷毀 Univer。
+1. 撰寫客戶端編輯器元件，在 `useEffect` 中掛載並清理 Univer。
+2. 使用輕量客戶端載入器封裝 `dynamic(..., { ssr: false })`，讓路由入口 `page.tsx` 保持為預設的 Server Component。
 
 ### 外掛設定 [#plugin-configuration]
 
@@ -19,17 +19,9 @@ title: 在 Next.js 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 掛載用的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 用戶端授權檔的內容。 |
+| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
-
-每次掛載都會新建一個子容器。銷燬操作在微任務中執行，位於外層 React 清理之後，因此 React 提交過程中不會同步解除安裝巢狀的 React root。
 
 ```tsx title="univer-editor.tsx"
 'use client'
@@ -37,21 +29,20 @@ title: 在 Next.js 中整合
 import { useEffect, useRef } from 'react'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIzhTW from '@univerjs-pro/boards-ui/locale/zh-TW'
+import BoardsUIZhTW from '@univerjs-pro/boards-ui/locale/zh-TW'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIzhTW from '@univerjs-pro/ink-ui/locale/zh-TW'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIZhTW from '@univerjs-pro/ink-ui/locale/zh-TW'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignzhTW from '@univerjs/design/locale/zh-TW'
+import DesignZhTW from '@univerjs/design/locale/zh-TW'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIzhTW from '@univerjs/docs-ui/locale/zh-TW'
+import DocsUIZhTW from '@univerjs/docs-ui/locale/zh-TW'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIzhTW from '@univerjs/drawing-ui/locale/zh-TW'
+import DrawingUIZhTW from '@univerjs/drawing-ui/locale/zh-TW'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIzhTW from '@univerjs/ui/locale/zh-TW'
+import UIZhTW from '@univerjs/ui/locale/zh-TW'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -74,19 +65,16 @@ export default function UniverEditor() {
       locale: LocaleType.ZH_TW,
       locales: {
         [LocaleType.ZH_TW]: mergeLocales(
-          DesignzhTW,
-          UIzhTW,
-          DocsUIzhTW,
-          DrawingUIzhTW,
-          InkUIzhTW,
-          BoardsUIzhTW,
+          DesignZhTW,
+          UIZhTW,
+          DocsUIZhTW,
+          DrawingUIZhTW,
+          InkUIZhTW,
+          BoardsUIZhTW,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'YOUR_CLIENT_LICENSE',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -111,16 +99,37 @@ export default function UniverEditor() {
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: 伺服器端渲染（SSR）會在瀏覽器載入頁面前執行渲染程式，此時沒有瀏覽器的 `window` 與 DOM。Client Component 仍可能被預先渲染，因此需單獨停用編輯器元件的 SSR。
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## 關鍵細節與進階設定
+
+### 為什麼拆分獨立的客戶端載入器
+
+在 Next.js App Router 中，`page.tsx` 預設是 Server Component，而 Next.js 15+ 不允許在 Server Component 內直接呼叫 `dynamic(..., { ssr: false })`。將動態匯入拆分至獨立的 `'use client'` 載入器元件後，`page.tsx` 仍可保留伺服器端資料擷取能力；同時為 `loading` 設定與編輯器一致的 `600px` 佔位高度，可避免客戶端水合時產生版面位移（CLS）。
+
+### Pages Router 與模組轉譯設定
+
+若專案使用 Pages Router（`pages/` 目錄），可直接在頁面檔案頂層呼叫 `dynamic(() => import('../components/univer-editor'), { ssr: false })`，無需額外包裝元件。若在 Monorepo 或自訂打包設定下遇到 ESM 模組解析異常，可在 `next.config.ts` 的 `transpilePackages` 中加入所使用的 Univer 套件：
+
+[^ssr]: 伺服器端渲染（SSR）會在瀏覽器接手頁面前先於 Node.js 環境執行元件程式碼，此時不存在 `window`、`document` 與 Canvas。為編輯器關閉 SSR 可確保相關程式碼僅在瀏覽器中載入與執行。

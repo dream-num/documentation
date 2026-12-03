@@ -2,12 +2,14 @@
 title: Vue에 통합하기
 ---
 
-이 페이지는 [설치 및 기본 사용](/guides/bases/getting-started/installation)에서 시작합니다. 아래의 단일 파일 구성 요소는 명시된 높이로 컨테이너에 Univer Bases를 마운트합니다.
+시작하기 전에 [설치 및 기본 사용법](/guides/bases/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer Bases를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
+
+## Vue 3.x
 
 ### 통합 단계
 
-1. `onMounted`에서 Univer를 초기화합니다.
-2. `onBeforeUnmount`에서 Univer를 해제합니다.
+1. 일반 변수에 인스턴스를 보관하고 `onMounted`에서 Univer를 초기화합니다.
+2. `onBeforeUnmount`에서 `dispose()`를 호출하고 변수를 `null`로 초기화합니다.
 
 ### 플러그인 설정 [#plugin-configuration]
 
@@ -15,13 +17,7 @@ title: Vue에 통합하기
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 편집기를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 클라이언트 라이선스 파일의 내용입니다. |
+| `container` | `string \| HTMLElement` |  | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
 ### 예제 코드
 
@@ -30,22 +26,21 @@ title: Vue에 통합하기
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-import BasesUIkoKR from '@univerjs-pro/bases-ui/locale/ko-KR'
-import BaseskoKR from '@univerjs-pro/bases/locale/ko-KR'
+import BasesUIKoKR from '@univerjs-pro/bases-ui/locale/ko-KR'
+import BasesKoKR from '@univerjs-pro/bases/locale/ko-KR'
 import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignkoKR from '@univerjs/design/locale/ko-KR'
+import DesignKoKR from '@univerjs/design/locale/ko-KR'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIkoKR from '@univerjs/ui/locale/ko-KR'
+import UIKoKR from '@univerjs/ui/locale/ko-KR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
 import '@univerjs-pro/bases-ui/lib/index.css'
 
 const containerRef = ref<HTMLDivElement | null>(null)
-let univerInstance: Univer | undefined
+let univerInstance: Univer | null = null
 
 onMounted(() => {
   const container = containerRef.value
@@ -55,32 +50,46 @@ onMounted(() => {
     locale: LocaleType.KO_KR,
     locales: {
       [LocaleType.KO_KR]: mergeLocales(
-        DesignkoKR,
-        UIkoKR,
-        BaseskoKR,
-        BasesUIkoKR,
+        DesignKoKR,
+        UIKoKR,
+        BasesKoKR,
+        BasesUIKoKR,
       ),
     },
   })
 
-  univer.registerPlugin(UniverLicensePlugin, {
-    license: 'your license.txt',
-  })
   univer.registerPlugin(UniverRenderEnginePlugin)
   univer.registerPlugin(UniverUIPlugin, { container })
-
   univer.registerPlugin(UniverProFormulaEnginePlugin)
   univer.registerPlugin(UniverBasesPlugin)
   univer.registerPlugin(UniverBasesUIPlugin)
 
   univer.createUnit(UniverInstanceType.UNIVER_BASE, {})
+
   univerInstance = univer
 })
 
-onBeforeUnmount(() => univerInstance?.dispose())
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
 </script>
 
 <template>
   <div ref="containerRef" style="height: 600px" />
 </template>
 ```
+
+### 반응성, 스타일 및 SSR 주의 사항
+
+- **`ref()`나 `reactive()`로 인스턴스를 감싸지 마세요**: Vue 3의 깊은 `Proxy` 추적은 `Univer`와 `FUniver` 내부의 의존성 주입 컨테이너와 스트림을 가로채 런타임 오류나 성능 저하를 일으킵니다. 일반 `let` 변수를 사용하거나, 참조 반응성이 꼭 필요하면 `shallowRef()` 또는 `markRaw()`를 사용하세요.
+- **`<style scoped>` 범위 제한**: 컴포넌트의 `scoped` 스타일은 Univer가 동적으로 생성한 내부 DOM이나 `document.body`에 포털로 렌더링되는 메뉴·대화상자에는 적용되지 않습니다. 스타일 재정의는 전역 CSS나 `:deep()`를 사용하세요.
+- **Nuxt 및 Vue SSR**: Nuxt 3 같은 SSR 환경에서는 에디터 컴포넌트를 `<ClientOnly>`로 감싸거나(`*.client.vue` 사용) `onMounted` 내부에서 동적 `import()`를 사용해 서버 실행을 피하세요.
+
+## Vue 2.x [#vue-2x]
+
+Vite 및 `@vitejs/plugin-vue2` 기반의 기존 Vue 2.7 애플리케이션을 위한 안내입니다(새 프로젝트는 Vue 3로 시작하세요).
+
+- **의존성 버전 일치**: 모든 Univer 패키지 버전을 동일하게 맞추고 `react@18.3.1`, `react-dom@18.3.1`, `rxjs@7.8.2`를 명시적으로 설치하세요. 시작 시 `setConfig` 또는 DI 오류가 나면 `npm ls`로 중복 설치 여부를 확인하세요.
+- **Options API 생명주기**: 위와 동일한 초기화 코드를 `mounted()`에서 `this.$refs.container`로 실행하고, 반응형 `data()` 대신 `this.univerInstance`에 직접 할당한 뒤 `beforeDestroy()`에서 `dispose()`를 호출합니다.
+- **빌드 도구 및 개발 오버레이**: Univer는 `package.json`의 `exports` 필드를 사용하므로 Webpack 4 / Vue CLI 3–4 대신 Vite(`@vitejs/plugin-vue2`) 또는 Webpack 5를 사용하세요. 개발 환경의 `ResizeObserver loop limit exceeded` 오버레이는 무해하며 필요 시 디바운스로 억제할 수 있습니다.

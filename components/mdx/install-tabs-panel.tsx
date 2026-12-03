@@ -11,7 +11,7 @@ export function InstallTabsPanel({ commands }: { commands: Record<PackageManager
 
   return (
     <Tabs
-      className="my-5 gap-0 overflow-hidden rounded-md border border-(--separator) bg-(--code)"
+      className="my-5 gap-0 overflow-hidden rounded-lg border border-(--separator) bg-(--code)"
       data-code-block
       data-mdx-tabs
       value={activeManager}

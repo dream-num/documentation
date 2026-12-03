@@ -2,12 +2,15 @@
 title: Web Component に統合する
 ---
 
-[インストールと基本的な使い方](/guides/boards/getting-started/installation)を最初に読みます。この例では、Univerボードをカスタム要素にラップし、それを明示的な高さでコンテナにマウントします。
+導入の前に[インストールと基本的な使い方](/guides/boards/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Boards をマウントし、アンマウント時に破棄する手順を示します。
+
+## クイックスタート（Light DOM）
 
 ### 統合手順
 
-1. `connectedCallback` で Univer を初期化します。
-2. `disconnectedCallback` で Univer を破棄します。
+1. `connectedCallback` で既存インスタンスの有無を確認し、カスタム要素自身（`this`）へ Univer をマウントします。
+2. `disconnectedCallback` で `dispose()` を呼び出し、参照をクリアします。
+3. HMR 再実行時のエラーを防ぐため、`customElements.get` で確認してから `customElements.define` を呼びます。
 
 ### プラグイン設定 [#plugin-configuration]
 
@@ -15,34 +18,27 @@ title: Web Component に統合する
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` |  | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | クライアント用ライセンスファイルの内容。 |
-
-### 事例紹介
+### サンプルコード
 
 ```typescript
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIjaJP from '@univerjs-pro/boards-ui/locale/ja-JP'
+import BoardsUIJaJP from '@univerjs-pro/boards-ui/locale/ja-JP'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIjaJP from '@univerjs-pro/ink-ui/locale/ja-JP'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIJaJP from '@univerjs-pro/ink-ui/locale/ja-JP'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignjaJP from '@univerjs/design/locale/ja-JP'
+import DesignJaJP from '@univerjs/design/locale/ja-JP'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIjaJP from '@univerjs/docs-ui/locale/ja-JP'
+import DocsUIJaJP from '@univerjs/docs-ui/locale/ja-JP'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIjaJP from '@univerjs/drawing-ui/locale/ja-JP'
+import DrawingUIJaJP from '@univerjs/drawing-ui/locale/ja-JP'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIjaJP from '@univerjs/ui/locale/ja-JP'
+import UIJaJP from '@univerjs/ui/locale/ja-JP'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -55,25 +51,23 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.JA_JP,
       locales: {
         [LocaleType.JA_JP]: mergeLocales(
-          DesignjaJP,
-          UIjaJP,
-          DocsUIjaJP,
-          DrawingUIjaJP,
-          InkUIjaJP,
-          BoardsUIjaJP,
+          DesignJaJP,
+          UIJaJP,
+          DocsUIJaJP,
+          DrawingUIJaJP,
+          InkUIJaJP,
+          BoardsUIJaJP,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -85,6 +79,7 @@ class UniverEditorElement extends HTMLElement {
     univer.registerPlugin(UniverBoardsUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BOARD, {})
+
     this.univer = univer
   }
 
@@ -94,9 +89,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-boards-editor', UniverEditorElement)
+if (!customElements.get('univer-boards-editor')) {
+  customElements.define('univer-boards-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-boards-editor style="display: block; height: 600px"></univer-boards-editor>
 ```
+
+### ホスト要素のサイズとライフサイクルの注意点
+
+- **`display: block` と高さを両方指定する**: カスタム要素の既定スタイルは `display: inline` のため、そのままでは `height: 600px` が効かず高さが `0` になります。ホスト要素には必ず `display: block`（または `flex` / `grid`）を指定してください。
+- **2 つのガードの役割**: DOM 内で要素を移動すると `connectedCallback` が再度呼ばれるため、`if (this.univer) return` で二重生成を防ぎます。`customElements.get(...)` は開発中の HMR による二重登録エラーを防ぎます。
+
+## Shadow DOM とスタイル分離
+
+上記の例で Light DOM（`const container = this`）を使っているのは、Univer の CSS がドキュメント全体を対象としており、ドロップダウン・メニュー・ダイアログなどの浮遊レイヤーが既定で `document.body` 直下に描画されるためです。
+
+スタイル分離の要件で Shadow DOM（`attachShadow({ mode: 'open' })`）を使う場合は、次の 2 点に対応してください。
+
+1. **Shadow Root 内にスタイルを注入する**: グローバル CSS は Shadow Tree 内部には届きません。バンドラーのインライン文字列機能（Vite の `?inline` など）で CSS を取得し、`shadowRoot.adoptedStyleSheets` に設定します。
+2. **ドキュメント側にもベース CSS を読み込む**: `document.body` にポータル描画されるダイアログやメニューのスタイルを維持するため、ページ全体にも Univer の CSS を読み込んでおきます。

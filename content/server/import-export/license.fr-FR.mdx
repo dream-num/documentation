@@ -172,3 +172,31 @@ Le tableau ci-dessous indique si une erreur provient d'une requête de quota (`g
 L'application peut construire des rappels d'expiration à partir de `licenseStatus` et `expiresAt`. Le SDK ne renvoie pas une liste séparée d'avis.
 
 Après une erreur de traitement d'utilisation de licence, ne pas déduire de l'erreur seule si l'exportation a été comptée. Conserver l'erreur complète et contacter le support technique.
+
+## Échecs d’export et limites de licence [#export-errors]
+
+Une exportation peut échouer au moment de la soumission ou plus tard, pendant que la tâche est sonnée. Une réponse HTTP réussie ne signifie pas que le fichier est prêt. Vérifiez le `error.code` dans le protocole et l'état des tâches. Le client d'échange conserve les erreurs d'exportation du serveur dans `IExchangeService.requestState$`, de sorte qu'une interface utilisateur d'exportation personnalisée peut s'abonner avant de commencer l'opération.
+
+```ts
+import { IExchangeService } from '@univerjs-pro/exchange-client'
+import { ErrorCode } from '@univerjs/protocol'
+
+const exchange = univer.__getInjector().get(IExchangeService)
+const subscription = exchange.requestState$.subscribe(({ error }) => {
+  if (!error || error.code === ErrorCode.OK) return
+  console.error(error.code, error.message)
+})
+```
+
+| ErrorCode | Action |
+| --- | --- |
+| `LICENSE_EXPORT_SIZE_EXCEEDED` | Réduire le document ou utiliser une licence avec une limite d’export supérieure. |
+| `LICENSE_EXPORT_QUOTA_EXCEEDED` | Vérifier le quota restant et sa politique de réinitialisation. |
+| `LICENSE_CONCURRENCY_TIMEOUT` | Réessayez plus tard, lorsque la capacité de conversion est disponible. |
+| `LICENSE_VERSION_NOT_ALLOWED` | Utiliser une version couverte par la licence serveur. |
+| `LICENSE_UNIT_TYPE_REJECTED` | Vérifier que la licence serveur couvre le type de document. |
+| `LICENSE_POLICY_INVALID`, `LICENSE_USAGE_STATE_INVALID`, `LICENSE_USAGE_STORAGE_ERROR` | Inspectez la configuration de la licence du serveur, l'état d'utilisation et le stockage. |
+
+Correspondez aux valeurs `ErrorCode` nommées de `@univerjs/protocol`; n'analysez pas le texte du message traduit. Gardez le message du serveur pour les diagnostics. Les défaillances réseau, les réponses malformées aux tâches et les délais de vote peuvent faire surface comme une défaillance générique, et aucun d'entre eux ne prouve qu'une licence a rejeté l'exportation. Appelez `subscription.unsubscribe()` lorsque l'éditeur est supprimé.
+
+Si l'application déploie son propre moteur ou proxy en avant, ce moteur ou prex doit passer la réponse d'erreur structurée à travers et marquer la tâche échouée au lieu de la laisser en attente. Raising `maxTimeoutTime` donne seulement plus de temps aux sondages. Il n'ajoute pas de quota d'exportation ou de modifier ce que la licence couvre.

@@ -26,7 +26,7 @@ export function WatermarkGeneratorTool() {
   const tools = useTranslations('tools')
   const [kind, setKind] = useState<WatermarkKind>('text')
   const [settings, setSettings] = useState<IWatermarkSettings>(() => structuredClone(DEFAULT_WATERMARK_SETTINGS))
-  const [output, setOutput] = useState<WatermarkOutput>('plugin')
+  const [output, setOutput] = useState<WatermarkOutput>('preset')
   const [userName, setUserName] = useState('Alex Chen')
   const [loadedImage, setLoadedImage] = useState<{ url: string; image: HTMLImageElement | null }>({
     url: '',
@@ -137,7 +137,7 @@ export function WatermarkGeneratorTool() {
             value={kind}
             onValueChange={(value) => {
               setKind(value as WatermarkKind)
-              if (value === 'userInfo' && output === 'facade') setOutput('plugin')
+              if (value === 'userInfo' && output === 'facade') setOutput('preset')
             }}
           >
             <TabsList className="w-full" aria-label={t('type')}>
@@ -425,8 +425,8 @@ export function WatermarkGeneratorTool() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="plugin">{tools('plugin')}</SelectItem>
                   <SelectItem value="preset">{tools('preset')}</SelectItem>
+                  <SelectItem value="plugin">{tools('plugin')}</SelectItem>
                   <SelectItem value="facade" disabled={kind === 'userInfo'}>
                     Facade API
                   </SelectItem>

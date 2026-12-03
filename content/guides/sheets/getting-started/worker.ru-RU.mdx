@@ -7,90 +7,6 @@ icon: CircuitBoard
 
 В листах рабочий обычно обрабатывает вычислительные задачи, такие как вычисление формул. Запуск этой работы в процессе рабочего снижает нагрузку на основной поток, поэтому рендеринг страниц и взаимодействие остаются отзывчивыми, когда рабочая книга содержит много формул.
 
-## Режим плагинов
-
-Этот раздел начинается с настройки режима плагина в [установка](/guides/sheets/getting-started/installation). Плагины рендеринга и пользовательского интерфейса остаются в основном потоке. Замените регистрацию трех плагинов расчета с версиями ниже и зарегистрируйте плагин RPC главной нити перед созданием рабочей книги.
-
-`UniverRPCMainThreadPlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `workerURL` | `string \| URL \| Worker` |  | Подключает Worker для вычисления формул. |
-
-`UniverFormulaEnginePlugin` | `UniverSheetsPlugin` | `UniverSheetsFormulaPlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` | `false` | Отключает вычисление формул в основном потоке, когда за них отвечает Worker. |
-
-```typescript title="main.ts"
-import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
-import { UniverRPCMainThreadPlugin } from '@univerjs/rpc'
-import { UniverSheetsPlugin } from '@univerjs/sheets'
-import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula'
-
-univer.registerPlugin(UniverRPCMainThreadPlugin, {
-  workerURL: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
-})
-univer.registerPlugin(UniverFormulaEnginePlugin, { notExecuteFormula: true })
-univer.registerPlugin(UniverSheetsPlugin, { notExecuteFormula: true })
-univer.registerPlugin(UniverSheetsFormulaPlugin, { notExecuteFormula: true })
-```
-
-Рабочий содержит только перечисленные ниже плагины данных и вычислений. Не регистрируйте в Рабочем интерфейс или плагины рендеринга. На главном потоке `notExecuteFormula: true` делегирует Работнику формулу расчета.
-
-`UniverSheetsPlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `onlyRegisterFormulaRelatedMutations` | `boolean` | `false` | Регистрирует в Worker только изменения, необходимые для вычисления формул. |
-
-```typescript title="worker.ts"
-import { LocaleType, Univer } from '@univerjs/core'
-import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula/worker'
-import { UniverRPCWorkerThreadPlugin } from '@univerjs/rpc/worker'
-import { UniverSheetsPlugin } from '@univerjs/sheets/worker'
-import { UniverRemoteSheetsFormulaPlugin } from '@univerjs/sheets-formula/worker'
-
-const univer = new Univer({ locale: LocaleType.RU_RU })
-univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true })
-univer.registerPlugin(UniverFormulaEnginePlugin)
-univer.registerPlugin(UniverRPCWorkerThreadPlugin)
-univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
-```
-
-Фильтрация требует `UniverSheetsFilterPlugin` в обоих потоках. Без этого плагина формулы, такие как `SUBTOTAL`, не могут определить, какие строки скрыла фильтрация. Импорт плагина из `@univerjs/sheets-filter` на основной поток и из `@univerjs/sheets-filter/worker` у Worker. `UniverSheetsFilterUIPlugin` остается на основном потоке.
-
-Для дополнительных плагинов расчета в Worker используйте точки входа ниже. Основной поток импортируется из корневой записи каждого пакета. Все версии пакетов SDK должны оставаться выровненными.
-
-```typescript title="worker.ts"
-import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula/worker'
-import { UniverSheetsPivotChartWorkerPlugin } from '@univerjs-pro/sheets-pivot-chart/worker'
-import { UniverSheetsPivotTablePlugin } from '@univerjs-pro/sheets-pivot/worker'
-import { UniverSheetsSlicerPlugin } from '@univerjs-pro/sheets-slicer/worker'
-import { UniverSheetsTablePlugin } from '@univerjs/sheets-table/worker'
-```
-
-Таблицы Pivot требуют иной конфигурации. Замените `UniverFormulaEnginePlugin` на `UniverProFormulaEnginePlugin` в обоих потоках, а также зарегистрируйте `UniverLicensePlugin` и `UniverSheetsPivotTablePlugin`. В основном потоке установите `notExecuteFormula: true` для движка формулы Pro и плагина PivotTable; в Worker установите его на `false`; Обе среды выполнения требуют лицензии. Опорный пользовательский интерфейс остается на основном потоке, и пользовательские реализации формул должны быть зарегистрированы в обоих движках формул.
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Содержимое клиентского файла лицензии. |
-
-`UniverProFormulaEnginePlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` |  | Пропускает вычисление формул в этой среде, когда их вычисляет Worker. |
-
-`UniverSheetsPivotTablePlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `notExecuteFormula` | `boolean` |  | Передайте `true` в основном потоке и `false` в Worker. Опустите параметр при вычислении в одном потоке. |
-
 ## Режим Preset
 
 `UniverSheetsCorePreset`
@@ -242,3 +158,87 @@ createUniver({
 ```
 
 [^web-worker]: Web Worker выполняет JavaScript вне главного потока браузера и обменивается с ним сообщениями. Прямого доступа к DOM нет: перенос вычислений не переносит интерфейс редактора.
+
+## Режим плагинов
+
+Этот раздел начинается с настройки режима плагина в [установка](/guides/sheets/getting-started/installation). Плагины рендеринга и пользовательского интерфейса остаются в основном потоке. Замените регистрацию трех плагинов расчета с версиями ниже и зарегистрируйте плагин RPC главной нити перед созданием рабочей книги.
+
+`UniverRPCMainThreadPlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `workerURL` | `string \| URL \| Worker` |  | Подключает Worker для вычисления формул. |
+
+`UniverFormulaEnginePlugin` | `UniverSheetsPlugin` | `UniverSheetsFormulaPlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` | `false` | Отключает вычисление формул в основном потоке, когда за них отвечает Worker. |
+
+```typescript title="main.ts"
+import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
+import { UniverRPCMainThreadPlugin } from '@univerjs/rpc'
+import { UniverSheetsPlugin } from '@univerjs/sheets'
+import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula'
+
+univer.registerPlugin(UniverRPCMainThreadPlugin, {
+  workerURL: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
+})
+univer.registerPlugin(UniverFormulaEnginePlugin, { notExecuteFormula: true })
+univer.registerPlugin(UniverSheetsPlugin, { notExecuteFormula: true })
+univer.registerPlugin(UniverSheetsFormulaPlugin, { notExecuteFormula: true })
+```
+
+Рабочий содержит только перечисленные ниже плагины данных и вычислений. Не регистрируйте в Рабочем интерфейс или плагины рендеринга. На главном потоке `notExecuteFormula: true` делегирует Работнику формулу расчета.
+
+`UniverSheetsPlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `onlyRegisterFormulaRelatedMutations` | `boolean` | `false` | Регистрирует в Worker только изменения, необходимые для вычисления формул. |
+
+```typescript title="worker.ts"
+import { LocaleType, Univer } from '@univerjs/core'
+import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula/worker'
+import { UniverRPCWorkerThreadPlugin } from '@univerjs/rpc/worker'
+import { UniverSheetsPlugin } from '@univerjs/sheets/worker'
+import { UniverRemoteSheetsFormulaPlugin } from '@univerjs/sheets-formula/worker'
+
+const univer = new Univer({ locale: LocaleType.RU_RU })
+univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true })
+univer.registerPlugin(UniverFormulaEnginePlugin)
+univer.registerPlugin(UniverRPCWorkerThreadPlugin)
+univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
+```
+
+Фильтрация требует `UniverSheetsFilterPlugin` в обоих потоках. Без этого плагина формулы, такие как `SUBTOTAL`, не могут определить, какие строки скрыла фильтрация. Импорт плагина из `@univerjs/sheets-filter` на основной поток и из `@univerjs/sheets-filter/worker` у Worker. `UniverSheetsFilterUIPlugin` остается на основном потоке.
+
+Для дополнительных плагинов расчета в Worker используйте точки входа ниже. Основной поток импортируется из корневой записи каждого пакета. Все версии пакетов SDK должны оставаться выровненными.
+
+```typescript title="worker.ts"
+import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula/worker'
+import { UniverSheetsPivotChartWorkerPlugin } from '@univerjs-pro/sheets-pivot-chart/worker'
+import { UniverSheetsPivotTablePlugin } from '@univerjs-pro/sheets-pivot/worker'
+import { UniverSheetsSlicerPlugin } from '@univerjs-pro/sheets-slicer/worker'
+import { UniverSheetsTablePlugin } from '@univerjs/sheets-table/worker'
+```
+
+Таблицы Pivot требуют иной конфигурации. Замените `UniverFormulaEnginePlugin` на `UniverProFormulaEnginePlugin` в обоих потоках, а также зарегистрируйте `UniverLicensePlugin` и `UniverSheetsPivotTablePlugin`. В основном потоке установите `notExecuteFormula: true` для движка формулы Pro и плагина PivotTable; в Worker установите его на `false`; Обе среды выполнения требуют лицензии. Опорный пользовательский интерфейс остается на основном потоке, и пользовательские реализации формул должны быть зарегистрированы в обоих движках формул.
+
+`UniverLicensePlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `license` | `string` |  | Содержимое клиентского файла лицензии. |
+
+`UniverProFormulaEnginePlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` |  | Пропускает вычисление формул в этой среде, когда их вычисляет Worker. |
+
+`UniverSheetsPivotTablePlugin`
+
+| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
+| --- | --- | --- | --- |
+| `notExecuteFormula` | `boolean` |  | Передайте `true` в основном потоке и `false` в Worker. Опустите параметр при вычислении в одном потоке. |

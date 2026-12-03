@@ -2,14 +2,16 @@
 title: Intégrer dans Astro
 ---
 
-Cette page commence à partir de [l'installation et l'utilisation de base](/guides/bases/getting-started/installation). L'exemple monte Univer Bases dans une page Astro, à l'intérieur d'un conteneur avec une hauteur explicite.
+Avant d'intégrer Univer Bases, lisez [installation et utilisation de base](/guides/bases/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-Un simple `<script>` initialise l'éditeur directement dans le navigateur. Exécutez l'initialisation sur la première charge et sur `astro:page-load`, et éliminez l'instance avant `astro:before-swap` lorsque ClientRouter est en cours d'utilisation. Conservez les importations de l'éditeur hors de la matière première Astro. Voir [Événements de navigation Astro](https://docs.astro.build/en/reference/modules/astro-transitions/)
+N'importez pas Univer dans le frontmatter Astro (`---`), exécuté au build ou sur le serveur. Sur une page Astro standard, initialisez l'éditeur dans une balise `<script>` côté navigateur ; si vous l'encapsulez dans une île React ou Vue, utilisez la directive `client:only`.
 
-### Étapes d’intégration
+## Intégrer avec une balise `<script>` client
 
-1. Initialisez Univer dans `mount()` / `astro:page-load`.
-2. Jetez l'instance dans `astro:before-swap`.
+### Étapes d'intégration
+
+1. Montez Univer au chargement initial ainsi que sur l'événement `astro:page-load`.
+2. Détruisez l'instance active sur `astro:before-swap` avant un changement de page.
 
 ### Configuration des plugins [#plugin-configuration]
 
@@ -17,15 +19,9 @@ Un simple `<script>` initialise l'éditeur directement dans le navigateur. Exéc
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Élément DOM de montage de l’éditeur ou son identifiant. |
+| `container` | `string \| HTMLElement` |  | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenu du fichier de licence côté client. |
-
-### Exemple de code
+### Exemple
 
 ```astro title="src/pages/index.astro"
 <div id="univer-bases" style="height: 600px"></div>
@@ -33,15 +29,14 @@ Un simple `<script>` initialise l'éditeur directement dans le navigateur. Exéc
 <script>
   import { UniverBasesPlugin } from '@univerjs-pro/bases'
   import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-  import BasesUIfrFR from '@univerjs-pro/bases-ui/locale/fr-FR'
-  import BasesfrFR from '@univerjs-pro/bases/locale/fr-FR'
+  import BasesUIFrFR from '@univerjs-pro/bases-ui/locale/fr-FR'
+  import BasesFrFR from '@univerjs-pro/bases/locale/fr-FR'
   import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-  import { UniverLicensePlugin } from '@univerjs-pro/license'
   import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-  import DesignfrFR from '@univerjs/design/locale/fr-FR'
+  import DesignFrFR from '@univerjs/design/locale/fr-FR'
   import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
   import { UniverUIPlugin } from '@univerjs/ui'
-  import UIfrFR from '@univerjs/ui/locale/fr-FR'
+  import UIFrFR from '@univerjs/ui/locale/fr-FR'
 
   import '@univerjs/design/lib/index.css'
   import '@univerjs/ui/lib/index.css'
@@ -57,25 +52,22 @@ Un simple `<script>` initialise l'éditeur directement dans le navigateur. Exéc
       locale: LocaleType.FR_FR,
       locales: {
         [LocaleType.FR_FR]: mergeLocales(
-          DesignfrFR,
-          UIfrFR,
-          BasesfrFR,
-          BasesUIfrFR,
+          DesignFrFR,
+          UIFrFR,
+          BasesFrFR,
+          BasesUIFrFR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
-
     univer.registerPlugin(UniverProFormulaEnginePlugin)
     univer.registerPlugin(UniverBasesPlugin)
     univer.registerPlugin(UniverBasesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BASE, {})
+
     univerInstance = univer
   }
 
@@ -89,3 +81,21 @@ Un simple `<script>` initialise l'éditeur directement dans le navigateur. Exéc
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### Cycle de navigation et garde anti-doublon
+
+Sans `<ClientRouter />`, `mount()` s'exécute une seule fois au chargement. Lorsque `<ClientRouter />` (View Transitions) est activé, Astro déclenche aussi [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) lors de la première visite puis après chaque navigation : la garde `if (!container || univerInstance) return` est donc indispensable pour éviter une double initialisation. L'import du CSS dans `<script>` l'applique globalement ; n'écrivez pas de surcharges Univer dans une balise `<style>` scopée.
+
+## Intégrer via une île de framework UI
+
+Si vous encapsulez Univer dans un composant `@astrojs/react` ou `@astrojs/vue`, montez-le impérativement avec `client:only` dans la page `.astro` afin d'ignorer tout prérendu serveur :
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+N'utilisez pas `client:load`, `client:idle` ou `client:visible` : ces directives exécutent d'abord un rendu serveur et échoueront sur les API navigateur.

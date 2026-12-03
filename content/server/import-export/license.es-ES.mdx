@@ -172,3 +172,31 @@ En la tabla siguiente se indica si un error se origina de una consulta de cuota 
 La aplicación puede construir recordatorios de expiración de `licenseStatus` y `expiresAt`. El SDK no devuelve una lista separada de avisos.
 
 Después de un error de procesamiento del uso de licencias, no se infiere del error solo si se contó la exportación. Retenga el error completo y el soporte técnico de contacto.
+
+## Errores de exportación y límites de licencia [#export-errors]
+
+Una exportación puede fallar en el tiempo de envío o más tarde, mientras que la tarea es encuestada. Una respuesta HTTP exitosa por sí sola no significa que el archivo está listo. Chequee el `error.code` en el protocolo y el estado de tarea. El cliente de intercambio mantiene errores de exportación del servidor en `IExchangeService.requestState$`, por lo que una UI de exportación personalizada puede suscribirse antes de que comience la operación.
+
+```ts
+import { IExchangeService } from '@univerjs-pro/exchange-client'
+import { ErrorCode } from '@univerjs/protocol'
+
+const exchange = univer.__getInjector().get(IExchangeService)
+const subscription = exchange.requestState$.subscribe(({ error }) => {
+  if (!error || error.code === ErrorCode.OK) return
+  console.error(error.code, error.message)
+})
+```
+
+| ErrorCode | Acción |
+| --- | --- |
+| `LICENSE_EXPORT_SIZE_EXCEEDED` | Reduzca el documento o use una licencia con un límite de exportación mayor. |
+| `LICENSE_EXPORT_QUOTA_EXCEEDED` | Compruebe la cuota restante y su política de reinicio. |
+| `LICENSE_CONCURRENCY_TIMEOUT` | Regresa más tarde, cuando la capacidad de conversión está disponible. |
+| `LICENSE_VERSION_NOT_ALLOWED` | Use una versión cubierta por la licencia del servidor. |
+| `LICENSE_UNIT_TYPE_REJECTED` | Compruebe que la licencia cubra el tipo de documento. |
+| `LICENSE_POLICY_INVALID`, `LICENSE_USAGE_STATE_INVALID`, `LICENSE_USAGE_STORAGE_ERROR` | Inspeccione la configuración de licencia del servidor, estado de uso y almacenamiento. |
+
+Coincide con los valores `ErrorCode` llamados de `@univerjs/protocol`; no parse texto traducido del mensaje. Mantenga el mensaje del servidor para el diagnóstico. Fallos de la red, respuestas de tareas malformadas, y tiempo de votación pueden aparecer como un fallo genérico en su lugar, y ninguno de ellos prueba que una licencia rechazó la exportación. Llame `subscription.unsubscribe()` cuando el editor es eliminado.
+
+Si la aplicación despliega su propio backend o proxy en frente, ese backend o el proxy debe pasar la respuesta de error estructurada a través y marcar la tarea falló en lugar de dejarla pendiente. Raising `maxTimeoutTime` sólo da más tiempo de votación. No añade cuota de exportación o cambia lo que cubre la licencia.

@@ -2,12 +2,14 @@
 title: React に統合する
 ---
 
-このページは[インストールと基本的な使い方](/guides/bases/getting-started/installation)から始まります。以下のコンポーネントは、明示的な高さを持つコンテナにUniverベースをマウントします。
+導入の前に[インストールと基本的な使い方](/guides/bases/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Bases をマウントし、アンマウント時に破棄する手順を示します。
+
+## React 18 および 19
 
 ### 統合手順
 
-1. `useEffect` で Univer を初期化します。
-2. `useEffect cleanup` で Univer を破棄します。
+1. `useEffect` 内で専用の子 `div` を作成し、Univer をマウントします。
+2. クリーンアップ関数で `queueMicrotask` を使って `univer.dispose()` と子要素の削除を遅延実行します。
 
 ### プラグイン設定 [#plugin-configuration]
 
@@ -15,37 +17,28 @@ title: React に統合する
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` |  | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | クライアント用ライセンスファイルの内容。 |
-
-### 事例紹介
-
-マウントごとに専用の子コンテナーを作成します。親の React コンポーネントのクリーンアップ後、マイクロタスクでインスタンスを破棄します。これにより、React のコミット中にネストされた React ルートが同期的にアンマウントされることを防ぎます。
+### サンプルコード
 
 ```tsx
 import { useEffect, useRef } from 'react'
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-import BasesUIjaJP from '@univerjs-pro/bases-ui/locale/ja-JP'
-import BasesjaJP from '@univerjs-pro/bases/locale/ja-JP'
+import BasesUIJaJP from '@univerjs-pro/bases-ui/locale/ja-JP'
+import BasesJaJP from '@univerjs-pro/bases/locale/ja-JP'
 import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignjaJP from '@univerjs/design/locale/ja-JP'
+import DesignJaJP from '@univerjs/design/locale/ja-JP'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIjaJP from '@univerjs/ui/locale/ja-JP'
+import UIJaJP from '@univerjs/ui/locale/ja-JP'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
 import '@univerjs-pro/bases-ui/lib/index.css'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,20 +52,16 @@ export function UniverEditor() {
       locale: LocaleType.JA_JP,
       locales: {
         [LocaleType.JA_JP]: mergeLocales(
-          DesignjaJP,
-          UIjaJP,
-          BasesjaJP,
-          BasesUIjaJP,
+          DesignJaJP,
+          UIJaJP,
+          BasesJaJP,
+          BasesUIJaJP,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
-
     univer.registerPlugin(UniverProFormulaEnginePlugin)
     univer.registerPlugin(UniverBasesPlugin)
     univer.registerPlugin(UniverBasesUIPlugin)
@@ -90,3 +79,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### 専用の子コンテナとマイクロタスクを使う理由
+
+- **`<StrictMode>` の二重実行への対応**: React 18 / 19 の開発モードでは `<StrictMode>` がマウント・アンマウント・再マウントを実行します。エフェクトごとに新しい子 `div` を割り当てることで、前回の遅延破棄が再マウント後のコンテナに干渉しません。
+- **ネストされた React ルートの同期アンマウント回避**: Univer は内部で独自の React ルートをマウントします。外側の React がアンマウントをコミットしている最中に同期で `univer.dispose()` を呼ぶと警告が発生するため、`queueMicrotask` でコミット完了後に破棄します。
+
+## React 16.9+ および 17 の互換対応 [#react-16-17]
+
+Univer のビュー層は React 18.3.1 をベースに構築されています。既存の React 16.9+ / 17 プロジェクトでも `react-dom/client` の互換モジュールを用意することで動作しますが、長期的には React 18 以降へのアップグレードを推奨します。
+
+### バンドラーで `react-dom/client` のエイリアスを設定する
+
+React 16.9+ / 17 には `react-dom/client` が含まれません。`render` と `unmount` の両方を実装したラッパーを作成し、バンドラーの `alias` で `react-dom/client` に紐付けます。
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+続けてバンドラー設定（`vite.config.ts` または `webpack.config.js`）で `resolve.alias['react-dom/client']` を `./src/client.ts` に向けてください。

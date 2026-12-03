@@ -2,24 +2,26 @@
 title: Integrar en Astro
 ---
 
-Antes de comenzar, lea [instalación y uso básico](/guides/sheets/getting-started/installation). El ejemplo a continuación monta las hojas Univer en un contenedor con una altura explícita en una página Astro .
+Antes de integrar Univer Sheets, revisa [instalación y uso básico](/guides/sheets/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
-Inicia el editor desde un elemento llano `<script>` para que el código funcione en el navegador. Ejecute la inicialización en la primera carga y de nuevo en `astro:page-load`, y descargue el editor antes de `astro:before-swap` cuando ClientRouter esté habilitado. Mantenga las importaciones del editor fuera de la pantalla principal Astro. Para más detalles, consulte [Eventos de navegación Astro](https://docs.astro.build/en/reference/modules/astro-transitions/).
+Mantén las importaciones de Univer fuera del frontmatter de Astro (`---`), que se ejecuta en compilación o servidor. En páginas Astro estándar, inicializa el editor dentro de una etiqueta `<script>` en el navegador; si lo envuelves en una isla de React o Vue, móntalo con `client:only`.
+
+## Integrar con un `<script>` cliente
 
 ### Pasos de integración
 
-1. Inicializar Univer en `mount()` y `astro:page-load`.
-2. Libera Univer en `astro:before-swap`.
+1. Monta Univer en la carga inicial y en el evento `astro:page-load`.
+2. Libera la instancia activa en `astro:before-swap` antes de cambiar de página.
 
-### Configuración de preajustes [#preset-configuration]
+### Configuración del preset [#preset-configuration]
 
 `UniverSheetsCorePreset`
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` | `'app'` | Elemento DOM donde se monta el editor, o su ID. |
 
-### Código de ejemplo
+### Ejemplo
 
 ```astro title="src/pages/index.astro"
 <div id="univer-sheets" style="height: 600px"></div>
@@ -27,7 +29,7 @@ Inicia el editor desde un elemento llano `<script>` para que el código funcione
 <script>
   import type { Univer } from '@univerjs/presets'
   import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-  import UniverPresetSheetsCoreesES from '@univerjs/preset-sheets-core/locales/es-ES'
+  import UniverPresetSheetsCoreEsES from '@univerjs/preset-sheets-core/locales/es-ES'
   import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
   import '@univerjs/preset-sheets-core/lib/index.css'
@@ -40,11 +42,20 @@ Inicia el editor desde un elemento llano `<script>` para que el código funcione
 
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.ES_ES,
-      locales: { [LocaleType.ES_ES]: mergeLocales(UniverPresetSheetsCoreesES) },
-      presets: [UniverSheetsCorePreset({ container })],
+      locales: {
+        [LocaleType.ES_ES]: mergeLocales(
+          UniverPresetSheetsCoreEsES,
+        ),
+      },
+      presets: [
+        UniverSheetsCorePreset({
+          container,
+        }),
+      ],
     })
 
     univerAPI.createWorkbook({})
+
     univerInstance = univer
   }
 
@@ -58,3 +69,21 @@ Inicia el editor desde un elemento llano `<script>` para que el código funcione
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### Ciclo de navegación y guarda contra duplicados
+
+Sin `<ClientRouter />`, `mount()` se ejecuta una sola vez al cargar la página. Cuando `<ClientRouter />` (View Transitions) está habilitado, Astro también emite [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) en la visita inicial y tras cada navegación, por lo que la guarda `if (!container || univerInstance) return` es imprescindible para evitar una doble inicialización. Importar el CSS dentro de `<script>` lo incluye globalmente; evita colocar estilos de Univer en etiquetas `<style>` con alcance aislado.
+
+## Integrar mediante islas de frameworks UI
+
+Si encapsulas Univer dentro de un componente de `@astrojs/react` o `@astrojs/vue`, renderízalo con la directiva `client:only` en la página `.astro` para omitir por completo el renderizado en servidor:
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+No uses `client:load`, `client:idle` ni `client:visible`: esas directivas prerenderizan primero el componente en el servidor y fallarán al faltar las APIs del navegador.

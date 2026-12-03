@@ -3,35 +3,55 @@ title: Интеграция в Angular
 ---
 
 <Callout>
-  Чтобы использовать компоненты Angular в качестве пользовательских компонентов, см. [пользовательские компоненты](/guides/docs/ui/components#angular).
+  Чтобы использовать Angular-компоненты внутри боковых панелей или диалогов Univer, см. раздел [пользовательские компоненты](/guides/docs/ui/components#angular).
 </Callout>
 
-Прежде чем добавить Univer в проект Angular, прочитайте [Установка и базовое использование](/guides/docs/getting-started/installation) и ознакомьтесь с компонентами Angular.
+Перед интеграцией Univer Docs ознакомьтесь с разделом [установка и базовое использование](/guides/docs/getting-started/installation). В примере ниже редактор монтируется в контейнер с явной высотой и корректно уничтожается при размонтировании.
 
-### Шаги интеграции
+## Быстрый старт
 
-1. Инициализируйте Univer в `ngAfterViewInit`.
-2. Удалите его в `ngOnDestroy`.
+### Настройка проекта
 
-### Настройка пресетов [#preset-configuration]
+Перед созданием компонента выполните две проектные настройки, чтобы стили корректно загрузились, а сборка TypeScript прошла без ошибок:
+
+1. **Подключите глобальные стили**: Angular CLI не поддерживает прямой `import` сторонних `.css`-файлов внутри TypeScript-компонентов. Импортируйте таблицы стилей в `src/styles.css` через `@import` (или добавьте пути в массив `architect.build.options.styles` файла `angular.json`):
+
+   ```css title="src/styles.css"
+   @import '@univerjs/preset-docs-core/lib/index.css';
+   ```
+
+2. **Включите `skipLibCheck` в `tsconfig.json`**: некоторые `.d.ts`-файлы Univer ссылаются на типы `react`, тогда как в проектах Angular пакет `@types/react` по умолчанию не установлен. Если `skipLibCheck` равен `false` (или опущен, так как по умолчанию в TypeScript он равен `false`), `ng serve` и `ng build` будут проверять `node_modules/@univerjs/*` и завершатся с ошибками типов. Убедитесь, что указано `"skipLibCheck": true`:
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### Монтирование компонента
+
+1. Инициализируйте Univer в хуке `ngAfterViewInit`, когда элемент контейнера уже доступен.
+2. Вызовите `dispose()` в `ngOnDestroy` и очистите ссылку на экземпляр.
+
+### Конфигурация пресета [#preset-configuration]
 
 `UniverDocsCorePreset`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для размещения редактора или его идентификатор. |
+| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для монтирования редактора или его строковый ID. |
 
 ### Пример кода
 
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import type { Univer } from '@univerjs/presets'
 import { Component, ViewChild } from '@angular/core'
+import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCoreruRU from '@univerjs/preset-docs-core/locales/ru-RU'
+import UniverPresetDocsCoreRuRU from '@univerjs/preset-docs-core/locales/ru-RU'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-
-import '@univerjs/preset-docs-core/lib/index.css'
 
 @Component({
   selector: 'app-univer',
@@ -39,31 +59,74 @@ import '@univerjs/preset-docs-core/lib/index.css'
   template: '<div #container style="height: 600px"></div>',
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
-  @ViewChild('container') container!: ElementRef<HTMLDivElement>
-
+  @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
   private univer?: Univer
 
   ngAfterViewInit() {
+    const container = this.containerRef.nativeElement
+
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.RU_RU,
       locales: {
         [LocaleType.RU_RU]: mergeLocales(
-          UniverPresetDocsCoreruRU,
+          UniverPresetDocsCoreRuRU,
         ),
       },
       presets: [
         UniverDocsCorePreset({
-          container: this.container.nativeElement,
+          container,
         }),
       ],
     })
 
-    this.univer = univer
     univerAPI.createDocument({})
+
+    this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## Особенности продакшен-окружения
+
+### Запуск вне `NgZone` для оптимизации производительности
+
+В приложениях Angular на базе Zone.js частые вызовы `requestAnimationFrame`, таймеры и события указателя при отрисовке Canvas вызывают лишние циклы проверки изменений. Оберните инициализацию в `NgZone.runOutsideAngular`, чтобы избежать накладных расходов (в zoneless-приложениях это не требуется):
+
+```typescript
+import { Component, ElementRef, inject, NgZone, ViewChild } from '@angular/core'
+
+// Inside UniverComponent:
+private readonly ngZone = inject(NgZone)
+
+ngAfterViewInit() {
+  this.ngZone.runOutsideAngular(() => {
+    // Initialize Univer here...
+  })
+}
+```
+
+### Серверный рендеринг (`@angular/ssr`)
+
+Если включён `@angular/ssr` или пререндеринг при сборке, проверяйте платформу через `isPlatformBrowser`, чтобы не обращаться к браузерным DOM и Canvas API на сервере:
+
+```typescript
+import { isPlatformBrowser } from '@angular/common'
+import { inject, PLATFORM_ID } from '@angular/core'
+
+// Inside UniverComponent:
+private readonly platformId = inject(PLATFORM_ID)
+
+ngAfterViewInit() {
+  if (!isPlatformBrowser(this.platformId)) return
+  // Initialize Univer here...
+}
+```
+
+### Проверка peer-зависимостей
+
+Univer использует React для отображения UI и RxJS для потоков данных. Современные версии `npm` и `pnpm` устанавливают peer-зависимости автоматически; при использовании `yarn` или режима плагинов убедитесь, что установлены `react`, `react-dom` и единственная совместимая копия `rxjs` (`>=7.0.0`).

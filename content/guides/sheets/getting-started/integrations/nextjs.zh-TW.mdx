@@ -2,14 +2,16 @@
 title: 在 Next.js 中整合
 ---
 
-開始之前，請先閱讀[安裝和基本使用](/guides/sheets/getting-started/installation)。下面的範例使用 Next.js App Router，將 Univer Sheets 掛載到一個具有明確高度的容器中。
+開始之前，請先閱讀[安裝和基本使用](/guides/sheets/getting-started/installation)。下文示範如何將 Univer Sheets 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
-編輯器需要從客戶端元件中透過 `ssr: false`[^ssr] 動態載入。僅宣告 `use client` 並不會關閉預渲染。具體做法見 [Next.js：跳過 SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)。
+請透過 `next/dynamic` 並設定 `ssr: false`[^ssr] 來載入編輯器元件。僅宣告 `'use client'` 只能標記客戶端邊界，Next.js 預設仍會在伺服器端對 Client Component 執行一次預渲染。詳見 [Next.js：跳過 SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)。
+
+## 快速接入（App Router）
 
 ### 整合步驟
 
-1. 在 `useEffect` 中初始化 Univer。
-2. 在 `useEffect` 返回的清理函式中銷燬 Univer。
+1. 撰寫客戶端編輯器元件，在 `useEffect` 中掛載並清理 Univer。
+2. 使用輕量客戶端載入器封裝 `dynamic(..., { ssr: false })`，讓路由入口 `page.tsx` 保持為預設的 Server Component。
 
 ### 預設設定 [#preset-configuration]
 
@@ -17,19 +19,17 @@ title: 在 Next.js 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 編輯器掛載的元素，或該元素的 DOM ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
-
-每次掛載都使用獨立的子容器，銷燬操作則推遲到微任務中執行。此時 React 自身的清理已經完成，因此不會在 React 提交期間同步解除安裝巢狀的 React root。
 
 ```tsx title="univer-editor.tsx"
 'use client'
 
+import { useEffect, useRef } from 'react'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreZhTW from '@univerjs/preset-sheets-core/locales/zh-TW'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { useEffect, useRef } from 'react'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
 
@@ -67,22 +67,54 @@ export default function UniverEditor() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: 伺服器端渲染（SSR）會在瀏覽器載入頁面前執行渲染程式，此時沒有瀏覽器的 `window` 與 DOM。Client Component 仍可能被預先渲染，因此需單獨停用編輯器元件的 SSR。
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## 關鍵細節與進階設定
+
+### 為什麼拆分獨立的客戶端載入器
+
+在 Next.js App Router 中，`page.tsx` 預設是 Server Component，而 Next.js 15+ 不允許在 Server Component 內直接呼叫 `dynamic(..., { ssr: false })`。將動態匯入拆分至獨立的 `'use client'` 載入器元件後，`page.tsx` 仍可保留伺服器端資料擷取能力；同時為 `loading` 設定與編輯器一致的 `600px` 佔位高度，可避免客戶端水合時產生版面位移（CLS）。
+
+### Pages Router 與模組轉譯設定
+
+若專案使用 Pages Router（`pages/` 目錄），可直接在頁面檔案頂層呼叫 `dynamic(() => import('../components/univer-editor'), { ssr: false })`，無需額外包裝元件。若在 Monorepo 或自訂打包設定下遇到 ESM 模組解析異常，可在 `next.config.ts` 的 `transpilePackages` 中加入所使用的 Univer 套件：
+
+```typescript title="next.config.ts"
+import type { NextConfig } from 'next'
+
+const nextConfig: NextConfig = {
+  transpilePackages: [
+    '@univerjs/presets',
+    '@univerjs/preset-sheets-core',
+  ],
+}
+
+export default nextConfig
+```
+
+[^ssr]: 伺服器端渲染（SSR）會在瀏覽器接手頁面前先於 Node.js 環境執行元件程式碼，此時不存在 `window`、`document` 與 Canvas。為編輯器關閉 SSR 可確保相關程式碼僅在瀏覽器中載入與執行。

@@ -3,35 +3,33 @@ title: Интеграция в React
 ---
 
 <Callout>
-  Чтобы использовать компоненты React в качестве пользовательских компонентов, см. [пользовательские компоненты](/guides/docs/ui/components#react).
+  Чтобы использовать React-компоненты внутри боковых панелей или диалогов Univer, см. раздел [пользовательские компоненты](/guides/docs/ui/components#react).
 </Callout>
 
-Прежде чем добавить Univer в проект React, прочитайте [Установка Univer и базовое использование](/guides/docs/getting-started/installation) и убедитесь, что вы знакомы с основными концепциями React.
+Перед интеграцией Univer Docs ознакомьтесь с разделом [установка и базовое использование](/guides/docs/getting-started/installation). В примере ниже редактор монтируется в контейнер с явной высотой и корректно уничтожается при размонтировании.
 
-## Интеграция Web SDK с React 18 и 19
+## React 18 и 19
 
-### Порядок интеграции
+### Шаги интеграции
 
-1. Инициализируйте Univer внутри `useEffect`.
-2. Уничтожьте его в функции очистки, возвращенной `useEffect`.
+1. Создайте отдельный дочерний `div` внутри `useEffect` и смонтируйте в него Univer.
+2. В функции очистки отложите вызов `univer.dispose()` и удаление дочернего контейнера через `queueMicrotask`.
 
-### Настройка пресетов [#preset-configuration]
+### Конфигурация пресета [#preset-configuration]
 
 `UniverDocsCorePreset`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для размещения редактора или его идентификатор. |
+| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для монтирования редактора или его строковый ID. |
 
-### Пример
-
-Утилизация выполняется в микрозадаче после окружающей очистки React, поэтому вложенный корень React никогда не размещается синхронно во время выполнения React.
+### Пример кода
 
 ```tsx
-import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCoreEnUS from '@univerjs/preset-docs-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { useEffect, useRef } from 'react'
+import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
+import UniverPresetDocsCoreRuRU from '@univerjs/preset-docs-core/locales/ru-RU'
+import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-docs-core/lib/index.css'
 
@@ -46,10 +44,10 @@ export function App() {
     host.append(container)
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.RU_RU,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetDocsCoreEnUS,
+        [LocaleType.RU_RU]: mergeLocales(
+          UniverPresetDocsCoreRuRU,
         ),
       },
       presets: [
@@ -69,27 +67,45 @@ export function App() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-## Интеграция Web SDK с React 16.9+ и 17
+### Зачем нужны дочерний контейнер и очистка в микрозадаче
 
-### Перед интеграцией
+- **Безопасность при двойном монтировании `<StrictMode>`**: в режиме разработки `<StrictMode>` в React 18 и 19 монтирует, размонтирует и повторно монтирует эффекты. Создание нового дочернего `div` на каждый запуск изолирует жизненные циклы, чтобы отложенная очистка не затронула заново смонтированный экземпляр.
+- **Предотвращение синхронного размонтирования вложенного React-корня**: Univer создаёт собственный React-корень внутри контейнера. Синхронный вызов `univer.dispose()` во время фазы commit внешнего дерева React вызывает предупреждение; `queueMicrotask` дожидается завершения текущего коммита.
 
-#### Примечания о совместимости
+## Совместимость с React 16.9+ и 17 [#react-16-17]
 
-Слой обзора Univer построен на React 18.3.1. React 16.9+ и 17 проектов получают минимальную поддержку совместимости, и эта поддержка не будет длиться бесконечно. Новые функции и лучший опыт предоставляются на последней версии React, поэтому рекомендуется обновление.
+Слой представлений Univer собран на базе React 18.3.1. Существующие проекты на React 16.9+ и 17 могут работать с Univer через прослойку совместимости для `react-dom/client`, однако в перспективе рекомендуется обновиться до React 18+.
 
-#### Настройка псевдонима в инструменте сборки
+### Настройка алиаса `react-dom/client` в сборщике
 
-В проектах React 16.9+ и 17 используйте функцию псевдонима инструмента сборки, чтобы указать `react-dom/client` на шим. Без этого псевдонима некоторые функции не работают.
+В React 16.9+ и 17 отсутствует модуль `react-dom/client`. Создайте обёртку с методами `render` и `unmount`, а затем направьте на неё импорт `react-dom/client` через `alias`:
 
-**Пример конфигурации Vite**
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+**Vite (`vite.config.ts`)**
 
 ```typescript title="vite.config.ts"
+import path from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -100,34 +116,32 @@ export default defineConfig({
 })
 ```
 
-```typescript title="src/client.ts"
-import ReactDOM from 'react-dom'
+**Webpack (`webpack.config.js`)**
 
-export function createRoot(container: HTMLElement) {
-  return {
-    render: (element: JSX.Element) => {
-      ReactDOM.render(element, container)
+```javascript title="webpack.config.js"
+const path = require('node:path')
+
+module.exports = {
+  resolve: {
+    alias: {
+      'react-dom/client': path.resolve(__dirname, './src/client.ts'), // [!code ++]
     },
-  }
+  },
 }
 ```
 
-#### Адаптация для CDN/UMD
+### Адаптация для CDN / UMD
 
-Если Univer и React загружаются через теги `<script>`, добавьте после загрузки React следующий код. Он поставляет экспорт `react-dom/client`.
+При подключении React (версии ниже 18 или UMD-сборки) и Univer через теги `<script>` добавьте следующий код сразу после загрузки React, чтобы определить `ReactDOM.createRoot` (включая `unmount`) и `jsxRuntime`:
 
 ```html
 <script>
   /**
-   * With the support for React 19[^1], UMD users may need additional adaptation.
-   *
-   * [^1]: [support for React 19] https://github.com/dream-num/univer/pull/4247
+   * With support for React 19 (https://github.com/dream-num/univer/pull/4247),
+   * UMD setups on React < 18 or UMD React builds need the shims below.
    */
 
-  /**
-   * Fix `Uncaught TypeError: client.createRoot is not a function`
-   * If using UMD React < 18, you might need the following code.
-   */
+  // Fix `Uncaught TypeError: client.createRoot is not a function` on UMD React < 18
   ;(function (global) {
     'use strict'
     if (!global.ReactDOM) {
@@ -140,16 +154,15 @@ export function createRoot(container: HTMLElement) {
           render: (element) => {
             ReactDOM.render(element, container)
           },
+          unmount: () => {
+            ReactDOM.unmountComponentAtNode(container)
+          },
         }
       }
     }
   })(this)
 
-  /**
-   * Fix `Uncaught TypeError: jsxRuntime.jsx is not a function`
-   * If using UMD React, you might need the following code.
-   * Reference: https://unpkg.com/react@18.3.1/cjs/react-jsx-runtime.production.min.js
-   */
+  // Fix `Uncaught TypeError: jsxRuntime.jsx is not a function` on UMD React
   ;(function (global) {
     'use strict'
     if (!global.React) {
@@ -206,60 +219,4 @@ export function createRoot(container: HTMLElement) {
     }
   })(this)
 </script>
-```
-
-### Порядок интеграции
-
-1. Инициализируйте Univer внутри `useEffect`.
-2. Уничтожьте его в функции очистки, возвращенной `useEffect`.
-
-### Пример
-
-```tsx
-import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-
-import UniverPresetDocsCoreEnUS from '@univerjs/preset-docs-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { useEffect, useRef } from 'react'
-
-import '@univerjs/preset-docs-core/lib/index.css'
-
-export function App() {
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const host = containerRef.current
-    if (!host) return
-    const container = document.createElement('div')
-    container.style.height = '100%'
-    host.append(container)
-
-    const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
-      locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetDocsCoreEnUS,
-        ),
-      },
-      presets: [
-        UniverDocsCorePreset({
-          container,
-        }),
-      ],
-    })
-
-    univerAPI.createDocument({})
-
-    return () => {
-      queueMicrotask(() => {
-        univer.dispose()
-        container.remove()
-      })
-    }
-  }, [])
-
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
-}
 ```

@@ -2,12 +2,14 @@
 title: Intégrer dans React
 ---
 
-Lisez d'abord [l'installation et l'utilisation de base](/guides/pdfs/getting-started/installation). Le composant React ci-dessous monte Univer Pdfs dans un conteneur dont la hauteur est définie explicitement.
+Avant d'intégrer Univer PDFs, lisez [installation et utilisation de base](/guides/pdfs/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-### Étapes d’intégration
+## React 18 et 19
 
-1. Créez l'instance Univer dans `useEffect`.
-2. Libérez l’instance dans la fonction de nettoyage de `useEffect`.
+### Étapes d'intégration
+
+1. Créez un `div` enfant dédié dans `useEffect` et montez Univer à l'intérieur.
+2. Différez `univer.dispose()` et la suppression du conteneur enfant via `queueMicrotask` dans la fonction de nettoyage.
 
 ### Configuration des plugins [#plugin-configuration]
 
@@ -15,29 +17,20 @@ Lisez d'abord [l'installation et l'utilisation de base](/guides/pdfs/getting-sta
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Élément DOM de montage de l’éditeur ou son identifiant. |
+| `container` | `string \| HTMLElement` |  | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenu du fichier de licence côté client. |
-
-### Exemple de code
-
-Chaque support reçoit son propre conteneur enfant. L'instance est éliminée dans une microtâche, après le nettoyage React environnant a terminé, de sorte que les racines de React imbriquées ne sont jamais démontées synchronement lors d'un commit React.
+### Exemple
 
 ```tsx
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIfrFR from '@univerjs-pro/pdfs-ui/locale/fr-FR'
+import PdfsUIFrFR from '@univerjs-pro/pdfs-ui/locale/fr-FR'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignfrFR from '@univerjs/design/locale/fr-FR'
+import DesignFrFR from '@univerjs/design/locale/fr-FR'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIfrFR from '@univerjs/ui/locale/fr-FR'
+import UIFrFR from '@univerjs/ui/locale/fr-FR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -45,7 +38,7 @@ import '@univerjs-pro/pdfs-ui/lib/index.css'
 
 import '@univerjs-pro/pdfs/facade'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,16 +52,13 @@ export function UniverEditor() {
       locale: LocaleType.FR_FR,
       locales: {
         [LocaleType.FR_FR]: mergeLocales(
-          DesignfrFR,
-          UIfrFR,
-          PdfsUIfrFR,
+          DesignFrFR,
+          UIFrFR,
+          PdfsUIFrFR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -87,3 +77,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### Pourquoi utiliser un sous-conteneur et un nettoyage en micro-tâche
+
+- **Compatibilité avec la double exécution de `<StrictMode>`** : en développement, `<StrictMode>` dans React 18 et 19 monte, démonte puis remonte les effets. Créer un `div` enfant distinct à chaque exécution isole les deux cycles afin que le nettoyage différé n'affecte jamais l'instance remontée.
+- **Éviter le démontage synchrone d'une racine React imbriquée** : Univer monte sa propre racine React interne. Appeler `univer.dispose()` de façon synchrone pendant la phase de commit de React déclenche un avertissement ; `queueMicrotask` attend la fin du commit en cours.
+
+## Compatibilité avec React 16.9+ et 17 [#react-16-17]
+
+La couche vue d'Univer est compilée sur React 18.3.1. Les projets existants sous React 16.9+ et 17 peuvent exécuter Univer grâce à un adaptateur `react-dom/client`, bien qu'une mise à niveau vers React 18+ reste recommandée à terme.
+
+### Configurer un alias `react-dom/client` dans le bundler
+
+React 16.9+ et 17 ne fournissent pas `react-dom/client`. Créez un module exposant à la fois `render` et `unmount`, puis redirigez `react-dom/client` vers ce fichier via un `alias` :
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+Pointez ensuite `resolve.alias['react-dom/client']` dans la configuration de votre bundler (`vite.config.ts` ou `webpack.config.js`) vers `./src/client.ts`.

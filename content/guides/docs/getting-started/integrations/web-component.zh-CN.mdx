@@ -3,10 +3,18 @@ title: 在 Web Component 中集成
 ---
 
 <Callout>
-  如需把 Web Component 用作自定义组件，见[自定义组件](/guides/docs/ui/components#web-component)。
+  如需把 Web Component 嵌入 Univer 的侧边栏、对话框或浮层中，请参阅[自定义组件](/guides/docs/ui/components#web-component)。
 </Callout>
 
-Univer 可以运行在 Web Component 中。把编辑器注册为自定义元素后，即可像普通 HTML 标签一样挂载。
+开始之前，请先阅读[安装和基本使用](/guides/docs/getting-started/installation)。下文演示如何将 Univer Docs 挂载到具有明确高度的容器中，并在宿主卸载时安全销毁。
+
+## 快速接入（Light DOM）
+
+### 集成步骤
+
+1. 在 `connectedCallback` 中检查实例是否已存在，并将当前自定义元素自身（`this`）作为容器初始化 Univer。
+2. 在 `disconnectedCallback` 中调用 `dispose()` 销毁实例并置空引用。
+3. 使用 `customElements.get` 检查后再调用 `customElements.define`，避免热更新重复注册报错。
 
 ### 预设配置 [#preset-configuration]
 
@@ -14,7 +22,7 @@ Univer 可以运行在 Web Component 中。把编辑器注册为自定义元素�
 
 | <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 挂载 Univer 的元素，或该元素的 DOM ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | 编辑器挂载的 DOM 元素，或该元素的 ID。 |
 
 ### 示例代码
 
@@ -58,9 +66,40 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-docs-editor', UniverEditorElement)
+if (!customElements.get('univer-docs-editor')) {
+  customElements.define('univer-docs-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-docs-editor style="display: block; height: 600px"></univer-docs-editor>
+```
+
+### 宿主尺寸与生命周期细节
+
+- **同时设置 `display: block` 与明确高度**：自定义元素在浏览器中的默认样式为 `display: inline`，此时直接设置 `height: 600px` 不会生效，画布高度会坍缩为 `0`。请务必在宿主元素上指定 `display: block`（或 `flex` / `grid`）。
+- **两处防重守卫的作用**：当自定义元素在 DOM 树中被移动位置时，`connectedCallback` 会再次触发，通过 `if (this.univer) return` 可防止重复创建实例；通过 `customElements.get(...)` 判断则可避免开发环境模块热替换（HMR）时抛出元素名已被注册的异常。
+
+## Shadow DOM 与样式隔离
+
+上方示例默认将编辑器挂载在 Light DOM（即直接使用宿主元素 `this`，不调用 `attachShadow`）。这是因为 Univer 的样式表默认作用于全局文档，且下拉菜单、右键菜单、对话框、提示框等浮层组件默认挂载在 `document.body` 下。
+
+如果业务因微前端或组件库样式隔离必须开启 Shadow DOM（`attachShadow({ mode: 'open' })`），需要同时处理两处样式边界：
+
+1. **向 Shadow Root 内注入样式**：页面全局引入的 CSS 无法穿透进入 Shadow Tree。请借助构建工具将样式作为内联字符串导入（如 Vite 的 `?inline`），构造 `CSSStyleSheet` 后赋值给 `shadowRoot.adoptedStyleSheets`（或在 `shadowRoot` 内插入 `<style>` 标签）。
+2. **在页面全局保留基础 UI 样式**：挂载到 `document.body` 的弹窗和菜单仍位于 Shadow Root 之外，因此全局文档仍需加载一份 Univer 样式表，否则弹出的浮层会丢失样式。
+
+```typescript
+import editorCss from '@univerjs/preset-docs-core/lib/index.css?inline'
+
+const sheet = new CSSStyleSheet()
+sheet.replaceSync(editorCss)
+
+// Inside connectedCallback():
+const shadow = this.attachShadow({ mode: 'open' })
+shadow.adoptedStyleSheets = [sheet]
+
+const container = document.createElement('div')
+container.style.height = '100%'
+shadow.append(container)
 ```

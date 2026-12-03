@@ -3,21 +3,17 @@ title: Vue に統合する
 ---
 
 <Callout>
-  Vue コンポーネントをカスタムコンポーネントとして使用するには、[カスタムコンポーネント](/guides/docs/ui/components#vue)を参照してください。
+  Vue コンポーネントを Univer のサイドバーやダイアログ内で表示するには、[カスタムコンポーネント](/guides/docs/ui/components#vue)を参照してください。
 </Callout>
 
-UniverをVueプロジェクトに追加する前に、[インストールと基本的な使い方](/guides/docs/getting-started/installation)を読み、Vueコンポーネントとライフサイクルのホックがどのように機能するかを理解してください。
+導入の前に[インストールと基本的な使い方](/guides/docs/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Docs をマウントし、アンマウント時に破棄する手順を示します。
 
 ## Vue 3.x
 
-### 統合前の注意点
-
-- Univer と FUniver インスタンスをプロキシにラップしないでください。プロキシは予測不可能なエラーやパフォーマンスの問題を引き起こす可能性があります。
-
 ### 統合手順
 
-1. `onMounted`のUniverを初期化。
-2. `onBeforeUnmount` でそれの処分。
+1. インスタンスは通常の変数に保持し、`onMounted` 内で Univer を初期化します。
+2. `onBeforeUnmount` 内で `dispose()` を呼び出し、変数を `null` に戻します。
 
 ### プリセット設定 [#preset-configuration]
 
@@ -25,25 +21,27 @@ UniverをVueプロジェクトに追加する前に、[インストールと基�
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-### 事例紹介
+### サンプルコード
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
 import UniverPresetDocsCoreJaJP from '@univerjs/preset-docs-core/locales/ja-JP'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import '@univerjs/preset-docs-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.JA_JP,
     locales: {
@@ -53,7 +51,7 @@ onMounted(() => {
     },
     presets: [
       UniverDocsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -70,46 +68,31 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
-## Vue 2.x
+### リアクティブ・スタイル・SSR の注意点
 
-### 統合前の注意点
+- **`ref()` や `reactive()` でインスタンスを包まない**: Vue 3 の深い `Proxy` は `Univer` や `FUniver` 内部の DI コンテナやストリームに干渉し、予期しないエラーや速度低下を引き起こします。通常の `let` 変数を使うか、参照自体をリアクティブにしたい場合は `shallowRef()` または `markRaw()` を使用してください。
+- **`<style scoped>` の適用範囲**: コンポーネントの `scoped` スタイルは Univer が動的に生成する内部 DOM や `document.body` 直下に描画されるメニュー・ダイアログには適用されません。スタイル調整にはグローバル CSS または `:deep()` を使用してください。
+- **Nuxt と Vue SSR**: Nuxt 3 などの SSR 環境では、エディタコンポーネントを `<ClientOnly>` で囲む（または `*.client.vue` とする）か、`onMounted` 内で動的 `import()` を行ってサーバー実行を避けてください。
 
-- `@univerjs/presets`をpnpmにインストールすると、`react`と`react-dom`は別々にインストールする必要があります。
-- 開発中に「ResizeObserver ループ上限超過」警告が表示された場合、以下のスニペットを無視または抑制できます。
+## Vue 2.x [#vue-2x]
 
-```typescript
-if (process.env.NODE_ENV === 'development') {
-  const _ResizeObserver = window.ResizeObserver
-  function debounce(fn, delay) {
-    let timer = null
-    return function () {
-      if (timer) {
-        clearTimeout(timer)
-      }
-      timer = setTimeout(() => {
-        fn.apply(this, arguments)
-      }, delay)
-    }
-  }
-  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
-    constructor(callback) {
-      callback = debounce(callback, 50)
-      super(callback)
-    }
-  }
-}
+Vite と `@vitejs/plugin-vue2` を使用した既存の Vue 2.7 アプリケーション向けの手順です（新規プロジェクトでは Vue 3 を使用してください）。
+
+### バージョンを揃えて依存関係をインストールする
+
+Univer パッケージとあわせて React 18 および RxJS のピア依存関係を明示的にインストールします（特に `pnpm` や `yarn` 利用時）。
+
+```bash
+npm install @univerjs/presets @univerjs/preset-docs-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### 統合手順
+### Options API でのマウント
 
-1. `mounted`のUniverを初期化。
-2. `beforeDestroy` でそれの処分。
-
-### サンプルコード
+`univerInstance` をリアクティブな `data()` に入れないでください（内部プロパティまで監視対象になります）。`mounted()` で `this` に直接代入し、`beforeDestroy()` で破棄します。
 
 ```vue
 <script>
@@ -150,3 +133,35 @@ export default {
   <div ref="container" style="height: 600px" />
 </template>
 ```
+
+### トラブルシューティング
+
+**起動時に `setConfig` や DI エラーが発生する場合**: 依存ツリーを確認し、すべての `@univerjs/*` パッケージが同一バージョンで、`react` / `react-dom` が重複していないか検査してください。
+
+```bash
+npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-docs-core react react-dom
+```
+
+**開発環境で `ResizeObserver loop limit exceeded` が表示される場合**: Vue 2 の開発サーバーオーバーレイがリサイズ時の無害な通知をエラー表示することがあります。開発時のみ `ResizeObserver` をデバウンスして抑制できます。
+
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
+
+**Webpack 4 / Vue CLI 3–4**: Univer は `/facade` や `/locales/*` の解決に `package.json` の `exports` フィールドを使用します。Webpack 4 は `exports` 非対応のため、部分的な `alias` 対応ではなく Vite や Webpack 5 への移行を推奨します。

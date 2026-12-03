@@ -2,14 +2,16 @@
 title: Astro에 통합하기
 ---
 
-먼저 [설치 및 기본 사용](/guides/docs/getting-started/installation)를 읽으십시오. Astro 페이지에 Univer Docs를 마운트 아래의 예는 명시된 높이로 컨테이너 내부에 있습니다.
+시작하기 전에 [설치 및 기본 사용법](/guides/docs/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer Docs를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
 
-일반 `<script>` 태그에서 편집기를 초기화하여 브라우저에서 실행합니다. 처음 로드에서 실행하고 `astro:page-load`에서 다시 실행하고 클라이언트로 변환 할 때 `astro:before-swap` 전에 편집기의 디포지트를 실행하십시오. 편집기가 Astro frontmatter에서 가져옵니다. 이벤트 세부 사항은 [Astro의 내비게이션 이벤트](https://docs.astro.build/en/reference/modules/astro-transitions/)에 문서화됩니다.
+빌드 및 서버 시점에 실행되는 Astro 프론트매터(`---`) 안에서는 Univer를 임포트하지 마세요. 일반 Astro 페이지에서는 브라우저 `<script>` 태그 안에서 초기화하고, React나 Vue 아일랜드 컴포넌트로 감싼 경우에는 `client:only` 지시어를 사용합니다.
+
+## 클라이언트 `<script>`로 통합하기
 
 ### 통합 단계
 
-1. `mount()` / `astro:page-load`에서 Univer를 초기화합니다.
-2. `astro:before-swap`에서 그것을 처리하십시오.
+1. 초기 로드 및 `astro:page-load` 이벤트에서 Univer를 마운트합니다.
+2. 페이지 전환 직전 `astro:before-swap` 이벤트에서 인스턴스를 해제합니다.
 
 ### 프리셋 설정 [#preset-configuration]
 
@@ -17,7 +19,7 @@ title: Astro에 통합하기
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 편집기를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
+| `container` | `string \| HTMLElement` | `'app'` | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
 ### 예제 코드
 
@@ -27,7 +29,7 @@ title: Astro에 통합하기
 <script>
   import type { Univer } from '@univerjs/presets'
   import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-  import UniverPresetDocsCorekoKR from '@univerjs/preset-docs-core/locales/ko-KR'
+  import UniverPresetDocsCoreKoKR from '@univerjs/preset-docs-core/locales/ko-KR'
   import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
   import '@univerjs/preset-docs-core/lib/index.css'
@@ -40,11 +42,20 @@ title: Astro에 통합하기
 
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.KO_KR,
-      locales: { [LocaleType.KO_KR]: mergeLocales(UniverPresetDocsCorekoKR) },
-      presets: [UniverDocsCorePreset({ container })],
+      locales: {
+        [LocaleType.KO_KR]: mergeLocales(
+          UniverPresetDocsCoreKoKR,
+        ),
+      },
+      presets: [
+        UniverDocsCorePreset({
+          container,
+        }),
+      ],
     })
 
     univerAPI.createDocument({})
+
     univerInstance = univer
   }
 
@@ -58,3 +69,21 @@ title: Astro에 통합하기
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### 내비게이션 이벤트와 중복 마운트 가드
+
+`<ClientRouter />`가 없으면 페이지 로드 시 `mount()`가 한 번 실행됩니다. `<ClientRouter />`(View Transitions)를 활성화하면 첫 방문과 이후 모든 클라이언트 전환 완료 시 [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load)가 발생하므로, 중복 초기화를 막는 `if (!container || univerInstance) return` 가드가 반드시 필요합니다. 또한 `<script>` 내부에서 임포트한 CSS는 전역으로 번들링되므로 범위가 격리된 `<style>` 태그 안에 넣지 마세요.
+
+## UI 프레임워크 아일랜드로 통합하기
+
+`@astrojs/react` 또는 `@astrojs/vue` 컴포넌트로 Univer를 감싼 경우, `.astro` 페이지에서 렌더링할 때 반드시 `client:only` 지시어를 사용해 서버 렌더링을 완전히 건너뛰세요:
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+`client:load`, `client:idle`, `client:visible`은 서버에서 먼저 프리렌더링을 시도하므로 브라우저 전용 API 오류로 실패합니다.

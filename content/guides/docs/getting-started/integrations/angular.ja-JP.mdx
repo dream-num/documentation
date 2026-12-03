@@ -3,15 +3,37 @@ title: Angular に統合する
 ---
 
 <Callout>
-  Angular コンポーネントをカスタムコンポーネントとして使用するには、[カスタムコンポーネント](/guides/docs/ui/components#angular)を参照してください。
+  Angular コンポーネントを Univer のサイドバーやダイアログ内で表示するには、[カスタムコンポーネント](/guides/docs/ui/components#angular)を参照してください。
 </Callout>
 
-UniverをAngularプロジェクトに追加する前に、[インストールと基本的な使い方](/guides/docs/getting-started/installation)を読み、Angularコンポーネントとライフサイクルホックに精通します。
+導入の前に[インストールと基本的な使い方](/guides/docs/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Docs をマウントし、アンマウント時に破棄する手順を示します。
 
-### 統合手順
+## クイックスタート
 
-1. `ngAfterViewInit` フックで Univer を初期化します。
-2. `ngOnDestroy` でそれの処分。
+### プロジェクト設定
+
+コンポーネントを作成する前に、スタイルの適用と TypeScript のビルドを通すための設定を 2 つ行います。
+
+1. **グローバルスタイルの読み込み**: Angular CLI では TypeScript コンポーネント内での `.css` 直接 `import` がサポートされていません。`src/styles.css` で `@import` するか、`angular.json` の `architect.build.options.styles` 配列にパスを追加してください。
+
+   ```css title="src/styles.css"
+   @import '@univerjs/preset-docs-core/lib/index.css';
+   ```
+
+2. **`tsconfig.json` で `skipLibCheck` を有効にする**: Univer の `.d.ts` 型定義は `react` の型を参照しますが、Angular プロジェクトには通常 `@types/react` が含まれません。`skipLibCheck` が `false`（または未指定の既定値 `false`）になっていると、`ng serve` や `ng build` が `node_modules/@univerjs/*` 内を型検査してビルドエラーになります。`"skipLibCheck": true` を確認してください。
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### コンポーネントのマウント
+
+1. テンプレートのコンテナ要素が利用可能になった後、`ngAfterViewInit` で Univer を初期化します。
+2. `ngOnDestroy` で `dispose()` を呼び出し、参照をクリアします。
 
 ### プリセット設定 [#preset-configuration]
 
@@ -19,19 +41,17 @@ UniverをAngularプロジェクトに追加する前に、[インストールと
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-### 事例紹介
+### サンプルコード
 
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import type { Univer } from '@univerjs/presets'
 import { Component, ViewChild } from '@angular/core'
+import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCorejaJP from '@univerjs/preset-docs-core/locales/ja-JP'
+import UniverPresetDocsCoreJaJP from '@univerjs/preset-docs-core/locales/ja-JP'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-
-import '@univerjs/preset-docs-core/lib/index.css'
 
 @Component({
   selector: 'app-univer',
@@ -39,31 +59,74 @@ import '@univerjs/preset-docs-core/lib/index.css'
   template: '<div #container style="height: 600px"></div>',
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
-  @ViewChild('container') container!: ElementRef<HTMLDivElement>
-
+  @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
   private univer?: Univer
 
   ngAfterViewInit() {
+    const container = this.containerRef.nativeElement
+
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.JA_JP,
       locales: {
         [LocaleType.JA_JP]: mergeLocales(
-          UniverPresetDocsCorejaJP,
+          UniverPresetDocsCoreJaJP,
         ),
       },
       presets: [
         UniverDocsCorePreset({
-          container: this.container.nativeElement,
+          container,
         }),
       ],
     })
 
-    this.univer = univer
     univerAPI.createDocument({})
+
+    this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## 本番環境での考慮事項
+
+### `NgZone` 外での実行によるパフォーマンス最適化
+
+Zone.js ベースの Angular アプリでは、Canvas 描画に伴う高頻度の `requestAnimationFrame` やポインターイベントが不要な変更検知を引き起こすことがあります。初期化処理を `NgZone.runOutsideAngular` で囲むとオーバーヘッドを回避できます（Zoneless 構成では不要です）。
+
+```typescript
+import { Component, ElementRef, inject, NgZone, ViewChild } from '@angular/core'
+
+// Inside UniverComponent:
+private readonly ngZone = inject(NgZone)
+
+ngAfterViewInit() {
+  this.ngZone.runOutsideAngular(() => {
+    // Initialize Univer here...
+  })
+}
+```
+
+### サーバーサイドレンダリング（`@angular/ssr`）
+
+`@angular/ssr` やプリレンダリングを有効にしている場合、サーバー環境には `window` や Canvas が存在しません。`isPlatformBrowser` で実行環境を判定し、ブラウザでのみ初期化してください。
+
+```typescript
+import { isPlatformBrowser } from '@angular/common'
+import { inject, PLATFORM_ID } from '@angular/core'
+
+// Inside UniverComponent:
+private readonly platformId = inject(PLATFORM_ID)
+
+ngAfterViewInit() {
+  if (!isPlatformBrowser(this.platformId)) return
+  // Initialize Univer here...
+}
+```
+
+### ピア依存関係の確認
+
+Univer は UI 描画に React、ストリーム処理に RxJS を使用します。最新の `npm` や `pnpm` では自動解決されますが、`yarn` やプラグインモードを利用する場合は `react`、`react-dom`、および単一バージョンの `rxjs`（`>=7.0.0`）がインストールされていることを確認してください。

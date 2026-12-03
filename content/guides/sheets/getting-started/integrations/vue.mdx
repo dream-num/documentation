@@ -3,21 +3,17 @@ title: Integrate in Vue
 ---
 
 <Callout>
-  To use Vue components as custom components in the editor, see [custom components](/guides/sheets/ui/components#vue).
+  To render Vue components inside Univer sidebars, dialogs, or popups, see [custom components](/guides/sheets/ui/components#vue).
 </Callout>
 
-Before integrating Univer into a Vue project, read [installation and basic usage](/guides/sheets/getting-started/installation) and become familiar with Vue components and lifecycle hooks.
+Before integrating Univer Sheets, read [installation and basic usage](/guides/sheets/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
 
 ## Vue 3.x
 
-### Notes before integration
-
-- Do not proxy the Univer or FUniver instances. Proxies can cause unpredictable errors or performance problems.
-
 ### Integration steps
 
-1. Initialize Univer in `onMounted`.
-2. Dispose of Univer in `onBeforeUnmount`.
+1. Hold the instance in a plain variable and initialize Univer inside `onMounted`.
+2. Call `dispose()` inside `onBeforeUnmount` and reset the variable.
 
 ### Preset configuration [#preset-configuration]
 
@@ -25,24 +21,27 @@ Before integrating Univer into a Vue project, read [installation and basic usage
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | The element into which Univer is mounted, or the DOM ID of that element. |
+| `container` | `string \| HTMLElement` | `'app'` | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.EN_US,
     locales: {
@@ -52,7 +51,7 @@ onMounted(() => {
     },
     presets: [
       UniverSheetsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -69,31 +68,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
+### Reactivity, styling, and SSR notes
+
+- **Never wrap Univer in `ref()` or `reactive()`**: Vue 3's deep `Proxy` instrumentation intercepts internal dependency injection tokens and observables on `Univer` and `FUniver`, causing runtime errors or severe lag. Keep instances in plain `let` variables as shown above, or use `shallowRef()` / `markRaw()` if reactivity on the reference itself is required.
+- **`<style scoped>` boundaries**: Scoped component styles do not apply to Univer's dynamically created DOM or to popups, menus, and dialogs portaled to `document.body`. Put custom overrides in a global stylesheet or target descendants with `:deep()`.
+- **Nuxt and Vue SSR**: In Nuxt 3 or custom Vue SSR apps, wrap the editor component in `<ClientOnly>` (or name it `*.client.vue`), or dynamically `import()` Univer packages inside `onMounted` so server rendering never evaluates browser globals.
+
 ## Vue 2.x [#vue-2x]
 
-This section applies to existing Vue 2 applications. The example uses Vue **2.7.16**, Vite **6.3.6**, and `@vitejs/plugin-vue2` **2.3.3**. Start new projects with Vue 3.
-
-To try the example from an empty project, download and extract the [starter](/assets/examples/vue2/univer-vue2-starter.zip), run `npm install` and `npm run dev`, and open the URL printed in the terminal. The starter interface is in English. If you already have a Vue 2 project, follow the steps below.
+This section covers existing Vue 2 applications (tested with Vue **2.7.16**, Vite **6.3.6**, and `@vitejs/plugin-vue2` **2.3.3**; start new projects on Vue 3). To try a working setup right away, download the [minimal Vue 2 starter](/assets/examples/vue2/univer-vue2-starter.zip) and run `npm install && npm run dev`.
 
 ### Install matching dependencies
+
+Install Univer together with explicit React 18 and RxJS peer dependencies (especially when using `pnpm` or `yarn`):
 
 ```bash
 npm install @univerjs/presets @univerjs/preset-sheets-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### Add this component to your page
+### Mount in Options API
 
-Keep the Univer instance and Facade objects out of reactive `data`. Create the editor in `mounted`, once the container exists, and call `univer.dispose()` in `beforeDestroy`. Do not dispose of the same instance again through Facade.
+Do not declare `univerInstance` inside `data()`, otherwise Vue 2 walks the instance and attaches getters/setters to internal fields. Assign it directly on `this` in `mounted()` and clean it up in `beforeDestroy()`:
 
 ```vue
 <script>
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
 export default {
@@ -112,20 +118,18 @@ export default {
       ],
     })
 
-    this.univerInstance = univer
-    this.univerAPI = univerAPI
-
     const workbook = univerAPI.createWorkbook({})
     workbook.getActiveSheet().getRange('A1:D3').setValues([
       ['Item', 'Quantity', 'Unit price', 'Total'],
       ['Notebook', 3, 12, '=B2*C2'],
       ['Pen', 5, 2, '=B3*C3'],
     ])
+
+    this.univerInstance = univer
   },
   beforeDestroy() {
     this.univerInstance?.dispose()
     this.univerInstance = null
-    this.univerAPI = null
   },
 }
 </script>
@@ -135,20 +139,36 @@ export default {
 </template>
 ```
 
-### Check the result
+After mounting, cell `D2` evaluates to **36**; changing `B2` from **3** to **4** updates the total to **48**.
 
-The total in the first row is **36**. Change the quantity from **3** to **4**, and the total becomes **48**. Then remove and remount the component to verify that cleanup works.
+### Troubleshooting
 
-### If initialization fails
-
-If a `setConfig` error occurs, compare your setup with the starter and inspect the dependency tree with the command below. Keep one matching set of Univer packages, plus a compatible React/ReactDOM pair. A stack trace alone does not prove that Vue 2 is unsupported.
+**`setConfig` or dependency injection errors on startup**: Inspect the dependency tree and ensure every `@univerjs/*` package shares the exact same version and only one copy of `react` / `react-dom` is resolved:
 
 ```bash
 npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-sheets-core react react-dom
 ```
 
-If only the editor area is blank, check that its container has a height and that the preset CSS is imported. Do not make the Univer instance reactive solely to keep it on the component.
+**`ResizeObserver loop limit exceeded` overlay in development**: Dev-server error overlays in Vue 2 projects sometimes surface benign `ResizeObserver` loop notifications when resizing panels. You can debounce `ResizeObserver` in development to silence the overlay:
 
-### Webpack 4 / Vue CLI 3–4
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
 
-The starter uses Vite and package exports, so a successful build there does not verify Webpack 4. If your legacy build cannot resolve Facade or locale exports, upgrade the build tool. Copying part of an alias list can hide missing or duplicate modules.
+**Webpack 4 / Vue CLI 3–4**: Univer packages rely on the `package.json` `exports` field for subpaths such as `/facade` and `/locales/*`. Webpack 4 does not support `exports`; migrate the build to Vite or Webpack 5 rather than maintaining partial manual aliases.

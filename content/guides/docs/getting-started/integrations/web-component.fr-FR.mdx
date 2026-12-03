@@ -3,26 +3,33 @@ title: Intégrer dans Web Component
 ---
 
 <Callout>
-  Pour utiliser les composants Web comme composants personnalisés, consultez [composants personnalisés](/guides/docs/ui/components#web-component).
-
+  Pour afficher des Web Components dans les barres latérales ou boîtes de dialogue d'Univer, consultez [composants personnalisés](/guides/docs/ui/components#web-component).
 </Callout>
 
-Univer peut être hébergé à l'intérieur d'un composant Web. Enregistrez l'éditeur comme un élément personnalisé, et il monte comme tout autre élément HTML.
+Avant d'intégrer Univer Docs, lisez [installation et utilisation de base](/guides/docs/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-### Configuration des préréglages [#preset-configuration]
+## Démarrage rapide (Light DOM)
+
+### Étapes d'intégration
+
+1. Vérifiez qu'aucune instance n'existe dans `connectedCallback`, puis montez Univer directement sur l'élément personnalisé (`this`).
+2. Appelez `dispose()` dans `disconnectedCallback` et réinitialisez la référence.
+3. Protégez `customElements.define` avec `customElements.get` pour éviter les erreurs lors du rechargement à chaud (HMR).
+
+### Configuration du preset [#preset-configuration]
 
 `UniverDocsCorePreset`
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | Élément DOM de montage de l’éditeur ou son identifiant. |
+| `container` | `string \| HTMLElement` | `'app'` | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
 ### Exemple
 
 ```typescript
 import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCoreEnUS from '@univerjs/preset-docs-core/locales/en-US'
+import UniverPresetDocsCoreFrFR from '@univerjs/preset-docs-core/locales/fr-FR'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-docs-core/lib/index.css'
@@ -35,10 +42,10 @@ class UniverEditorElement extends HTMLElement {
     const container = this
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.FR_FR,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetDocsCoreEnUS,
+        [LocaleType.FR_FR]: mergeLocales(
+          UniverPresetDocsCoreFrFR,
         ),
       },
       presets: [
@@ -59,9 +66,40 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-docs-editor', UniverEditorElement)
+if (!customElements.get('univer-docs-editor')) {
+  customElements.define('univer-docs-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-docs-editor style="display: block; height: 600px"></univer-docs-editor>
+```
+
+### Dimensions de l'hôte et cycle de vie
+
+- **Définir `display: block` en plus de `height`** : par défaut, les éléments personnalisés ont un style `display: inline`, sur lequel `height: 600px` est sans effet (la hauteur tombe à `0px`). Appliquez toujours `display: block` (ou `flex` / `grid`) à l'élément hôte.
+- **Rôle des deux gardes** : déplacer un élément personnalisé dans le DOM rappelle `connectedCallback` — `if (this.univer) return` empêche la création d'un doublon. `customElements.get(...)` évite une exception `DOMException` lors du HMR.
+
+## Shadow DOM et isolation des styles
+
+L'exemple ci-dessus utilise le Light DOM (`const container = this`) car les feuilles de style d'Univer ciblent le document global et les couches flottantes (menus déroulants, menus contextuels, boîtes de dialogue, info-bulles) sont montées sous `document.body` par défaut.
+
+Si votre architecture impose le Shadow DOM (`attachShadow({ mode: 'open' })`), prenez en compte deux frontières de styles :
+
+1. **Injecter les styles dans le Shadow Root** : le CSS global ne traverse pas la frontière du Shadow Tree. Importez le CSS sous forme de chaîne inline via votre bundler (par exemple `?inline` avec Vite) et affectez-le à `shadowRoot.adoptedStyleSheets`.
+2. **Conserver les styles UI de base sur le document** : les menus et boîtes de dialogue rendus sous `document.body` restent hors du Shadow Root ; chargez également la feuille de style d'Univer au niveau du document pour qu'ils conservent leur mise en forme.
+
+```typescript
+import editorCss from '@univerjs/preset-docs-core/lib/index.css?inline'
+
+const sheet = new CSSStyleSheet()
+sheet.replaceSync(editorCss)
+
+// Inside connectedCallback():
+const shadow = this.attachShadow({ mode: 'open' })
+shadow.adoptedStyleSheets = [sheet]
+
+const container = document.createElement('div')
+container.style.height = '100%'
+shadow.append(container)
 ```

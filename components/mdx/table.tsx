@@ -60,7 +60,7 @@ export function DocsTable({ className, children, ...props }: ComponentProps<'tab
   }
 
   return (
-    <div className="my-5 overflow-x-auto rounded-md border border-(--separator) bg-card">
+    <div className="my-5 overflow-x-auto rounded-lg border border-(--separator) bg-card">
       <table
         className={clsx(
           'w-full border-collapse text-left text-sm [&_tbody]:divide-y [&_tbody]:divide-(--separator) [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-accent/35 [&_td]:px-3 [&_td]:py-2.5 [&_td]:align-top [&_td]:text-foreground/85 [&_th]:border-b [&_th]:border-(--separator) [&_th]:bg-docs-panel-head [&_th]:px-3 [&_th]:py-2 [&_th]:text-xs [&_th]:font-semibold [&_th]:whitespace-nowrap [&_th]:text-foreground',

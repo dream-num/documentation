@@ -2,12 +2,39 @@
 title: Integrar en Angular
 ---
 
-Lea el [instalación y uso básico](/guides/slides/getting-started/installation) primero. El ejemplo a continuación monta las diapositivas Univer en un componente Angular y establece una altura explícita en el contenedor.
+Antes de integrar Univer Slides, revisa [instalación y uso básico](/guides/slides/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
-### Pasos de integración
+## Inicio rápido
 
-1. Inicializa Univer en `ngAfterViewInit`.
-2. Difusión de la instancia en `ngOnDestroy`.
+### Configuración del proyecto
+
+Completa dos ajustes del proyecto antes de crear el componente para que los estilos se apliquen correctamente y la compilación de TypeScript no falle:
+
+1. **Cargar los estilos globales**: Angular CLI no admite importar archivos `.css` de terceros directamente dentro de archivos TypeScript de componentes. Importa las hojas de estilo en `src/styles.css` con `@import` (o añade las rutas al arreglo `architect.build.options.styles` en `angular.json`):
+
+   ```css title="src/styles.css"
+   @import '@univerjs/design/lib/index.css';
+   @import '@univerjs/ui/lib/index.css';
+   @import '@univerjs/docs-ui/lib/index.css';
+   @import '@univerjs-pro/slides-ui/lib/index.css';
+   ```
+
+   Mantén `@univerjs/design` y `@univerjs/ui` antes de las hojas de estilo del producto para definir primero los tokens base.
+
+2. **Habilitar `skipLibCheck` en `tsconfig.json`**: algunos archivos `.d.ts` de Univer hacen referencia a tipos de `react`, mientras que los proyectos de Angular no instalan `@types/react` de forma predeterminada. Si `skipLibCheck` está en `false` (o se omite, ya que su valor predeterminado en TypeScript es `false`), `ng serve` y `ng build` revisarán `node_modules/@univerjs/*` y fallarán con errores de tipos. Asegúrate de tener `"skipLibCheck": true`:
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### Montar el componente
+
+1. Inicializa Univer en `ngAfterViewInit` cuando el contenedor de la plantilla ya esté disponible.
+2. Llama a `dispose()` en `ngOnDestroy` y limpia la referencia.
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -17,36 +44,24 @@ Lea el [instalación y uso básico](/guides/slides/getting-started/installation)
 | --- | --- | --- | --- |
 | `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
+### Ejemplo
 
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
-
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
 import { Component, ViewChild } from '@angular/core'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
 import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-import SlidesUIesES from '@univerjs-pro/slides-ui/locale/es-ES'
-import SlidesesES from '@univerjs-pro/slides/locale/es-ES'
+import SlidesUIEsES from '@univerjs-pro/slides-ui/locale/es-ES'
+import SlidesEsES from '@univerjs-pro/slides/locale/es-ES'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignesES from '@univerjs/design/locale/es-ES'
+import DesignEsES from '@univerjs/design/locale/es-ES'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIesES from '@univerjs/docs-ui/locale/es-ES'
+import DocsUIEsES from '@univerjs/docs-ui/locale/es-ES'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIesES from '@univerjs/ui/locale/es-ES'
-
-import '@univerjs/design/lib/index.css'
-import '@univerjs/ui/lib/index.css'
-import '@univerjs/docs-ui/lib/index.css'
-import '@univerjs-pro/slides-ui/lib/index.css'
+import UIEsES from '@univerjs/ui/locale/es-ES'
 
 @Component({
   selector: 'app-univer',
@@ -64,37 +79,45 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          DocsUIesES,
-          SlidesesES,
-          SlidesUIesES,
+          DesignEsES,
+          UIEsES,
+          DocsUIEsES,
+          SlidesEsES,
+          SlidesUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
-    univer.registerPlugin(UniverUIPlugin, {
-      container,
-    })
-
+    univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
     univer.registerPlugin(UniverDocsUIPlugin)
     univer.registerPlugin(UniverDrawingPlugin)
-
-
     univer.registerPlugin(UniverSlidesPlugin)
     univer.registerPlugin(UniverSlidesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_SLIDE, {})
+
     this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## Consideraciones para producción
+
+### Ejecutar fuera de `NgZone`
+
+En aplicaciones Angular basadas en Zone.js, los callbacks frecuentes de `requestAnimationFrame`, temporizadores y eventos de puntero del lienzo disparan ciclos innecesarios de detección de cambios. Envuelve la inicialización en `NgZone.runOutsideAngular` para evitar esa sobrecarga (no es necesario en aplicaciones zoneless):
+
+### Renderizado del lado del servidor (`@angular/ssr`)
+
+Cuando `@angular/ssr` o el prerenderizado estén activos, protege la inicialización con `isPlatformBrowser` para no invocar APIs del DOM o Canvas en el servidor:
+
+### Dependencias pares (peer dependencies)
+
+Univer utiliza React para su capa de interfaz y RxJS para flujos de datos. Las versiones actuales de `npm` y `pnpm` instalan dependencias pares automáticamente; si usas `yarn` o el modo plugin, verifica que `react`, `react-dom` y una única copia compatible de `rxjs` (`>=7.0.0`) estén instalados.

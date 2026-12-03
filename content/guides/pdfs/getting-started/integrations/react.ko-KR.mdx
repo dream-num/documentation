@@ -2,12 +2,14 @@
 title: React에 통합하기
 ---
 
-먼저 [설치 및 기본 사용](/guides/pdfs/getting-started/installation)를 읽으십시오. 높이가 명시적으로 설정되는 컨테이너의 Univer Pdfs를 마운트 아래의 React 구성 요소.
+시작하기 전에 [설치 및 기본 사용법](/guides/pdfs/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer PDFs를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
+
+## React 18 및 19
 
 ### 통합 단계
 
-1. `useEffect`에서 Univer 인스턴스를 만듭니다.
-2. `useEffect`의 정리 함수에서 인스턴스를 해제합니다.
+1. `useEffect` 내부에서 전용 자식 `div`를 생성하고 Univer를 마운트합니다.
+2. 정리(cleanup) 함수에서 `queueMicrotask`로 `univer.dispose()`와 자식 컨테이너 제거를 지연 실행합니다.
 
 ### 플러그인 설정 [#plugin-configuration]
 
@@ -15,29 +17,20 @@ title: React에 통합하기
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 편집기를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 클라이언트 라이선스 파일의 내용입니다. |
+| `container` | `string \| HTMLElement` |  | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
 ### 예제 코드
 
-각 마운트는 자체 아이 컨테이너를 가져옵니다. 예를 들어 주변 React 정리가 완료 된 후 마이크로 태스크에서 분해되므로 React 루트가 React 커밋 중에 비동기적으로 마운트되지 않습니다.
-
 ```tsx
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIkoKR from '@univerjs-pro/pdfs-ui/locale/ko-KR'
+import PdfsUIKoKR from '@univerjs-pro/pdfs-ui/locale/ko-KR'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignkoKR from '@univerjs/design/locale/ko-KR'
+import DesignKoKR from '@univerjs/design/locale/ko-KR'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIkoKR from '@univerjs/ui/locale/ko-KR'
+import UIKoKR from '@univerjs/ui/locale/ko-KR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -45,7 +38,7 @@ import '@univerjs-pro/pdfs-ui/lib/index.css'
 
 import '@univerjs-pro/pdfs/facade'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,16 +52,13 @@ export function UniverEditor() {
       locale: LocaleType.KO_KR,
       locales: {
         [LocaleType.KO_KR]: mergeLocales(
-          DesignkoKR,
-          UIkoKR,
-          PdfsUIkoKR,
+          DesignKoKR,
+          UIKoKR,
+          PdfsUIKoKR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -87,3 +77,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### 자식 컨테이너와 마이크로태스크 정리를 사용하는 이유
+
+- **`<StrictMode>` 이중 마운트 안전성**: React 18 및 19 개발 모드의 `<StrictMode>`는 부작용을 검증하기 위해 마운트 → 언마운트 → 재마운트를 수행합니다. 이펙트 실행마다 새 자식 `div`를 생성하면 이전 지연 정리가 재마운트된 컨테이너에 영향을 주지 않습니다.
+- **중첩된 React 루트의 동기 언마운트 방지**: Univer는 컨테이너 내부에 자체 React 루트를 마운트합니다. 바깥 React 트리가 언마운트를 커밋하는 도중 동기적으로 `univer.dispose()`를 호출하면 경고가 발생하므로, `queueMicrotask`로 커밋 완료 후 정리합니다.
+
+## React 16.9+ 및 17 호환 가이드 [#react-16-17]
+
+Univer의 뷰 계층은 React 18.3.1을 기준으로 빌드됩니다. 기존 React 16.9+ 및 17 프로젝트도 `react-dom/client` 호환 레이어를 통해 실행할 수 있으나, 장기적인 지원을 위해 React 18 이상으로 업그레이드하는 것을 권장합니다.
+
+### 번들러에서 `react-dom/client` 별칭(alias) 설정
+
+React 16.9+ 및 17에는 `react-dom/client`가 없습니다. `render`와 `unmount`를 모두 제공하는 래퍼 모듈을 만든 뒤 번들러의 `alias` 설정으로 연결하세요:
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+이어서 번들러 설정(`vite.config.ts` 또는 `webpack.config.js`)에서 `resolve.alias['react-dom/client']`를 `./src/client.ts`로 지정하세요.

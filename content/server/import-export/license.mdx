@@ -172,3 +172,31 @@ The table below states whether an error originates from a quota query (`getExpor
 The application can build expiry reminders from `licenseStatus` and `expiresAt`. The SDK does not return a separate list of notices.
 
 After a license usage processing error, do not infer from the error alone whether the export was counted. Retain the full error and contact technical support.
+
+## Export failures and license limits [#export-errors]
+
+An export can fail at submit time or later, while the task is polled. A successful HTTP response alone does not mean the file is ready. Check the `error.code` in the protocol and the task state. The exchange client keeps server export errors in `IExchangeService.requestState$`, so a custom export UI can subscribe before it starts the operation.
+
+```ts
+import { IExchangeService } from '@univerjs-pro/exchange-client'
+import { ErrorCode } from '@univerjs/protocol'
+
+const exchange = univer.__getInjector().get(IExchangeService)
+const subscription = exchange.requestState$.subscribe(({ error }) => {
+  if (!error || error.code === ErrorCode.OK) return
+  console.error(error.code, error.message)
+})
+```
+
+| ErrorCode | Action |
+| --- | --- |
+| `LICENSE_EXPORT_SIZE_EXCEEDED` | Reduce the document or obtain a license with a larger export limit. |
+| `LICENSE_EXPORT_QUOTA_EXCEEDED` | Check the remaining export quota and its reset policy. |
+| `LICENSE_CONCURRENCY_TIMEOUT` | Retry later, when conversion capacity is available. |
+| `LICENSE_VERSION_NOT_ALLOWED` | Use a version covered by the server license. |
+| `LICENSE_UNIT_TYPE_REJECTED` | Check whether the server license covers the document type. |
+| `LICENSE_POLICY_INVALID`, `LICENSE_USAGE_STATE_INVALID`, `LICENSE_USAGE_STORAGE_ERROR` | Inspect the server license configuration, usage state, and storage. |
+
+Match on the named `ErrorCode` values from `@univerjs/protocol`; do not parse translated message text. Keep the server's message for diagnostics. Network failures, malformed task responses, and polling timeouts can surface as a generic failure instead, and none of them prove that a license rejected the export. Call `subscription.unsubscribe()` when the editor is removed.
+
+If the application deploys its own backend or proxy in front, that backend or proxy must pass the structured error response through and mark the task failed instead of leaving it pending. Raising `maxTimeoutTime` only gives polling more time. It does not add export quota or change what the license covers.

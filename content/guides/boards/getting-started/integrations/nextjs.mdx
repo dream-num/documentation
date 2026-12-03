@@ -2,16 +2,16 @@
 title: Integrate in Next.js
 ---
 
-Read [installation and basic usage](/guides/boards/getting-started/installation) first. This example mounts Univer Boards from a Next.js App Router Client Component into a container with an explicit height.
+Before integrating Univer Boards, read [installation and basic usage](/guides/boards/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
 
-Load the editor from a Client Component with `ssr: false`[^ssr]. Adding `use client` does not disable prerendering by itself. See [skipping SSR in Next.js](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
+Load the editor through `next/dynamic` with `ssr: false`[^ssr]. Adding `'use client'` alone only marks the boundary—Next.js still prerenders Client Components on the server unless SSR is explicitly disabled. See [Next.js: skipping SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
 
-Replace `YOUR_CLIENT_LICENSE` with the client license content, not with a file path. See [License configuration](/server/license).
+## Quick start (App Router)
 
 ### Integration steps
 
-1. Initialize Univer in `useEffect`.
-2. Dispose of Univer in `useEffect cleanup`.
+1. Build the editor Client Component and initialize Univer inside `useEffect`.
+2. Wrap `next/dynamic(..., { ssr: false })` in a small Client Loader so your `page.tsx` can remain a Server Component.
 
 ### Plugin configuration [#plugin-configuration]
 
@@ -19,17 +19,9 @@ Replace `YOUR_CLIENT_LICENSE` with the client license content, not with a file p
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Element to mount into, or its DOM ID. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contents of the client license file. |
+| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
-
-Each mount creates its own child container. Disposal runs in a microtask after the surrounding React cleanup, so nested React roots are not unmounted synchronously during a React commit.
 
 ```tsx title="univer-editor.tsx"
 'use client'
@@ -37,21 +29,20 @@ Each mount creates its own child container. Disposal runs in a microtask after t
 import { useEffect, useRef } from 'react'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIenUS from '@univerjs-pro/boards-ui/locale/en-US'
+import BoardsUIEnUS from '@univerjs-pro/boards-ui/locale/en-US'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIenUS from '@univerjs-pro/ink-ui/locale/en-US'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIEnUS from '@univerjs-pro/ink-ui/locale/en-US'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignenUS from '@univerjs/design/locale/en-US'
+import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIenUS from '@univerjs/docs-ui/locale/en-US'
+import DocsUIEnUS from '@univerjs/docs-ui/locale/en-US'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIenUS from '@univerjs/drawing-ui/locale/en-US'
+import DrawingUIEnUS from '@univerjs/drawing-ui/locale/en-US'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIenUS from '@univerjs/ui/locale/en-US'
+import UIEnUS from '@univerjs/ui/locale/en-US'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -74,19 +65,16 @@ export default function UniverEditor() {
       locale: LocaleType.EN_US,
       locales: {
         [LocaleType.EN_US]: mergeLocales(
-          DesignenUS,
-          UIenUS,
-          DocsUIenUS,
-          DrawingUIenUS,
-          InkUIenUS,
-          BoardsUIenUS,
+          DesignEnUS,
+          UIEnUS,
+          DocsUIEnUS,
+          DrawingUIEnUS,
+          InkUIEnUS,
+          BoardsUIEnUS,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'YOUR_CLIENT_LICENSE',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -111,16 +99,37 @@ export default function UniverEditor() {
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: Server-side rendering (SSR) runs rendering code before the browser loads the page. Browser-only APIs such as `window` and the DOM are unavailable there; a Client Component may still be prerendered unless SSR is disabled for that editor component.
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## Key details and configuration
+
+### Why a separate client loader is used
+
+In Next.js App Router, `page.tsx` is a Server Component by default, and Next.js 15+ disallows calling `dynamic(..., { ssr: false })` directly inside Server Components. Placing the dynamic import in `univer-editor-loader.tsx` keeps `page.tsx` on the server, while the matching `loading` placeholder height (`600px`) prevents layout shift when the editor hydrates.
+
+### Pages Router and package transpilation
+
+In the Pages Router (`pages/`), you can call `dynamic(() => import('../components/univer-editor'), { ssr: false })` directly at the top of the page module. If a monorepo or custom bundler setup reports ESM resolution errors for Univer packages, add them to `transpilePackages` in `next.config.ts`:
+
+[^ssr]: Server-Side Rendering evaluates component modules in Node.js before sending HTML to the browser, where `window`, `document`, and Canvas do not exist. Disabling SSR for the editor ensures Univer is imported and executed strictly in the browser.

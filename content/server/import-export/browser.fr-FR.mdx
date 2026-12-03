@@ -1,0 +1,54 @@
+---
+title: Configuration du navigateur et pièces jointes OLE
+icon: PanelsTopLeft
+---
+
+## Configuration des plugins [#exchange-client-configuration]
+
+`UniverExchangeClientPlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| `downloadEndpointUrl` | `string` | `location.origin` | URL de base pour les téléchargements de fichiers. |
+| `uploadFileServerUrl` | `string` | `'/universer-api/stream/file/upload'` | Point d'arrivée qui reçoit les fichiers téléchargés. |
+| `importServerUrl` | `string` | `'/universer-api/exchange/{type}/import'` | Point d'extrémité qui démarre une importation. Gardez le porte-place `{type}`. |
+| `exportServerUrl` | `string` | `'/universer-api/exchange/{type}/export'` | Point d'extrémité qui démarre une exportation. Gardez le détenteur de place `{type}`. |
+| `getTaskServerUrl` | `string` | `'/universer-api/exchange/task/{taskID}'` | Point d'extrémité pour l'état des tâches. Conservez le détenteur de place `{taskID}`. |
+| `signUrlServerUrl` | `string` | `'/universer-api/file/{fileID}/sign-url'` | Endpoint qui signe les URLs de fichier. Gardez le porte-place `{fileID}`. |
+| `maxTimeoutTime` | `number` | `120000` | Durée maximale de suivi d’une conversion en millisecondes. |
+
+## Pièces jointes OLE [#ole-attachments]
+
+Les utilisateurs peuvent télécharger un fichier original lorsqu'il est disponible, renommer une occurrence et supprimer une pièce jointe s'ils en ont la permission. Les pièces jointes image et PDF peuvent être prévisualisées. Les prévisualisations Office passent par la conversion Exchange JSON dans un éditeur temporaire en lecture seule, et l'ouverture d'un prévisualiser ne crée pas un document enfant persistant. Les applications et macros Native Office ne fonctionnent jamais.
+
+La conversion d'une pièce jointe Office en document en ligne nécessite un hôte collaboratif, une autorisation de modification, une prise en charge de la conversion et `getLink`. La conversion crée un document indépendant et stocke son identité sur la pièce jointe, ce qui permet d'ouvrir plus tard la réutilisation de ce document. La modification du document n'écrase pas les octets de la pièce jointe originale.
+
+Les exportations utilisent `oleAttachmentSource: 'original'` par défaut. Définissez-le à `'online'` pour intégrer la version actuelle confirmée de chaque document en ligne converti dans cette seule exportation; les originaux stockés ne sont pas réécrits. Les éditions doivent se synchroniser avant une exportation, et le moteur doit autoriser l'accès aux documents référencés. Passez l'option comme deuxième argument aux API d'exportation de Docs et Diapositives, ou comme quatrième argument aux API de l'exportation de Sheets. Les variantes Snapshot l'acceptent dans la même position. Voir la [exporter API](/reference/facade/univer#exportsheetbyunitidasync).
+
+Pour les pièces jointes persistantes, Exchange soumet `fileID` et les `sourceUnitID` avant de convertir par référence, le moteur d'importation doit valider comment les deux se rapportent et vérifier l'accès de l'appelant. Le sondage d'une tâche peut retourner `progress.stage` comme `reading`, `converting`, `creating`ou `done`. Pour une UI de conversion personnalisée, voir la [Importation de pièces jointes et API de progression](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress).
+
+## Configurer les pièces jointes OLE [#ole-configuration]
+
+`UniverDrawingPlugin`
+
+| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
+| --- | --- | --- | --- |
+| <ConfigKey depth={0}>ole</ConfigKey> | `object` |  | Paramètres pour les pièces jointes OLE. |
+| <ConfigKey depth={1}>getLink</ConfigKey> | `IOleConfig["getLink"]` |  | Construit le lien de l'application pour une pièce jointe en ligne. |
+| <ConfigKey depth={1}>attachmentIo</ConfigKey> | `object` |  | Lis et écrit la pièce jointe originale dans le stockage de l'application. |
+| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | Stocke la pièce jointe dans l’application et l’associe à cette unité. |
+| <ConfigKey depth={2}>read</ConfigKey> | `(attachment: IBaseAttachment, signal?: AbortSignal) => Promise<Uint8Array>` |  | Lit les octets de la pièce jointe dans le stockage de l’application. |
+| <ConfigKey depth={1}>previewOffice</ConfigKey> | `IOleConfig["previewOffice"]` |  | Surpasse le flux d'aperçu de l'Office. |
+| <ConfigKey depth={1}>createOfficePreview</ConfigKey> | `IOleConfig["createOfficePreview"]` |  | Construit un aperçu Office avec un rappel d'application. |
+
+Ajouter `ole` à l'enregistrement `UniverDrawingPlugin` existant avant l'enregistrement d'Echange. La route ci-dessous appartient à l'application et doit pointer vers l'interface utilisateur du document de l'application; le second argument optionnel `getLink` porte le type de document lorsque nécessaire. Exchange effectue la conversion Office et détecte l'état de collaboration. Les pièces jointes saisies par un UUID nécessitent également `ole.attachmentIo`, avec les callbacks autorisés `upload(file, targetUnitId)` et `read(attachment, signal)`. Les prévisualisations Office nécessitent le rendu correspondant ou un callback `previewOffice` / `createOfficePreview` fourni par application.
+
+```ts
+import { UniverDrawingPlugin } from '@univerjs/drawing'
+
+univer.registerPlugin(UniverDrawingPlugin, {
+  ole: {
+    getLink: (unitId) => `/documents/${encodeURIComponent(unitId)}`,
+  },
+})
+```

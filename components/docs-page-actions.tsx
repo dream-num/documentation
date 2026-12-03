@@ -43,7 +43,7 @@ export function DocsPageActions({ markdownUrl, githubUrl }: IDocsPageActionsProp
   }
 
   return (
-    <div className="ml-auto inline-flex h-8 items-stretch overflow-hidden rounded-md border border-(--separator) bg-card">
+    <div className="ml-auto inline-flex h-8 items-stretch overflow-hidden rounded-lg border border-(--separator) bg-card/80 shadow-2xs">
       <button
         type="button"
         onClick={handleCopyMarkdown}

@@ -176,9 +176,10 @@ export function MetaData(props: {
   const t = useTranslations()
   const { preset = [], plugins = [], server = false, mobile = false } = meta
 
-  const [mode, setMode] = useState<'preset' | 'plugin'>(plugins.length > 0 ? 'plugin' : 'preset')
+  const [selectedMode, setMode] = useState<'preset' | 'plugin'>('preset')
 
   const showTabs = preset.length > 0 && plugins.length > 0
+  const mode = showTabs ? selectedMode : preset.length ? 'preset' : 'plugin'
   const currentItems = mode === 'preset' ? preset : plugins
 
   const labels: IMetaDataLabels = {
@@ -230,19 +231,6 @@ export function MetaData(props: {
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
-                className={clsx(
-                  'relative flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset',
-                  mode === 'plugin'
-                    ? 'text-foreground after:bg-docs-accent'
-                    : 'text-muted-foreground after:bg-transparent hover:text-foreground',
-                )}
-                onClick={() => setMode('plugin')}
-              >
-                <Puzzle className="size-3.5" />
-                {t('mdx-meta-data.plugin-mode')}
-              </button>
-              <button
-                type="button"
                 onClick={() => setMode('preset')}
                 className={clsx(
                   'relative flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset',
@@ -253,6 +241,19 @@ export function MetaData(props: {
               >
                 <Box className="size-3.5" />
                 {t('mdx-meta-data.preset-mode')}
+              </button>
+              <button
+                type="button"
+                className={clsx(
+                  'relative flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset',
+                  mode === 'plugin'
+                    ? 'text-foreground after:bg-docs-accent'
+                    : 'text-muted-foreground after:bg-transparent hover:text-foreground',
+                )}
+                onClick={() => setMode('plugin')}
+              >
+                <Puzzle className="size-3.5" />
+                {t('mdx-meta-data.plugin-mode')}
               </button>
             </div>
           ) : (

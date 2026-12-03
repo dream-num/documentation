@@ -2,14 +2,16 @@
 title: Astro に統合する
 ---
 
-[インストールと基本的な使い方](/guides/slides/getting-started/installation)を最初に読みます。以下の例では、AstroページでUniverスライドをマウントし、コンテナに明示的な高さを設定します。
+導入の前に[インストールと基本的な使い方](/guides/slides/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Slides をマウントし、アンマウント時に破棄する手順を示します。
 
-`<script>`は、ブラウザでエディタを初期化するのに十分です。 `astro:page-load`で最初のロードと再び初期化を実行し、クライアントRouterが使用されるとき、`astro:before-swap`の前にインスタンスをディスポースします。 エディタは、Astroのフロントマッターからインポートしてください。 関連する動作は[Astroナビゲーションイベント](https://docs.astro.build/en/reference/modules/astro-transitions/)の下で文書化されます。
+ビルド時・サーバー側で実行される Astro フロントマター（`---`）内では Univer をインポートしないでください。通常の Astro ページでは `<script>` タグ内でブラウザ初期化し、React や Vue のアイランドとして組み込む場合は `client:only` を指定します。
+
+## クライアント `<script>` で統合する
 
 ### 統合手順
 
-1. `mount()` / `astro:page-load` で Univer を初期化します。
-2. `astro:before-swap` のインスタンスをディスポースします。
+1. 初回読み込み時と `astro:page-load` イベントで Univer をマウントします。
+2. ページ遷移前の `astro:before-swap` イベントで既存のインスタンスを破棄します。
 
 ### プラグイン設定 [#plugin-configuration]
 
@@ -17,34 +19,27 @@ title: Astro に統合する
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | エディターを配置する DOM 要素またはその ID。 |
+| `container` | `string \| HTMLElement` |  | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | クライアントライセンスファイルの内容。 |
-
-### 事例紹介
+### サンプルコード
 
 ```astro title="src/pages/index.astro"
 <div id="univer-slides" style="height: 600px"></div>
 
 <script>
-  import { UniverLicensePlugin } from '@univerjs-pro/license'
   import { UniverSlidesPlugin } from '@univerjs-pro/slides'
   import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-  import SlidesUIjaJP from '@univerjs-pro/slides-ui/locale/ja-JP'
-  import SlidesjaJP from '@univerjs-pro/slides/locale/ja-JP'
+  import SlidesUIJaJP from '@univerjs-pro/slides-ui/locale/ja-JP'
+  import SlidesJaJP from '@univerjs-pro/slides/locale/ja-JP'
   import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-  import DesignjaJP from '@univerjs/design/locale/ja-JP'
+  import DesignJaJP from '@univerjs/design/locale/ja-JP'
   import { UniverDocsPlugin } from '@univerjs/docs'
   import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-  import DocsUIjaJP from '@univerjs/docs-ui/locale/ja-JP'
+  import DocsUIJaJP from '@univerjs/docs-ui/locale/ja-JP'
   import { UniverDrawingPlugin } from '@univerjs/drawing'
   import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
   import { UniverUIPlugin } from '@univerjs/ui'
-  import UIjaJP from '@univerjs/ui/locale/ja-JP'
+  import UIJaJP from '@univerjs/ui/locale/ja-JP'
 
   import '@univerjs/design/lib/index.css'
   import '@univerjs/ui/lib/index.css'
@@ -61,32 +56,25 @@ title: Astro に統合する
       locale: LocaleType.JA_JP,
       locales: {
         [LocaleType.JA_JP]: mergeLocales(
-          DesignjaJP,
-          UIjaJP,
-          DocsUIjaJP,
-          SlidesjaJP,
-          SlidesUIjaJP,
+          DesignJaJP,
+          UIJaJP,
+          DocsUIJaJP,
+          SlidesJaJP,
+          SlidesUIJaJP,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
-    univer.registerPlugin(UniverUIPlugin, {
-      container,
-    })
-
+    univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
     univer.registerPlugin(UniverDocsUIPlugin)
     univer.registerPlugin(UniverDrawingPlugin)
-
-
     univer.registerPlugin(UniverSlidesPlugin)
     univer.registerPlugin(UniverSlidesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_SLIDE, {})
+
     univerInstance = univer
   }
 
@@ -100,3 +88,21 @@ title: Astro に統合する
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### ナビゲーションイベントと二重初期化ガード
+
+`<ClientRouter />` 未使用時は初回読み込みで `mount()` が 1 度実行されます。`<ClientRouter />`（View Transitions）有効時は初回表示と各遷移後に [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) が発火するため、二重初期化を防ぐ `if (!container || univerInstance) return` のガードが必須です。また `<script>` 内で import した CSS はグローバルにバンドルされます（スコープ付きの `<style>` タグには入れないでください）。
+
+## UI フレームワークのアイランドで統合する
+
+`@astrojs/react` や `@astrojs/vue` のコンポーネントとして Univer をラップした場合、`.astro` ページでは必ず `client:only` ディレクティブを指定してサーバー描画をスキップしてください。
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+`client:load`、`client:idle`、`client:visible` はサーバー上で事前レンダリングを行うため、ブラウザ API 不在によりエラーになります。

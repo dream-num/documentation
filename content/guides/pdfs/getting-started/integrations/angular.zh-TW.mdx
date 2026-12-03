@@ -2,12 +2,38 @@
 title: 在 Angular 中整合
 ---
 
-請先閱讀[安裝和基本使用](/guides/pdfs/getting-started/installation)。下面的範例在 Angular 元件中掛載 Univer Pdfs，容器需要指定明確的高度。
+開始之前，請先閱讀[安裝和基本使用](/guides/pdfs/getting-started/installation)。下文示範如何將 Univer PDFs 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
-### 整合步驟
+## 快速接入
 
-1. 在 `ngAfterViewInit` 中建立 Univer 例項。
-2. 在 `ngOnDestroy` 中銷燬該例項。
+### 專案設定
+
+撰寫元件前，請先完成兩項專案層級設定，確保樣式正常載入且 TypeScript 編譯順利通過：
+
+1. **匯入全域樣式**：Angular CLI 不支援在 TypeScript 元件檔中直接 `import` 第三方 `.css` 檔案。請在全域樣式表 `src/styles.css` 中透過 `@import` 匯入（或將路徑加入 `angular.json` 的 `architect.build.options.styles` 陣列）：
+
+   ```css title="src/styles.css"
+   @import '@univerjs/design/lib/index.css';
+   @import '@univerjs/ui/lib/index.css';
+   @import '@univerjs-pro/pdfs-ui/lib/index.css';
+   ```
+
+   請保持 `@univerjs/design` 與 `@univerjs/ui` 位於產品 UI 樣式之前，以優先定義基礎設計變數。
+
+2. **在 `tsconfig.json` 中啟用 `skipLibCheck`**：Univer 的部分 `.d.ts` 型別宣告引用了 `react` 型別，而 Angular 專案預設不會安裝 `@types/react`。若將 `skipLibCheck` 設為 `false`（或未顯式設定，TypeScript 預設值即為 `false`），`ng serve` 與 `ng build` 會檢查 `node_modules/@univerjs/*` 內的宣告檔並報型別錯誤。請確認 `tsconfig.json` 中已啟用 `"skipLibCheck": true`：
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### 掛載元件
+
+1. 在 `ngAfterViewInit` 生命週期中取得範本容器節點並初始化 Univer。
+2. 在 `ngOnDestroy` 中呼叫 `dispose()` 銷毀實例並清空參考。
 
 ### 外掛設定 [#plugin-configuration]
 
@@ -15,32 +41,21 @@ title: 在 Angular 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 用戶端授權檔的內容。 |
+| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
 
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
 import { Component, ViewChild } from '@angular/core'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIzhTW from '@univerjs-pro/pdfs-ui/locale/zh-TW'
+import PdfsUIZhTW from '@univerjs-pro/pdfs-ui/locale/zh-TW'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignzhTW from '@univerjs/design/locale/zh-TW'
+import DesignZhTW from '@univerjs/design/locale/zh-TW'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIzhTW from '@univerjs/ui/locale/zh-TW'
-
-import '@univerjs/design/lib/index.css'
-import '@univerjs/ui/lib/index.css'
-import '@univerjs-pro/pdfs-ui/lib/index.css'
+import UIZhTW from '@univerjs/ui/locale/zh-TW'
 
 import '@univerjs-pro/pdfs/facade'
 
@@ -60,27 +75,40 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
       locale: LocaleType.ZH_TW,
       locales: {
         [LocaleType.ZH_TW]: mergeLocales(
-          DesignzhTW,
-          UIzhTW,
-          PdfsUIzhTW,
+          DesignZhTW,
+          UIZhTW,
+          PdfsUIZhTW,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
 
     const univerAPI = FUniver.newAPI(univer)
     univerAPI.createPdf({ name: 'Untitled PDF' })
+
     this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## 進階設定與正式環境適配
+
+### 脫離 `NgZone` 執行以最佳化效能
+
+在基於 Zone.js 的 Angular 應用中，Univer 內部高頻觸發的 `requestAnimationFrame`、計時器與指標事件會持續喚醒 Angular 的全域變更偵測。將初始化邏輯包裹在 `NgZone.runOutsideAngular` 中，可避免多餘的效能開銷（Zoneless 應用無需此步驟）：
+
+### 伺服器端渲染（`@angular/ssr`）
+
+當專案啟用 `@angular/ssr` 或建置期預渲染時，伺服器環境不存在 `window` 與 Canvas API。請結合 `isPlatformBrowser` 判斷執行平台，確保僅在瀏覽器中初始化編輯器：
+
+### 同伴依賴（Peer dependencies）
+
+Univer 視圖層基於 React 渲染，並使用 RxJS 處理資料流。現代版本的 `npm` 與 `pnpm` 會自動安裝同伴依賴；若使用 `yarn` 或外掛模式，請確認已安裝 `react`、`react-dom`，並確保專案中只解析出一份相容的 `rxjs`（`>=7.0.0`）。

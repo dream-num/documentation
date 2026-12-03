@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   createProjectScript,
   generateProject,
+  getDefaultMode,
   getFeatures,
   getFeatureAvailability,
   getProjectRequirements,
@@ -25,9 +26,9 @@ import {
 export function InitializationGeneratorTool() {
   const t = useTranslations('tools')
   const locale = useLocale()
-  const [options, setOptions] = useState<IGeneratorOptions>({
+  const [selection, setSelection] = useState<IGeneratorOptions>({
     product: 'sheets',
-    mode: 'plugin',
+    mode: 'preset',
     locale: SDK_LOCALES.includes(locale as IGeneratorOptions['locale'])
       ? (locale as IGeneratorOptions['locale'])
       : 'en-US',
@@ -37,6 +38,11 @@ export function InitializationGeneratorTool() {
   })
   const [file, setFile] = useState('src/univer.js')
   const [query, setQuery] = useState('')
+  const options = useMemo<IGeneratorOptions>(
+    () =>
+      getDefaultMode(selection.product, selection.mobile) === 'preset' ? selection : { ...selection, mode: 'plugin' },
+    [selection],
+  )
   const files = useMemo(() => generateProject(options), [options])
   const features = getFeatures(options.product)
   const requirements = getProjectRequirements(options)
@@ -66,16 +72,16 @@ export function InitializationGeneratorTool() {
             </label>
             <Select
               value={options.product}
-              onValueChange={(product) =>
-                product &&
-                setOptions({
-                  ...options,
+              onValueChange={(product) => {
+                if (!product) return
+                const mobile = MOBILE_PRODUCTS.has(product) && options.mobile
+                setSelection({
+                  ...selection,
                   product: product as Product,
-                  mode: ['sheets', 'docs'].includes(product) ? options.mode : 'plugin',
-                  mobile: MOBILE_PRODUCTS.has(product) && options.mobile,
+                  mobile,
                   features: [],
                 })
-              }
+              }}
             >
               <SelectTrigger size="sm" aria-labelledby="product-label" className="w-full">
                 <SelectValue>
@@ -97,8 +103,8 @@ export function InitializationGeneratorTool() {
               value={options.mode}
               onValueChange={(mode) =>
                 mode &&
-                setOptions({
-                  ...options,
+                setSelection({
+                  ...selection,
                   mode: mode as IGeneratorOptions['mode'],
                   mobile: false,
                 })
@@ -108,10 +114,10 @@ export function InitializationGeneratorTool() {
                 <SelectValue>{t(options.mode)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="plugin">{t('plugin')}</SelectItem>
                 <SelectItem value="preset" disabled={!['sheets', 'docs'].includes(options.product)}>
                   {t('preset')}
                 </SelectItem>
+                <SelectItem value="plugin">{t('plugin')}</SelectItem>
               </SelectContent>
             </Select>
             <label id="locale-label" className="text-xs font-medium">
@@ -120,7 +126,7 @@ export function InitializationGeneratorTool() {
             <Select
               value={options.locale}
               onValueChange={(language) =>
-                language && setOptions({ ...options, locale: language as IGeneratorOptions['locale'] })
+                language && setSelection({ ...selection, locale: language as IGeneratorOptions['locale'] })
               }
             >
               <SelectTrigger size="sm" aria-labelledby="locale-label" className="w-full">
@@ -135,14 +141,14 @@ export function InitializationGeneratorTool() {
               </SelectContent>
             </Select>
           </div>
-          {MOBILE_PRODUCTS.has(options.product) && options.mode === 'plugin' && (
+          {MOBILE_PRODUCTS.has(options.product) && (
             <div className="flex items-center gap-2 text-xs">
               <Checkbox
                 id="generator-mobile"
                 checked={options.mobile}
                 onCheckedChange={(mobile) =>
-                  setOptions({
-                    ...options,
+                  setSelection({
+                    ...selection,
                     mobile,
                     features: options.features.filter((id) => {
                       const feature = features.find((item) => item.id === id)
@@ -182,8 +188,8 @@ export function InitializationGeneratorTool() {
                       checked={options.features.includes(feature.id)}
                       disabled={Boolean(getFeatureAvailability(feature, options))}
                       onCheckedChange={(checked) =>
-                        setOptions({
-                          ...options,
+                        setSelection({
+                          ...selection,
                           features: checked
                             ? [...options.features, feature.id]
                             : options.features.filter((id) => id !== feature.id),
@@ -211,7 +217,7 @@ export function InitializationGeneratorTool() {
             <Checkbox
               id="generator-umd"
               checked={options.umd}
-              onCheckedChange={(umd) => setOptions({ ...options, umd })}
+              onCheckedChange={(umd) => setSelection({ ...selection, umd })}
             />
             <label htmlFor="generator-umd">{t('umd')}</label>
           </div>

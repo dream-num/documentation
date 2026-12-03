@@ -206,6 +206,10 @@ export function getProjectRequirements(options: IGeneratorOptions) {
   }
 }
 
+export function getDefaultMode(product: Product, mobile = false): IGeneratorOptions['mode'] {
+  return !mobile && (product === 'sheets' || product === 'docs') ? 'preset' : 'plugin'
+}
+
 export function generateProject(options: IGeneratorOptions): Record<string, string> {
   if (!PRODUCTS.includes(options.product) || !SDK_LOCALES.includes(options.locale))
     throw new Error('Unsupported product or locale')

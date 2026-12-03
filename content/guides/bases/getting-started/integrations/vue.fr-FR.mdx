@@ -2,12 +2,14 @@
 title: Intégrer dans Vue
 ---
 
-Cette page commence à partir de [l'installation et l'utilisation de base](/guides/bases/getting-started/installation). Le composant de fichier unique ci-dessous monte Univer Bases dans un conteneur avec une hauteur explicite.
+Avant d'intégrer Univer Bases, lisez [installation et utilisation de base](/guides/bases/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-### Étapes d’intégration
+## Vue 3.x
 
-1. Initialisez Univer dans `onMounted`.
-2. Libérez Univer dans `onBeforeUnmount`.
+### Étapes d'intégration
+
+1. Conservez l'instance dans une variable simple et initialisez Univer dans `onMounted`.
+2. Appelez `dispose()` dans `onBeforeUnmount` et remettez la variable à `null`.
 
 ### Configuration des plugins [#plugin-configuration]
 
@@ -15,37 +17,30 @@ Cette page commence à partir de [l'installation et l'utilisation de base](/guid
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Élément DOM de montage de l’éditeur ou son identifiant. |
+| `container` | `string \| HTMLElement` |  | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenu du fichier de licence côté client. |
-
-### Exemple de code
+### Exemple
 
 ```vue
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-import BasesUIfrFR from '@univerjs-pro/bases-ui/locale/fr-FR'
-import BasesfrFR from '@univerjs-pro/bases/locale/fr-FR'
+import BasesUIFrFR from '@univerjs-pro/bases-ui/locale/fr-FR'
+import BasesFrFR from '@univerjs-pro/bases/locale/fr-FR'
 import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignfrFR from '@univerjs/design/locale/fr-FR'
+import DesignFrFR from '@univerjs/design/locale/fr-FR'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIfrFR from '@univerjs/ui/locale/fr-FR'
+import UIFrFR from '@univerjs/ui/locale/fr-FR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
 import '@univerjs-pro/bases-ui/lib/index.css'
 
 const containerRef = ref<HTMLDivElement | null>(null)
-let univerInstance: Univer | undefined
+let univerInstance: Univer | null = null
 
 onMounted(() => {
   const container = containerRef.value
@@ -55,32 +50,46 @@ onMounted(() => {
     locale: LocaleType.FR_FR,
     locales: {
       [LocaleType.FR_FR]: mergeLocales(
-        DesignfrFR,
-        UIfrFR,
-        BasesfrFR,
-        BasesUIfrFR,
+        DesignFrFR,
+        UIFrFR,
+        BasesFrFR,
+        BasesUIFrFR,
       ),
     },
   })
 
-  univer.registerPlugin(UniverLicensePlugin, {
-    license: 'your license.txt',
-  })
   univer.registerPlugin(UniverRenderEnginePlugin)
   univer.registerPlugin(UniverUIPlugin, { container })
-
   univer.registerPlugin(UniverProFormulaEnginePlugin)
   univer.registerPlugin(UniverBasesPlugin)
   univer.registerPlugin(UniverBasesUIPlugin)
 
   univer.createUnit(UniverInstanceType.UNIVER_BASE, {})
+
   univerInstance = univer
 })
 
-onBeforeUnmount(() => univerInstance?.dispose())
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
 </script>
 
 <template>
   <div ref="containerRef" style="height: 600px" />
 </template>
 ```
+
+### Notes sur la réactivité, les styles et le SSR
+
+- **Ne jamais envelopper Univer dans `ref()` ou `reactive()`** : le système de `Proxy` profond de Vue 3 intercepte le conteneur d'injection de dépendances et les flux internes de `Univer` et `FUniver`, provoquant des erreurs ou des ralentissements. Utilisez une variable `let` ordinaire, ou `shallowRef()` / `markRaw()` si une référence réactive est indispensable.
+- **Portée de `<style scoped>`** : les styles `scoped` ne s'appliquent ni au DOM interne généré dynamiquement par Univer ni aux menus, info-bulles et boîtes de dialogue attachés à `document.body`. Placez vos surcharges dans une feuille globale ou utilisez `:deep()`.
+- **Nuxt et Vue SSR** : dans Nuxt 3 ou une application Vue SSR, enveloppez le composant dans `<ClientOnly>` (ou nommez-le `*.client.vue`), ou chargez les paquets Univer via un `import()` dynamique dans `onMounted`.
+
+## Vue 2.x [#vue-2x]
+
+Cette section concerne les applications Vue 2.7 existantes utilisant Vite et `@vitejs/plugin-vue2` (démarrez vos nouveaux projets sur Vue 3).
+
+- **Dépendances alignées** : utilisez exactement la même version pour tous les paquets Univer et installez explicitement `react@18.3.1`, `react-dom@18.3.1` et `rxjs@7.8.2` (vérifiez l'arbre avec `npm ls` en cas d'erreur `setConfig` ou d'injection).
+- **Cycle de vie Options API** : réutilisez la même initialisation dans `mounted()` avec `this.$refs.container`, assignez l'instance directement sur `this.univerInstance` (jamais dans `data()`), et appelez `this.univerInstance?.dispose()` dans `beforeDestroy()`.
+- **Bundler et overlay de développement** : Univer s'appuie sur le champ `exports` de `package.json` ; préférez Vite (`@vitejs/plugin-vue2`) ou Webpack 5 à Webpack 4 / Vue CLI 3–4. Les avis `ResizeObserver loop limit exceeded` en développement sont bénins et peuvent être ignorés ou soumis à un debounce.
