@@ -2,12 +2,14 @@
 title: 在 React 中整合
 ---
 
-請先閱讀[安裝和基本使用](/guides/pdfs/getting-started/installation)。下面的 React 元件將 Univer Pdfs 掛載到容器中，容器高度需要顯式指定。
+開始之前，請先閱讀[安裝和基本使用](/guides/pdfs/getting-started/installation)。下文示範如何將 Univer PDFs 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
+
+## React 18 與 19
 
 ### 整合步驟
 
-1. 在 `useEffect` 中建立 Univer 例項。
-2. 在 `useEffect cleanup` 中銷燬該例項。
+1. 在 `useEffect` 內建立獨立的子 `div` 容器並初始化 Univer。
+2. 在 `useEffect` 回傳的清理函式中，透過 `queueMicrotask` 延遲銷毀實例並移除子容器。
 
 ### 外掛設定 [#plugin-configuration]
 
@@ -15,29 +17,20 @@ title: 在 React 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 掛載目標 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 用戶端授權檔的內容。 |
+| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
 
-每次掛載都使用獨立的子容器。例項在微任務中銷燬，該微任務在外層 React 清理完成之後執行，因此巢狀的 React root 不會在 React 提交期間被同步解除安裝。
-
 ```tsx
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIzhTW from '@univerjs-pro/pdfs-ui/locale/zh-TW'
+import PdfsUIZhTW from '@univerjs-pro/pdfs-ui/locale/zh-TW'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignzhTW from '@univerjs/design/locale/zh-TW'
+import DesignZhTW from '@univerjs/design/locale/zh-TW'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIzhTW from '@univerjs/ui/locale/zh-TW'
+import UIZhTW from '@univerjs/ui/locale/zh-TW'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -45,7 +38,7 @@ import '@univerjs-pro/pdfs-ui/lib/index.css'
 
 import '@univerjs-pro/pdfs/facade'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,16 +52,13 @@ export function UniverEditor() {
       locale: LocaleType.ZH_TW,
       locales: {
         [LocaleType.ZH_TW]: mergeLocales(
-          DesignzhTW,
-          UIzhTW,
-          PdfsUIzhTW,
+          DesignZhTW,
+          UIZhTW,
+          PdfsUIZhTW,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -87,3 +77,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### 為什麼使用獨立子容器與微任務清理
+
+- **相容 `<StrictMode>` 雙重掛載檢查**：React 18 與 19 在開發環境的 `<StrictMode>` 下會額外執行一次「掛載 → 卸載 → 重新掛載」。每次 `useEffect` 新建獨立子容器，可讓兩次生命週期完全隔離，避免前一次的延遲清理影響重新掛載後的實例。
+- **避免同步卸載巢狀 React Root**：Univer 的 UI 層在容器內部維護了獨立的 React Root。若在外層 React 元件提交卸載（commit）期間同步呼叫 `univer.dispose()`，會觸發巢狀卸載警告；放入 `queueMicrotask` 可等待目前提交結束後再安全清理。
+
+## React 16.9+ 與 17 相容方案 [#react-16-17]
+
+Univer 視圖層基於 React 18.3.1 建置。既有 React 16.9+ 與 17 專案可透過提供 `react-dom/client` 相容層接入，但建議在條件允許時升級至 React 18 以上版本以獲得完整支援。
+
+### 在建置工具中設定 `react-dom/client` 別名
+
+React 16.9+ 與 17 不包含 `react-dom/client` 匯出。請建立一個同時實作 `render` 與 `unmount` 的墊片模組，並透過建置工具的 `alias` 將 `react-dom/client` 指向該檔案：
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+接著在建置工具設定（`vite.config.ts` 或 `webpack.config.js`）中將 `resolve.alias['react-dom/client']` 指向 `./src/client.ts` 即可。

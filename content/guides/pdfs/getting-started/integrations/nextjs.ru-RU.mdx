@@ -2,48 +2,39 @@
 title: Интеграция с Next.js
 ---
 
-Начните с [Установка и базовое использование](/guides/pdfs/getting-started/installation). В приведенном ниже примере используется маршрутизатор приложений Next.js для установки Pdfs Univer в контейнере с явной высотой.
+Перед интеграцией Univer PDFs ознакомьтесь с разделом [установка и базовое использование](/guides/pdfs/getting-started/installation). В примере ниже редактор монтируется в контейнер с явной высотой и корректно уничтожается при размонтировании.
 
-Загрузите редактор из Компонента клиента с помощью `ssr: false`[^ssr]. Только директива `use client` не отключает предварительный рендеринг. См. [Next.js](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
+Загружайте редактор через `next/dynamic` с опцией `ssr: false`[^ssr]. Директива `'use client'` лишь обозначает клиентскую границу, но Next.js по умолчанию всё равно выполняет пререндеринг клиентских компонентов на сервере. Подробнее см. [Next.js: отключение SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
 
-Размещайте содержимое лицензии клиента там, где появляется `YOUR_CLIENT_LICENSE`; путь файла здесь не работает. См. [Конфигурация лицензии](/server/license).
+## Быстрый старт (App Router)
 
 ### Шаги интеграции
 
-1. Создайте экземпляр Univer в `useEffect`.
-2. Освободите экземпляр в функции очистки `useEffect`.
+1. Создайте клиентский компонент редактора и инициализируйте Univer внутри `useEffect`.
+2. Вынесите вызов `dynamic(..., { ssr: false })` в компактный клиентский загрузчик, чтобы `page.tsx` оставался Server Component.
 
-### Настройка плагинов [#plugin-configuration]
+### Конфигурация плагинов [#plugin-configuration]
 
 `UniverUIPlugin`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | DOM-элемент для редактора или его идентификатор. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Содержимое клиентского файла лицензии. |
+| `container` | `string \| HTMLElement` |  | DOM-элемент для монтирования редактора или его строковый ID. |
 
 ### Пример кода
-
-Утилизация выполняется в микрозадаче после окружающей очистки React, поэтому вложенные корни React не синхронно устанавливаются во время выполнения React.
 
 ```tsx title="univer-editor.tsx"
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIruRU from '@univerjs-pro/pdfs-ui/locale/ru-RU'
+import PdfsUIRuRU from '@univerjs-pro/pdfs-ui/locale/ru-RU'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignruRU from '@univerjs/design/locale/ru-RU'
+import DesignRuRU from '@univerjs/design/locale/ru-RU'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIruRU from '@univerjs/ui/locale/ru-RU'
+import UIRuRU from '@univerjs/ui/locale/ru-RU'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -65,16 +56,13 @@ export default function UniverEditor() {
       locale: LocaleType.RU_RU,
       locales: {
         [LocaleType.RU_RU]: mergeLocales(
-          DesignruRU,
-          UIruRU,
-          PdfsUIruRU,
+          DesignRuRU,
+          UIRuRU,
+          PdfsUIRuRU,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'YOUR_CLIENT_LICENSE',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -94,16 +82,37 @@ export default function UniverEditor() {
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: Серверный рендеринг (SSR) выполняет код отрисовки до загрузки страницы браузером, без `window` и DOM. Client Component также может предварительно отрисовываться, поэтому SSR редактора отключается отдельно.
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## Ключевые детали и настройка сборки
+
+### Зачем выделять отдельный клиентский загрузчик
+
+В App Router файл `page.tsx` по умолчанию является Server Component, а начиная с Next.js 15 вызов `dynamic(..., { ssr: false })` напрямую внутри Server Component запрещён. Вынесение динамического импорта в `univer-editor-loader.tsx` сохраняет серверные возможности `page.tsx`, а заглушка `loading` той же высоты (`600px`) предотвращает скачок макета (CLS) при гидратации.
+
+### Pages Router и транспиляция пакетов
+
+В Pages Router (`pages/`) можно вызывать `dynamic(() => import('../components/univer-editor'), { ssr: false })` прямо на верхнем уровне файла страницы. Если в монорепозитории или нестандартной сборке возникают ошибки разрешения ESM-модулей, добавьте пакеты Univer в `transpilePackages` файла `next.config.ts`:
+
+[^ssr]: При серверном рендеринге (SSR) код компонентов выполняется в Node.js до отправки страницы в браузер, где нет `window`, `document` и Canvas. Отключение SSR гарантирует загрузку и запуск редактора только в браузере.

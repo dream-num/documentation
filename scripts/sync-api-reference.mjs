@@ -116,7 +116,7 @@ function packageLink(name) {
 function docText(node) {
   const description = (node?.jsDoc ?? [])
     .map((doc) => getTextOfJSDocComment(doc.comment) ?? '')
-    .filter(Boolean)
+    .filter((text) => text && !/Copyright\s+\d{4}.*Apache License|Licensed under the Apache License/s.test(text))
     .join('\n\n')
   return description || commentOf(node, 'description')
 }
@@ -388,14 +388,14 @@ export function renderDeclaration(declaration, checker, name = declaration.name.
   if (declaration.kind === SyntaxKind.EnumDeclaration) {
     const members = declaration.members.map((member) => {
       const value = checker.getConstantValue(member)
-      assert(value !== undefined, `Missing constant value for ${name}.${member.name.getText()}`)
+      if (value === undefined) return null
       const file = declaration.getSourceFile().text
       const comments = (getTrailingCommentRanges(file, member.end + Number(file[member.end] === ',')) ?? [])
         .map((range) => file.slice(range.pos, range.end))
         .join(' ')
       return `${member.name.getText()} = ${JSON.stringify(value)},${comments ? ` ${comments}` : ''}`
     })
-    return `enum ${name} {\n${members.join('\n')}\n}`
+    if (members.every(Boolean)) return `enum ${name} {\n${members.join('\n')}\n}`
   }
   return sourceText(declaration)
     .replace(/^export (?:declare )?/, '')
@@ -555,7 +555,30 @@ function readSourcePackages(repositories) {
   )
 }
 
-export async function syncReference(coreRoot = resolve(root, '../univer'), proRoot = resolve(root, '../univer-pro')) {
+function bucketOfSubType(info) {
+  const pkg = info.packageName
+  if (pkg === '@univerjs-pro/slides') return 'slides'
+  if (pkg === '@univerjs-pro/boards') return 'boards'
+  if (pkg === '@univerjs-pro/bases') return 'bases'
+  if (pkg === '@univerjs-pro/pdfs') return 'pdfs'
+  if (pkg === '@univerjs-pro/engine-shape') return 'shapes'
+  const file = info.declaration.getSourceFile().fileName
+  if (info.domains.size === 1) {
+    const [only] = [...info.domains]
+    if (['sheets', 'docs', 'bases', 'slides', 'boards', 'pdfs'].includes(only)) return only
+  }
+  if (/\/sheets\//.test(file)) return 'sheets'
+  if (/\/docs\//.test(file)) return 'docs'
+  if (/\/bases\//.test(file)) return 'bases'
+  return 'common'
+}
+
+export async function syncReference(
+  coreRoot = resolve(root, '../univer'),
+  proRoot = resolve(root, '../univer-pro'),
+  options = {},
+) {
+  const { typesOnly = false } = options
   const sources = []
   const paths = {}
   const temporary = mkdtempSync(join(tmpdir(), 'univer-reference-'))
@@ -579,6 +602,16 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
         })
       }
     }
+    const extraEntryFiles = [
+      '@univerjs/core',
+      '@univerjs-pro/slides',
+      '@univerjs-pro/boards',
+      '@univerjs-pro/bases',
+      '@univerjs-pro/pdfs',
+      '@univerjs-pro/engine-shape',
+    ]
+      .flatMap((name) => paths[name] ?? [])
+      .filter((file) => !sources.some((source) => source.file === file))
     const config = join(temporary, 'tsconfig.json')
     writeFileSync(
       config,
@@ -593,7 +626,7 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
           types: [],
           paths,
         },
-        files: sources.map((source) => source.file),
+        files: [...sources.map((source) => source.file), ...extraEntryFiles],
       }),
     )
     const snapshot = api.createSnapshot({ openProjects: [config] })
@@ -645,22 +678,282 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
     )
     for (const entry of surface)
       localTypes.set(`${declarationUrl(entry.declaration)}#${entry.name}`, classUrls.get(entry.name))
-    function getTypeLinks(member) {
+
+    // Discover all composite sub-types reachable from the root data model types and group them into dedicated sub-type pages.
+    const rootDomainByType = {
+      CellValue: 'sheets',
+      ICellData: 'sheets',
+      IRange: 'sheets',
+      IStyleData: 'sheets',
+      IWorkbookData: 'sheets',
+      IWorksheetData: 'sheets',
+      IDocumentData: 'docs',
+      IDocumentBody: 'docs',
+      ITextRun: 'docs',
+      ITextStyle: 'docs',
+      IBaseSnapshot: 'bases',
+      ISlideData: 'slides',
+      ISlidePage: 'slides',
+      IBoardData: 'boards',
+      IPdfUnitData: 'pdfs',
+    }
+    const subTypeBuckets = {
+      common: {
+        page: 'common-types',
+        title: 'Common sub-types',
+        description: 'Shared composite types referenced across multiple Univer data models.',
+        roots: [
+          ['IWorkbookData', '/reference/types/workbook-data'],
+          ['IDocumentData', '/reference/types/document-data'],
+          ['ISlideData', '/reference/types/slide-data'],
+          ['IBoardData', '/reference/types/board-data'],
+        ],
+      },
+      sheets: {
+        page: 'sheets-types',
+        title: 'Sheets sub-types',
+        description: 'Composite types referenced by workbook, worksheet, cell, and style snapshots.',
+        roots: [
+          ['IWorkbookData', '/reference/types/workbook-data'],
+          ['IWorksheetData', '/reference/types/worksheet-data'],
+          ['ICellData', '/reference/types/cell-data'],
+          ['IStyleData', '/reference/types/style-data'],
+        ],
+      },
+      docs: {
+        page: 'docs-types',
+        title: 'Docs sub-types',
+        description: 'Composite types referenced by document snapshots, rich-text bodies, paragraphs, and text runs.',
+        roots: [
+          ['IDocumentData', '/reference/types/document-data'],
+          ['IDocumentBody', '/reference/types/document-body'],
+          ['ITextRun', '/reference/types/text-run'],
+          ['ITextStyle', '/reference/types/text-style'],
+        ],
+      },
+      slides: {
+        page: 'slides-types',
+        title: 'Slides sub-types',
+        description:
+          'Composite types referenced by presentation snapshots, slide pages, transitions, themes, and animations.',
+        roots: [
+          ['ISlideData', '/reference/types/slide-data'],
+          ['ISlidePage', '/reference/types/slide-page'],
+        ],
+      },
+      boards: {
+        page: 'boards-types',
+        title: 'Boards sub-types',
+        description: 'Composite types referenced by whiteboard snapshots, pages, elements, connectors, and themes.',
+        roots: [['IBoardData', '/reference/types/board-data']],
+      },
+      bases: {
+        page: 'bases-types',
+        title: 'Bases sub-types',
+        description: 'Composite types referenced by Base snapshots, tables, fields, records, and views.',
+        roots: [['IBaseSnapshot', '/reference/types/base-snapshot']],
+      },
+      pdfs: {
+        page: 'pdfs-types',
+        title: 'PDFs sub-types',
+        description:
+          'Composite types referenced by PDF unit snapshots, document shells, pages, elements, and edit state.',
+        roots: [['IPdfUnitData', '/reference/types/pdf-unit-data']],
+      },
+      shapes: {
+        page: 'shapes-types',
+        title: 'Shape sub-types',
+        description: 'Shared vector shape, fill, stroke, geometry, and effect types used by Slides and Boards.',
+        roots: [
+          ['ISlidePage', '/reference/types/slide-page'],
+          ['IBoardData', '/reference/types/board-data'],
+        ],
+      },
+    }
+
+    function packageOfFile(file) {
+      const source = sourceMap.get(file) ?? sourcePackages.find((entry) => file.startsWith(`${entry.sourceDirectory}/`))
+      if (source) return source.name
+      const match = file.match(/\/node_modules\/(@[^/]+\/[^/]+)\//)
+      return match ? match[1] : undefined
+    }
+
+    const rootExportLookup = new Map()
+    for (const [packageName, [entryFile]] of Object.entries(paths)) {
+      if (packageName.endsWith('/facade')) continue
+      const sourceFile = project.program.getSourceFile(entryFile)
+      if (!sourceFile) continue
+      const moduleSymbol = project.checker.getSymbolAtLocation(sourceFile)
+      if (!moduleSymbol) continue
+      for (const exported of project.checker.getExportsOfModule(moduleSymbol)) {
+        const target = exported.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(exported) : exported
+        const decl = target.declarations?.[0]?.resolve()
+        if (!decl?.name) continue
+        const key = `${declarationUrl(decl)}#${decl.name.getText()}`
+        if (!rootExportLookup.has(key)) rootExportLookup.set(key, { packageName, exportName: exported.name })
+      }
+    }
+
+    const discovered = new Map()
+    const subTypeQueue = []
+    function resolveTargetDeclaration(reference) {
+      const symbol = project.checker.getSymbolAtLocation(reference)
+      const target = symbol && (symbol.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(symbol) : symbol)
+      const decls = target?.declarations ?? symbol?.declarations ?? []
+      let decl =
+        decls
+          .map((d) => d.resolve())
+          .find((d) =>
+            [SyntaxKind.InterfaceDeclaration, SyntaxKind.TypeAliasDeclaration, SyntaxKind.EnumDeclaration].includes(
+              d.kind,
+            ),
+          ) ?? decls[0]?.resolve()
+      if (decl?.kind === SyntaxKind.EnumMember) decl = decl.parent
+      return decl
+    }
+    function visitTypeNodes(node, onDeclaration) {
+      if (node.kind === SyntaxKind.TypeReference || node.kind === SyntaxKind.ExpressionWithTypeArguments) {
+        const decl = resolveTargetDeclaration(node.typeName ?? node.expression)
+        if (decl && decl.kind !== SyntaxKind.TypeParameter)
+          onDeclaration(decl, (node.typeName ?? node.expression).getText())
+      } else if (node.kind === SyntaxKind.TypeQuery && node.exprName) {
+        let rootExpr = node.exprName
+        while (rootExpr.kind === SyntaxKind.QualifiedName) rootExpr = rootExpr.left
+        const decl = resolveTargetDeclaration(rootExpr)
+        if (decl && decl.kind !== SyntaxKind.TypeParameter) onDeclaration(decl, rootExpr.getText())
+      }
+      node.forEachChild((child) => visitTypeNodes(child, onDeclaration))
+    }
+
+    for (const rootEntry of sharedDeclarations.filter((entry) => entry.category === 'types')) {
+      const domain = rootDomainByType[rootEntry.name] ?? 'common'
+      const enqueueChild = (decl) => {
+        if (
+          ![SyntaxKind.InterfaceDeclaration, SyntaxKind.TypeAliasDeclaration, SyntaxKind.EnumDeclaration].includes(
+            decl.kind,
+          )
+        )
+          return
+        const pkg = packageOfFile(decl.getSourceFile().fileName)
+        if (!pkg || !pkg.startsWith('@univerjs')) return
+        const url = declarationUrl(decl)
+        if (!url || !decl.name) return
+        const rawName = decl.name.getText()
+        const key = `${url}#${rawName}`
+        if (localTypes.has(key)) return
+        const exportInfo = rootExportLookup.get(key)
+        const name = exportInfo?.exportName ?? rawName
+        let info = discovered.get(key)
+        if (!info) {
+          info = {
+            key,
+            name,
+            declaration: decl,
+            packageName: exportInfo?.packageName ?? pkg,
+            isPublicExport: Boolean(exportInfo),
+            exportName: exportInfo?.exportName ?? rawName,
+            depth: 1,
+            domains: new Set([domain]),
+            usedBy: new Map([[rootEntry.name, rootEntry.url]]),
+          }
+          discovered.set(key, info)
+          subTypeQueue.push(info)
+        } else {
+          info.domains.add(domain)
+          info.usedBy.set(rootEntry.name, rootEntry.url)
+        }
+      }
+      visitTypeNodes(rootEntry.declaration, enqueueChild)
+      if (rootEntry.declaration.kind === SyntaxKind.InterfaceDeclaration) {
+        for (const property of project.checker.getPropertiesOfType(
+          project.checker.getDeclaredTypeOfSymbol(rootEntry.symbol),
+        )) {
+          const field = property.declarations?.[0]?.resolve()
+          if (field) visitTypeNodes(field, enqueueChild)
+        }
+      }
+    }
+
+    while (subTypeQueue.length) {
+      const current = subTypeQueue.shift()
+      visitTypeNodes(current.declaration, (decl) => {
+        if (
+          ![SyntaxKind.InterfaceDeclaration, SyntaxKind.TypeAliasDeclaration, SyntaxKind.EnumDeclaration].includes(
+            decl.kind,
+          )
+        )
+          return
+        const pkg = packageOfFile(decl.getSourceFile().fileName)
+        if (!pkg || !pkg.startsWith('@univerjs')) return
+        const url = declarationUrl(decl)
+        if (!url || !decl.name) return
+        const rawName = decl.name.getText()
+        const key = `${url}#${rawName}`
+        if (localTypes.has(key) || key === current.key) return
+        const exportInfo = rootExportLookup.get(key)
+        const name = exportInfo?.exportName ?? rawName
+        let info = discovered.get(key)
+        if (!info) {
+          info = {
+            key,
+            name,
+            declaration: decl,
+            packageName: exportInfo?.packageName ?? pkg,
+            isPublicExport: Boolean(exportInfo),
+            exportName: exportInfo?.exportName ?? rawName,
+            depth: current.depth + 1,
+            domains: new Set(current.domains),
+            usedBy: new Map(),
+          }
+          discovered.set(key, info)
+          subTypeQueue.push(info)
+        } else {
+          for (const d of current.domains) info.domains.add(d)
+        }
+        info.usedBy.set(current.name, current.key)
+      })
+    }
+
+    const bucketEntries = new Map(Object.keys(subTypeBuckets).map((bucket) => [bucket, []]))
+    const usedSlugsByBucket = new Map(Object.keys(subTypeBuckets).map((bucket) => [bucket, new Set()]))
+    for (const info of discovered.values()) {
+      const bucket = bucketOfSubType(info)
+      const usedSlugs = usedSlugsByBucket.get(bucket)
+      let anchor = slug(info.name)
+      let suffix = 2
+      while (usedSlugs.has(anchor)) anchor = `${slug(info.name)}-${suffix++}`
+      usedSlugs.add(anchor)
+      info.bucket = bucket
+      info.anchor = anchor
+      info.url = `/reference/types/${subTypeBuckets[bucket].page}#${anchor}`
+      localTypes.set(info.key, info.url)
+      bucketEntries.get(bucket).push(info)
+    }
+
+    function getTypeLinks(member, { includeStdLib = true } = {}) {
       const links = new Map()
       for (const node of member.nodes) {
         function visit(type) {
           if (type.kind === SyntaxKind.TypeReference || type.kind === SyntaxKind.ExpressionWithTypeArguments) {
             const reference = type.typeName ?? type.expression
             const name = reference.getText()
-            const symbol = project.checker.getSymbolAtLocation(reference)
-            const target =
-              symbol && (symbol.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(symbol) : symbol)
-            const handle = target?.declarations?.[0] ?? symbol?.declarations?.[0]
-            const declaration = handle?.resolve()
+            const declaration = resolveTargetDeclaration(reference)
+            if (declaration && declaration.kind !== SyntaxKind.TypeParameter) {
+              const file = declaration.getSourceFile().fileName
+              if (!includeStdLib && (file.includes('/node_modules/@tsrs/') || /\/lib\.[^/]+\.d\.ts$/.test(file))) return
+              const url = declarationUrl(declaration)
+              const resolvedName = declaration.name?.getText()
+              if (url && !links.has(name)) links.set(name, localTypes.get(`${url}#${resolvedName}`) ?? url)
+            }
+          } else if (type.kind === SyntaxKind.TypeQuery && type.exprName) {
+            let rootExpr = type.exprName
+            while (rootExpr.kind === SyntaxKind.QualifiedName) rootExpr = rootExpr.left
+            const name = rootExpr.getText()
+            const declaration = resolveTargetDeclaration(rootExpr)
             if (declaration && declaration.kind !== SyntaxKind.TypeParameter) {
               const url = declarationUrl(declaration)
-              if (url && !links.has(name))
-                links.set(name, localTypes.get(`${url}#${declaration.name?.getText()}`) ?? url)
+              const resolvedName = declaration.name?.getText()
+              if (url && !links.has(name)) links.set(name, localTypes.get(`${url}#${resolvedName}`) ?? url)
             }
           }
           type.forEachChild(visit)
@@ -696,15 +989,22 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
       ]
       const definition = renderDeclaration(declaration, project.checker, name)
       sections.push(`## Definition\n\n\`\`\`ts\n${definition}\n\`\`\``)
+      const allRelatedNodes = [declaration, ...(declaration.members ?? [])]
       if (declaration.kind === SyntaxKind.InterfaceDeclaration) {
         const properties = project.checker.getPropertiesOfType(project.checker.getDeclaredTypeOfSymbol(entry.symbol))
         sections.push('## Fields')
         for (const property of properties) {
           const field = property.declarations?.[0]?.resolve()
           if (!field) continue
+          allRelatedNodes.push(field)
           const fieldType = project.checker.getTypeOfSymbolAtLocation(property, field)
+          const fieldLinks = getTypeLinks({ nodes: [field] }, { includeStdLib: false })
+          fieldLinks.delete(name)
+          const fieldLinkSuffix = fieldLinks.size
+            ? ` — ${[...fieldLinks].map(([typeName, url]) => `[\`${typeName}\`](${url})`).join(' · ')}`
+            : ''
           sections.push(
-            `### \`${property.name}\` [#${slug(property.name)}]\n\n${property.flags & SymbolFlags.Optional ? 'Optional' : 'Required'} · \`${project.checker.typeToString(fieldType)}\`\n\n${markdown(fieldDescriptions[name]?.[property.name] ?? docText(field))}`,
+            `### \`${property.name}\` [#${slug(property.name)}]\n\n${property.flags & SymbolFlags.Optional ? 'Optional' : 'Required'} · \`${project.checker.typeToString(fieldType)}\`${fieldLinkSuffix}\n\n${markdown(fieldDescriptions[name]?.[property.name] ?? docText(field))}`,
           )
         }
       } else if (declaration.kind === SyntaxKind.EnumDeclaration) {
@@ -716,7 +1016,7 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
           )
         if (descriptions.length) sections.push(`## Values\n\n${descriptions.join('\n')}`)
       }
-      const links = getTypeLinks({ nodes: [declaration, ...(declaration.members ?? [])] })
+      const links = getTypeLinks({ nodes: allRelatedNodes }, { includeStdLib: false })
       links.delete(name)
       if (links.size)
         sections.push(
@@ -726,6 +1026,92 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
         `**Package:** [\`${packageName}\`](${packageLink(packageName)}) · [Type definitions](${declarationUrl(declaration)})`,
       )
       outputs.set(file, `${original}\n\n${generated}\n\n${sections.join('\n\n')}\n`)
+    }
+
+    // Generate dedicated sub-type pages per domain bucket (sorted by BFS depth then name for progressive disclosure).
+    const kindLabels = {
+      [SyntaxKind.InterfaceDeclaration]: 'interface',
+      [SyntaxKind.TypeAliasDeclaration]: 'type',
+      [SyntaxKind.EnumDeclaration]: 'enum',
+    }
+    const generatedSubTypePages = []
+    for (const [bucket, meta] of Object.entries(subTypeBuckets)) {
+      const items = bucketEntries.get(bucket).toSorted((a, b) => a.depth - b.depth || a.name.localeCompare(b.name))
+      if (!items.length) continue
+      generatedSubTypePages.push(`types/${meta.page}`)
+      const pageUrlPrefix = `/reference/types/${meta.page}#`
+      const shortUrl = (url) => (url?.startsWith(pageUrlPrefix) ? `#${url.slice(pageUrlPrefix.length)}` : url)
+      const rootLinks = meta.roots.map(([rootName, rootUrl]) => `[\`${rootName}\`](${rootUrl})`).join(', ')
+      const indexRows = items.map((item) => {
+        const usedByLinks = [...item.usedBy]
+          .slice(0, 4)
+          .map(([parentName, parentTarget]) => {
+            const resolvedUrl = shortUrl(parentTarget.startsWith('/') ? parentTarget : localTypes.get(parentTarget))
+            return resolvedUrl ? `[\`${parentName}\`](${resolvedUrl})` : `\`${parentName}\``
+          })
+          .join(', ')
+        return `| [\`${item.name}\`](#${item.anchor}) | \`${kindLabels[item.declaration.kind]}\` | ${usedByLinks} |`
+      })
+      const sections = [
+        `${meta.description} Supporting ${rootLinks}. Types are ordered from direct top-level fields to deeper nested structures and enums.`,
+        generated,
+        `## Overview\n\n| Type | Kind | Used by |\n| --- | --- | --- |\n${indexRows.join('\n')}`,
+      ]
+      for (const item of items) {
+        const kindLabel = kindLabels[item.declaration.kind]
+        const importNote = item.isPublicExport
+          ? `\`import ${kindLabel === 'enum' ? '' : 'type '}{ ${item.exportName} } from '${item.packageName}'\``
+          : `Nested type in [\`${item.packageName}\`](${packageLink(item.packageName)})`
+        const usedByList = [...item.usedBy]
+          .map(([parentName, parentTarget]) => {
+            const resolvedUrl = shortUrl(parentTarget.startsWith('/') ? parentTarget : localTypes.get(parentTarget))
+            return resolvedUrl ? `[\`${parentName}\`](${resolvedUrl})` : `\`${parentName}\``
+          })
+          .join(' · ')
+        const parts = [
+          `## \`${item.name}\` [#${item.anchor}]`,
+          `${importNote}${usedByList ? ` · Used by ${usedByList}` : ''}`,
+        ]
+        const description = markdown(docText(item.declaration))
+        if (description) parts.push(description)
+        const definition = renderDeclaration(item.declaration, project.checker, item.name)
+        parts.push(`\`\`\`ts\n${definition}\n\`\`\``)
+        const relatedNodes = [item.declaration, ...(item.declaration.members ?? [])]
+        const itemLinks = getTypeLinks({ nodes: relatedNodes }, { includeStdLib: false })
+        itemLinks.delete(item.name)
+        if (itemLinks.size) {
+          parts.push(
+            `**Related types:** ${[...itemLinks].map(([typeName, url]) => `[\`${typeName}\`](${shortUrl(url)})`).join(' · ')}`,
+          )
+        }
+        sections.push(parts.join('\n\n'))
+      }
+      outputs.set(
+        `content/reference/types/${meta.page}.mdx`,
+        `---\ntitle: ${meta.title}\ndescription: ${meta.description}\nicon: '#ref/T'\n---\n\n${sections.join('\n\n')}\n`,
+      )
+    }
+
+    // Keep Data types navigation in content/reference/meta*.json synchronized with generated sub-type pages.
+    for (const file of globSync('content/reference/meta*.json', { cwd: root })) {
+      const meta = JSON.parse(readFileSync(join(root, file), 'utf8'))
+      const start = meta.pages.findIndex((page) => page.includes('[Braces]')) + 1
+      const end = meta.pages.findIndex((page, index) => index >= start && page.startsWith('---'))
+      if (start > 0 && end > start) {
+        const existing = meta.pages.slice(start, end).filter((page) => !page.endsWith('-types'))
+        meta.pages.splice(start, end - start, ...existing, ...generatedSubTypePages)
+        writeReference(join(root, file), `${JSON.stringify(meta, null, 2)}\n`)
+      }
+    }
+
+    if (typesOnly) {
+      await Promise.all(
+        [...outputs].map(async ([file, output]) => writeReference(join(root, file), await formatExamples(output))),
+      )
+      console.log(
+        `Synchronized ${sharedDeclarations.length} root types/enums and ${discovered.size} sub-types across ${generatedSubTypePages.length} dedicated sub-type pages.`,
+      )
+      return
     }
     function eventPayload(member) {
       return project.program
@@ -992,5 +1378,8 @@ export async function syncReference(coreRoot = resolve(root, '../univer'), proRo
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await syncReference(process.argv[2] && resolve(process.argv[2]), process.argv[3] && resolve(process.argv[3]))
+  const args = process.argv.slice(2)
+  const typesOnly = args.includes('--types-only')
+  const positional = args.filter((arg) => !arg.startsWith('--'))
+  await syncReference(positional[0] && resolve(positional[0]), positional[1] && resolve(positional[1]), { typesOnly })
 }

@@ -2,12 +2,15 @@
 title: 在 Web Component 中整合
 ---
 
-請先閱讀[安裝和基本使用](/guides/boards/getting-started/installation)。這個範例把 Univer Boards 封裝為自定義元素，並在頁面上為其指定明確的高度。
+開始之前，請先閱讀[安裝和基本使用](/guides/boards/getting-started/installation)。下文示範如何將 Univer Boards 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
+
+## 快速接入（Light DOM）
 
 ### 整合步驟
 
-1. 在 `connectedCallback` 中初始化 Univer。
-2. 在 `disconnectedCallback` 中銷毀 Univer。
+1. 在 `connectedCallback` 中檢查實例是否已存在，並將目前自訂元素自身（`this`）作為容器初始化 Univer。
+2. 在 `disconnectedCallback` 中呼叫 `dispose()` 銷毀實例並清空參考。
+3. 先以 `customElements.get` 檢查再呼叫 `customElements.define`，避免熱更新重複註冊報錯。
 
 ### 外掛設定 [#plugin-configuration]
 
@@ -15,34 +18,27 @@ title: 在 Web Component 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 掛載用的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 用戶端授權檔的內容。 |
+| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
 
 ```typescript
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIzhTW from '@univerjs-pro/boards-ui/locale/zh-TW'
+import BoardsUIZhTW from '@univerjs-pro/boards-ui/locale/zh-TW'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIzhTW from '@univerjs-pro/ink-ui/locale/zh-TW'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIZhTW from '@univerjs-pro/ink-ui/locale/zh-TW'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignzhTW from '@univerjs/design/locale/zh-TW'
+import DesignZhTW from '@univerjs/design/locale/zh-TW'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIzhTW from '@univerjs/docs-ui/locale/zh-TW'
+import DocsUIZhTW from '@univerjs/docs-ui/locale/zh-TW'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIzhTW from '@univerjs/drawing-ui/locale/zh-TW'
+import DrawingUIZhTW from '@univerjs/drawing-ui/locale/zh-TW'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIzhTW from '@univerjs/ui/locale/zh-TW'
+import UIZhTW from '@univerjs/ui/locale/zh-TW'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -55,25 +51,23 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.ZH_TW,
       locales: {
         [LocaleType.ZH_TW]: mergeLocales(
-          DesignzhTW,
-          UIzhTW,
-          DocsUIzhTW,
-          DrawingUIzhTW,
-          InkUIzhTW,
-          BoardsUIzhTW,
+          DesignZhTW,
+          UIZhTW,
+          DocsUIZhTW,
+          DrawingUIZhTW,
+          InkUIZhTW,
+          BoardsUIZhTW,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -85,6 +79,7 @@ class UniverEditorElement extends HTMLElement {
     univer.registerPlugin(UniverBoardsUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BOARD, {})
+
     this.univer = univer
   }
 
@@ -94,9 +89,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-boards-editor', UniverEditorElement)
+if (!customElements.get('univer-boards-editor')) {
+  customElements.define('univer-boards-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-boards-editor style="display: block; height: 600px"></univer-boards-editor>
 ```
+
+### 宿主尺寸與生命週期細節
+
+- **同時設定 `display: block` 與明確高度**：自訂元素在瀏覽器中的預設樣式為 `display: inline`，此時直接設定 `height: 600px` 不會生效，畫布高度會坍縮為 `0`。請務必在宿主元素上指定 `display: block`（或 `flex` / `grid`）。
+- **兩處防重守衛的作用**：當自訂元素在 DOM 樹中被移動位置時，`connectedCallback` 會再次觸發，透過 `if (this.univer) return` 可防止重複建立實例；透過 `customElements.get(...)` 判斷則可避免開發環境模組熱替換（HMR）時拋出元素名稱已被註冊的例外。
+
+## Shadow DOM 與樣式隔離
+
+上方範例預設將編輯器掛載在 Light DOM（即直接使用宿主元素 `this`，不呼叫 `attachShadow`）。這是因為 Univer 的樣式表預設作用於全域文件，且下拉選單、右鍵選單、對話方塊、提示框等浮層元件預設掛載在 `document.body` 下。
+
+若業務因微前端或元件庫樣式隔離必須開啟 Shadow DOM（`attachShadow({ mode: 'open' })`），需要同時處理兩處樣式邊界：
+
+1. **向 Shadow Root 內注入樣式**：頁面全域載入的 CSS 無法穿透進入 Shadow Tree。請透過建置工具將樣式作為內聯字串匯入（如 Vite 的 `?inline`），建立 `CSSStyleSheet` 後指定給 `shadowRoot.adoptedStyleSheets`（或在 `shadowRoot` 內插入 `<style>` 標籤）。
+2. **在頁面全域保留基礎 UI 樣式**：掛載到 `document.body` 的對話方塊與選單仍位於 Shadow Root 之外，因此全域文件仍需載入一份 Univer 樣式表，否則彈出的浮層會遺失樣式。

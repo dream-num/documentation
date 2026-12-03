@@ -2,12 +2,14 @@
 title: Integrar en React
 ---
 
-Lea [instalación y uso básico](/guides/pdfs/getting-started/installation) primero. El componente React debajo monta Univer Pdfs en un contenedor cuya altura se establece explícitamente.
+Antes de integrar Univer PDFs, revisa [instalación y uso básico](/guides/pdfs/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
+
+## React 18 y 19
 
 ### Pasos de integración
 
-1. Cree la instancia Univer en `useEffect`.
-2. Libera la instancia en la función de limpieza de `useEffect`.
+1. Crea un `div` hijo dedicado dentro de `useEffect` y monta Univer en él.
+2. Pospon `univer.dispose()` y la eliminación del contenedor hijo con `queueMicrotask` en la función de limpieza.
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -15,29 +17,20 @@ Lea [instalación y uso básico](/guides/pdfs/getting-started/installation) prim
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
-
-Cada montura obtiene su propio contenedor infantil. La instancia se elimina en un microtarea, después de que la limpieza React circundante haya finalizado, así que las raíces React anidadas nunca se desenrollan sincronizadamente durante un compromiso React.
+### Ejemplo
 
 ```tsx
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIesES from '@univerjs-pro/pdfs-ui/locale/es-ES'
+import PdfsUIEsES from '@univerjs-pro/pdfs-ui/locale/es-ES'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignesES from '@univerjs/design/locale/es-ES'
+import DesignEsES from '@univerjs/design/locale/es-ES'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIesES from '@univerjs/ui/locale/es-ES'
+import UIEsES from '@univerjs/ui/locale/es-ES'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -45,7 +38,7 @@ import '@univerjs-pro/pdfs-ui/lib/index.css'
 
 import '@univerjs-pro/pdfs/facade'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,16 +52,13 @@ export function UniverEditor() {
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          PdfsUIesES,
+          DesignEsES,
+          UIEsES,
+          PdfsUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -87,3 +77,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### Por qué se usa un subcontenedor y limpieza en microtareas
+
+- **Seguridad ante el doble montaje de `<StrictMode>`**: en desarrollo, `<StrictMode>` en React 18 y 19 monta, desmonta y vuelve a montar los efectos. Crear un `div` hijo nuevo en cada ejecución aísla ambos ciclos para que la limpieza diferida no afecte al contenedor recién montado.
+- **Evitar desmontajes síncronos de raíces React anidadas**: Univer monta su propia raíz interna de React. Llamar a `univer.dispose()` de forma síncrona mientras el árbol externo de React confirma un desmontaje genera una advertencia; `queueMicrotask` espera a que finalice el commit actual.
+
+## Compatibilidad con React 16.9+ y 17 [#react-16-17]
+
+La capa de vista de Univer está construida sobre React 18.3.1. Los proyectos existentes con React 16.9+ y 17 pueden ejecutar Univer mediante un adaptador de `react-dom/client`, aunque se recomienda actualizar a React 18+ cuando sea posible.
+
+### Configurar un alias de `react-dom/client` en el empaquetador
+
+React 16.9+ y 17 no incluyen `react-dom/client`. Crea un módulo adaptador que exponga `render` y `unmount`, y apunta `react-dom/client` hacia él mediante `alias`:
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+A continuación, apunta `resolve.alias['react-dom/client']` en la configuración de tu empaquetador (`vite.config.ts` o `webpack.config.js`) hacia `./src/client.ts`.

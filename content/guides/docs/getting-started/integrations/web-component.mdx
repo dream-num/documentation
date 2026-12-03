@@ -3,11 +3,18 @@ title: Integrate in Web Component
 ---
 
 <Callout>
-  To use Web Components as custom components, see [custom components](/guides/docs/ui/components#web-component).
-
+  To render Web Components inside Univer sidebars, dialogs, or popups, see [custom components](/guides/docs/ui/components#web-component).
 </Callout>
 
-Univer can be hosted inside a Web Component. Register the editor as a custom element, and it mounts like any other HTML element.
+Before integrating Univer Docs, read [installation and basic usage](/guides/docs/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
+
+## Quick start (Light DOM)
+
+### Integration steps
+
+1. Guard against duplicate runs in `connectedCallback` and mount Univer directly onto the custom element (`this`).
+2. Call `dispose()` in `disconnectedCallback` and clear the instance reference.
+3. Guard `customElements.define` with `customElements.get` so HMR reloads do not throw.
 
 ### Preset configuration [#preset-configuration]
 
@@ -15,7 +22,7 @@ Univer can be hosted inside a Web Component. Register the editor as a custom ele
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | The element to mount into, or its DOM ID. |
+| `container` | `string \| HTMLElement` | `'app'` | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
@@ -59,9 +66,40 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-docs-editor', UniverEditorElement)
+if (!customElements.get('univer-docs-editor')) {
+  customElements.define('univer-docs-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-docs-editor style="display: block; height: 600px"></univer-docs-editor>
+```
+
+### Host sizing and lifecycle notes
+
+- **Set `display: block` alongside `height`**: Custom elements default to `display: inline` in browsers, where `height: 600px` has no effect and the editor collapses to `0px`. Always set `display: block` (or `flex` / `grid`) on the host element.
+- **Why both guards matter**: Moving an existing custom element in the DOM triggers `connectedCallback` again—checking `if (this.univer) return` avoids creating a second instance. Checking `customElements.get(...)` avoids `DOMException` errors during hot module replacement (HMR).
+
+## Shadow DOM and style isolation
+
+The example above mounts into Light DOM (`const container = this`) because Univer's stylesheets target the document globally and floating UI layers (dropdowns, context menus, dialogs, tooltips) portal to `document.body` by default.
+
+If your architecture requires Shadow DOM (`attachShadow({ mode: 'open' })`), account for two style boundaries:
+
+1. **Inject styles into the Shadow Root**: Global `<link>` / `import '...css'` rules do not cross into a Shadow Tree. Import the CSS as an inline string via your bundler and attach it to `shadowRoot.adoptedStyleSheets` (or inject a `<style>` tag).
+2. **Keep base UI styles on the document**: Because floating menus and dialogs still mount under `document.body` outside the Shadow Root, also load Univer's stylesheet at the document level so portaled overlays remain styled.
+
+```typescript
+import editorCss from '@univerjs/preset-docs-core/lib/index.css?inline'
+
+const sheet = new CSSStyleSheet()
+sheet.replaceSync(editorCss)
+
+// Inside connectedCallback():
+const shadow = this.attachShadow({ mode: 'open' })
+shadow.adoptedStyleSheets = [sheet]
+
+const container = document.createElement('div')
+container.style.height = '100%'
+shadow.append(container)
 ```

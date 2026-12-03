@@ -3,15 +3,37 @@ title: 在 Angular 中集成
 ---
 
 <Callout>
-  如需把 Angular 组件用作自定义组件，见[自定义组件](/guides/docs/ui/components#angular)。
+  如需把 Angular 组件嵌入 Univer 的侧边栏或对话框中，请参阅[自定义组件](/guides/docs/ui/components#angular)。
 </Callout>
 
-在 Angular 项目中集成 Univer 之前，请阅读[安装和基本使用](/guides/docs/getting-started/installation)，并熟悉 Angular 的组件与生命周期钩子。
+开始之前，请先阅读[安装和基本使用](/guides/docs/getting-started/installation)。下文演示如何将 Univer Docs 挂载到具有明确高度的容器中，并在宿主卸载时安全销毁。
 
-### 集成步骤
+## 快速接入
 
-1. 在 `ngAfterViewInit` 中初始化 Univer。
-2. 在 `ngOnDestroy` 中销毁它。
+### 工程配置
+
+编写组件前，请先完成两项工程级配置，确保样式正常加载且 TypeScript 编译顺利通过：
+
+1. **引入全局样式**：Angular CLI 不支持在 TypeScript 组件文件中直接 `import` 第三方 `.css` 文件。请在全局样式表 `src/styles.css` 中通过 `@import` 引入（或将路径添加至 `angular.json` 的 `architect.build.options.styles` 数组）：
+
+   ```css title="src/styles.css"
+   @import '@univerjs/preset-docs-core/lib/index.css';
+   ```
+
+2. **在 `tsconfig.json` 中开启 `skipLibCheck`**：Univer 的部分 `.d.ts` 类型声明引用了 `react` 类型，而 Angular 项目默认不会安装 `@types/react`。如果 `skipLibCheck` 被设为 `false`（或未显式配置，TypeScript 默认值即为 `false`），`ng serve` 与 `ng build` 会检查 `node_modules/@univerjs/*` 下的声明文件并报类型错误。请确认 `tsconfig.json` 中已启用 `"skipLibCheck": true`：
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### 挂载组件
+
+1. 在 `ngAfterViewInit` 生命周期中获取模板容器节点并初始化 Univer。
+2. 在 `ngOnDestroy` 中调用 `dispose()` 销毁实例并清空引用。
 
 ### 预设配置 [#preset-configuration]
 
@@ -19,19 +41,17 @@ title: 在 Angular 中集成
 
 | <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 挂载 Univer 的元素，或该元素的 DOM ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | 编辑器挂载的 DOM 元素，或该元素的 ID。 |
 
 ### 示例代码
 
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import type { Univer } from '@univerjs/presets'
 import { Component, ViewChild } from '@angular/core'
+import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-import UniverPresetDocsCorezhCN from '@univerjs/preset-docs-core/locales/zh-CN'
+import UniverPresetDocsCoreZhCN from '@univerjs/preset-docs-core/locales/zh-CN'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-
-import '@univerjs/preset-docs-core/lib/index.css'
 
 @Component({
   selector: 'app-univer',
@@ -39,31 +59,74 @@ import '@univerjs/preset-docs-core/lib/index.css'
   template: '<div #container style="height: 600px"></div>',
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
-  @ViewChild('container') container!: ElementRef<HTMLDivElement>
-
+  @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
   private univer?: Univer
 
   ngAfterViewInit() {
+    const container = this.containerRef.nativeElement
+
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.ZH_CN,
       locales: {
         [LocaleType.ZH_CN]: mergeLocales(
-          UniverPresetDocsCorezhCN,
+          UniverPresetDocsCoreZhCN,
         ),
       },
       presets: [
         UniverDocsCorePreset({
-          container: this.container.nativeElement,
+          container,
         }),
       ],
     })
 
-    this.univer = univer
     univerAPI.createDocument({})
+
+    this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## 进阶配置与生产适配
+
+### 脱离 `NgZone` 运行以优化性能
+
+在基于 Zone.js 的 Angular 应用中，Univer 内部高频触发的 `requestAnimationFrame`、定时器与指针事件会不断唤醒 Angular 的全局变更检测。将初始化逻辑包裹在 `NgZone.runOutsideAngular` 中，可避免无谓的性能开销（Zoneless 应用无需此步骤）：
+
+```typescript
+import { Component, ElementRef, inject, NgZone, ViewChild } from '@angular/core'
+
+// Inside UniverComponent:
+private readonly ngZone = inject(NgZone)
+
+ngAfterViewInit() {
+  this.ngZone.runOutsideAngular(() => {
+    // Initialize Univer here...
+  })
+}
+```
+
+### 服务端渲染（`@angular/ssr`）
+
+当项目启用了 `@angular/ssr` 或构建期预渲染时，服务端环境不存在 `window` 与 Canvas API。请结合 `isPlatformBrowser` 判断运行平台，确保仅在浏览器中初始化编辑器：
+
+```typescript
+import { isPlatformBrowser } from '@angular/common'
+import { inject, PLATFORM_ID } from '@angular/core'
+
+// Inside UniverComponent:
+private readonly platformId = inject(PLATFORM_ID)
+
+ngAfterViewInit() {
+  if (!isPlatformBrowser(this.platformId)) return
+  // Initialize Univer here...
+}
+```
+
+### 同伴依赖（Peer dependencies）
+
+Univer 视图层基于 React 渲染，并使用 RxJS 处理数据流。现代版本的 `npm` 与 `pnpm` 会自动安装同伴依赖；若使用 `yarn` 或插件模式，请确认已安装 `react`、`react-dom`，并保证项目中只解析出一份兼容的 `rxjs`（`>=7.0.0`）。

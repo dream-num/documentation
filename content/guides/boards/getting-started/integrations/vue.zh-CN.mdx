@@ -2,12 +2,14 @@
 title: 在 Vue 中集成
 ---
 
-请先阅读[安装和基本使用](/guides/boards/getting-started/installation)。这个 Vue 示例把 Univer Boards 挂载到具有明确高度的容器中。
+开始之前，请先阅读[安装和基本使用](/guides/boards/getting-started/installation)。下文演示如何将 Univer Boards 挂载到具有明确高度的容器中，并在宿主卸载时安全销毁。
+
+## Vue 3.x
 
 ### 集成步骤
 
-1. 在 `onMounted` 中初始化 Univer。
-2. 在 `onBeforeUnmount` 中销毁 Univer。
+1. 使用普通变量保存实例引用，并在 `onMounted` 中初始化 Univer。
+2. 在 `onBeforeUnmount` 中调用 `dispose()` 销毁实例并置空变量。
 
 ### 插件配置 [#plugin-configuration]
 
@@ -15,13 +17,7 @@ title: 在 Vue 中集成
 
 | <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 挂载用的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 客户端许可证文件的内容。 |
+| `container` | `string \| HTMLElement` |  | 编辑器挂载的 DOM 元素，或该元素的 ID。 |
 
 ### 示例代码
 
@@ -30,21 +26,20 @@ title: 在 Vue 中集成
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIzhCN from '@univerjs-pro/boards-ui/locale/zh-CN'
+import BoardsUIZhCN from '@univerjs-pro/boards-ui/locale/zh-CN'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIzhCN from '@univerjs-pro/ink-ui/locale/zh-CN'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIZhCN from '@univerjs-pro/ink-ui/locale/zh-CN'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignzhCN from '@univerjs/design/locale/zh-CN'
+import DesignZhCN from '@univerjs/design/locale/zh-CN'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIzhCN from '@univerjs/docs-ui/locale/zh-CN'
+import DocsUIZhCN from '@univerjs/docs-ui/locale/zh-CN'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIzhCN from '@univerjs/drawing-ui/locale/zh-CN'
+import DrawingUIZhCN from '@univerjs/drawing-ui/locale/zh-CN'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIzhCN from '@univerjs/ui/locale/zh-CN'
+import UIZhCN from '@univerjs/ui/locale/zh-CN'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -54,7 +49,7 @@ import '@univerjs-pro/ink-ui/lib/index.css'
 import '@univerjs-pro/boards-ui/lib/index.css'
 
 const containerRef = ref<HTMLDivElement | null>(null)
-let univerInstance: Univer | undefined
+let univerInstance: Univer | null = null
 
 onMounted(() => {
   const container = containerRef.value
@@ -64,19 +59,16 @@ onMounted(() => {
     locale: LocaleType.ZH_CN,
     locales: {
       [LocaleType.ZH_CN]: mergeLocales(
-        DesignzhCN,
-        UIzhCN,
-        DocsUIzhCN,
-        DrawingUIzhCN,
-        InkUIzhCN,
-        BoardsUIzhCN,
+        DesignZhCN,
+        UIZhCN,
+        DocsUIZhCN,
+        DrawingUIZhCN,
+        InkUIZhCN,
+        BoardsUIZhCN,
       ),
     },
   })
 
-  univer.registerPlugin(UniverLicensePlugin, {
-    license: 'your license.txt',
-  })
   univer.registerPlugin(UniverRenderEnginePlugin)
   univer.registerPlugin(UniverUIPlugin, { container })
   univer.registerPlugin(UniverDocsPlugin)
@@ -88,13 +80,31 @@ onMounted(() => {
   univer.registerPlugin(UniverBoardsUIPlugin)
 
   univer.createUnit(UniverInstanceType.UNIVER_BOARD, {})
+
   univerInstance = univer
 })
 
-onBeforeUnmount(() => univerInstance?.dispose())
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
 </script>
 
 <template>
   <div ref="containerRef" style="height: 600px" />
 </template>
 ```
+
+### 响应式、样式与 SSR 注意事项
+
+- **切勿用 `ref()` 或 `reactive()` 包裹实例**：Vue 3 基于 `Proxy` 的深层响应式追踪会拦截 `Univer` 与 `FUniver` 内部的依赖注入容器和状态流，导致运行报错或明显卡顿。请如上方示例一样使用普通 `let` 变量；若确需响应式引用，请改用 `shallowRef()` 或 `markRaw()`。
+- **`<style scoped>` 作用域边界**：单文件组件的 `scoped` 样式不会作用于 Univer 动态创建的内部节点，也不会影响挂载在 `document.body` 下的下拉菜单、弹窗和提示框。如需覆盖样式，请写入全局样式表或使用 `:deep()`。
+- **Nuxt 与 Vue SSR**：在 Nuxt 3 等服务端渲染环境中，请使用 `<ClientOnly>` 包裹编辑器组件（或命名为 `*.client.vue`），也可在 `onMounted` 中通过动态 `import()` 加载 Univer 模块，避免服务端执行浏览器 API 报错。
+
+## Vue 2.x [#vue-2x]
+
+本节面向使用 Vite 与 `@vitejs/plugin-vue2` 构建的存量 Vue 2.7 应用（新项目建议直接使用 Vue 3）。
+
+- **依赖对齐**：保持所有 Univer 包版本一致，并显式安装 `react@18.3.1`、`react-dom@18.3.1` 与 `rxjs@7.8.2`；启动时若报 `setConfig` 或依赖注入错误，请用 `npm ls` 检查是否存在多版本混用。
+- **选项式 API 生命周期**：沿用上方相同的初始化代码，在 `mounted()` 中以 `this.$refs.container` 挂载并直接赋值到 `this.univerInstance`（不要声明在响应式 `data()` 中），在 `beforeDestroy()` 中调用 `this.univerInstance?.dispose()` 并置空。
+- **构建工具与开发提示**：Univer 依赖 `package.json` 的 `exports` 字段，建议使用 Vite（配合 `@vitejs/plugin-vue2`）或 Webpack 5，而非不支持 `exports` 的 Webpack 4 / Vue CLI 3–4；开发环境偶发的 `ResizeObserver loop limit exceeded` 浮层警告不影响功能，可忽略或对 `ResizeObserver` 做防抖处理。

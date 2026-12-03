@@ -2,34 +2,34 @@
 title: Интеграция с Next.js
 ---
 
-Перед тем, как начать, прочитайте [Установка и базовое использование](/guides/sheets/getting-started/installation). В примере монтируются листы Univer в контейнере с явной высотой, используя маршрутизатор приложения Next.js .
+Перед интеграцией Univer Sheets ознакомьтесь с разделом [установка и базовое использование](/guides/sheets/getting-started/installation). В примере ниже редактор монтируется в контейнер с явной высотой и корректно уничтожается при размонтировании.
 
-Загрузите редактор из Компонента клиента с помощью `ssr: false`[^ssr]. Только директива `use client` не отключает предварительный рендеринг. См. [Next.js: пропуск SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr) для деталей.
+Загружайте редактор через `next/dynamic` с опцией `ssr: false`[^ssr]. Директива `'use client'` лишь обозначает клиентскую границу, но Next.js по умолчанию всё равно выполняет пререндеринг клиентских компонентов на сервере. Подробнее см. [Next.js: отключение SSR](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr).
+
+## Быстрый старт (App Router)
 
 ### Шаги интеграции
 
-1. Инициализируйте Univer внутри `useEffect`.
-2. Удалите Univer в функции очистки, возвращенной `useEffect`.
+1. Создайте клиентский компонент редактора и инициализируйте Univer внутри `useEffect`.
+2. Вынесите вызов `dynamic(..., { ssr: false })` в компактный клиентский загрузчик, чтобы `page.tsx` оставался Server Component.
 
-### Настройка пресетов [#preset-configuration]
+### Конфигурация пресета [#preset-configuration]
 
 `UniverSheetsCorePreset`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для размещения редактора или его идентификатор. |
+| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для монтирования редактора или его строковый ID. |
 
 ### Пример кода
-
-Каждая установка использует свой собственный детский контейнер. Очистка отсрочивает удаление до микрозадачи, к которой React закончил свою собственную очистку, поэтому вложенные корни React никогда не синхронно не устанавливаются во время выполнения React.
 
 ```tsx title="univer-editor.tsx"
 'use client'
 
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { useEffect, useRef } from 'react'
+import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
+import UniverPresetSheetsCoreRuRU from '@univerjs/preset-sheets-core/locales/ru-RU'
+import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
 
@@ -44,10 +44,10 @@ export default function UniverEditor() {
     host.append(container)
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.RU_RU,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.RU_RU]: mergeLocales(
+          UniverPresetSheetsCoreRuRU,
         ),
       },
       presets: [
@@ -67,22 +67,54 @@ export default function UniverEditor() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: Серверный рендеринг (SSR) выполняет код отрисовки до загрузки страницы браузером, без `window` и DOM. Client Component также может предварительно отрисовываться, поэтому SSR редактора отключается отдельно.
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## Ключевые детали и настройка сборки
+
+### Зачем выделять отдельный клиентский загрузчик
+
+В App Router файл `page.tsx` по умолчанию является Server Component, а начиная с Next.js 15 вызов `dynamic(..., { ssr: false })` напрямую внутри Server Component запрещён. Вынесение динамического импорта в `univer-editor-loader.tsx` сохраняет серверные возможности `page.tsx`, а заглушка `loading` той же высоты (`600px`) предотвращает скачок макета (CLS) при гидратации.
+
+### Pages Router и транспиляция пакетов
+
+В Pages Router (`pages/`) можно вызывать `dynamic(() => import('../components/univer-editor'), { ssr: false })` прямо на верхнем уровне файла страницы. Если в монорепозитории или нестандартной сборке возникают ошибки разрешения ESM-модулей, добавьте пакеты Univer в `transpilePackages` файла `next.config.ts`:
+
+```typescript title="next.config.ts"
+import type { NextConfig } from 'next'
+
+const nextConfig: NextConfig = {
+  transpilePackages: [
+    '@univerjs/presets',
+    '@univerjs/preset-sheets-core',
+  ],
+}
+
+export default nextConfig
+```
+
+[^ssr]: При серверном рендеринге (SSR) код компонентов выполняется в Node.js до отправки страницы в браузер, где нет `window`, `document` и Canvas. Отключение SSR гарантирует загрузку и запуск редактора только в браузере.

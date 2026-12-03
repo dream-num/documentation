@@ -2,12 +2,14 @@
 title: Intégrer dans React
 ---
 
-Lisez d'abord [l'installation et l'utilisation de base](/guides/boards/getting-started/installation). L'exemple ci-dessous monte les panneaux Univer d'un composant React dans un conteneur à hauteur explicite.
+Avant d'intégrer Univer Boards, lisez [installation et utilisation de base](/guides/boards/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-### Étapes d’intégration
+## React 18 et 19
 
-1. Initialisez Univer dans `useEffect`.
-2. Libérez Univer dans `useEffect cleanup`.
+### Étapes d'intégration
+
+1. Créez un `div` enfant dédié dans `useEffect` et montez Univer à l'intérieur.
+2. Différez `univer.dispose()` et la suppression du conteneur enfant via `queueMicrotask` dans la fonction de nettoyage.
 
 ### Configuration des plugins [#plugin-configuration]
 
@@ -15,37 +17,28 @@ Lisez d'abord [l'installation et l'utilisation de base](/guides/boards/getting-s
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Élément DOM de montage de l’éditeur ou son identifiant. |
+| `container` | `string \| HTMLElement` |  | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenu du fichier de licence côté client. |
-
-### Exemple de code
-
-Chaque montage crée son propre conteneur enfant. L’instance est libérée dans une microtâche après le nettoyage du composant React englobant. Les racines React imbriquées ne sont donc pas démontées de façon synchrone pendant un commit.
+### Exemple
 
 ```tsx
 import { useEffect, useRef } from 'react'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIfrFR from '@univerjs-pro/boards-ui/locale/fr-FR'
+import BoardsUIFrFR from '@univerjs-pro/boards-ui/locale/fr-FR'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIfrFR from '@univerjs-pro/ink-ui/locale/fr-FR'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIFrFR from '@univerjs-pro/ink-ui/locale/fr-FR'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignfrFR from '@univerjs/design/locale/fr-FR'
+import DesignFrFR from '@univerjs/design/locale/fr-FR'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIfrFR from '@univerjs/docs-ui/locale/fr-FR'
+import DocsUIFrFR from '@univerjs/docs-ui/locale/fr-FR'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIfrFR from '@univerjs/drawing-ui/locale/fr-FR'
+import DrawingUIFrFR from '@univerjs/drawing-ui/locale/fr-FR'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIfrFR from '@univerjs/ui/locale/fr-FR'
+import UIFrFR from '@univerjs/ui/locale/fr-FR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -54,7 +47,7 @@ import '@univerjs/drawing-ui/lib/index.css'
 import '@univerjs-pro/ink-ui/lib/index.css'
 import '@univerjs-pro/boards-ui/lib/index.css'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -68,19 +61,16 @@ export function UniverEditor() {
       locale: LocaleType.FR_FR,
       locales: {
         [LocaleType.FR_FR]: mergeLocales(
-          DesignfrFR,
-          UIfrFR,
-          DocsUIfrFR,
-          DrawingUIfrFR,
-          InkUIfrFR,
-          BoardsUIfrFR,
+          DesignFrFR,
+          UIFrFR,
+          DocsUIFrFR,
+          DrawingUIFrFR,
+          InkUIFrFR,
+          BoardsUIFrFR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -104,3 +94,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### Pourquoi utiliser un sous-conteneur et un nettoyage en micro-tâche
+
+- **Compatibilité avec la double exécution de `<StrictMode>`** : en développement, `<StrictMode>` dans React 18 et 19 monte, démonte puis remonte les effets. Créer un `div` enfant distinct à chaque exécution isole les deux cycles afin que le nettoyage différé n'affecte jamais l'instance remontée.
+- **Éviter le démontage synchrone d'une racine React imbriquée** : Univer monte sa propre racine React interne. Appeler `univer.dispose()` de façon synchrone pendant la phase de commit de React déclenche un avertissement ; `queueMicrotask` attend la fin du commit en cours.
+
+## Compatibilité avec React 16.9+ et 17 [#react-16-17]
+
+La couche vue d'Univer est compilée sur React 18.3.1. Les projets existants sous React 16.9+ et 17 peuvent exécuter Univer grâce à un adaptateur `react-dom/client`, bien qu'une mise à niveau vers React 18+ reste recommandée à terme.
+
+### Configurer un alias `react-dom/client` dans le bundler
+
+React 16.9+ et 17 ne fournissent pas `react-dom/client`. Créez un module exposant à la fois `render` et `unmount`, puis redirigez `react-dom/client` vers ce fichier via un `alias` :
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+Pointez ensuite `resolve.alias['react-dom/client']` dans la configuration de votre bundler (`vite.config.ts` ou `webpack.config.js`) vers `./src/client.ts`.

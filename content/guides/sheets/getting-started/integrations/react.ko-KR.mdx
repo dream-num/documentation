@@ -3,17 +3,17 @@ title: React에 통합하기
 ---
 
 <Callout>
-  편집기에서 사용자 정의 구성 요소로 React 구성 요소를 사용하려면 [사용자 정의 구성](/guides/sheets/ui/components#react)를 참조하십시오.
+  React 컴포넌트를 Univer 사이드바나 대화상자 내부에 렌더링하려면 [사용자 정의 컴포넌트](/guides/sheets/ui/components#react)를 참고하세요.
 </Callout>
 
-Univer를 React 프로젝트로 통합하기 전에 [설치 및 기본 사용](/guides/sheets/getting-started/installation)을 읽고 React 구성 요소 및 수명주기 후크를 이해해야합니다.
+시작하기 전에 [설치 및 기본 사용법](/guides/sheets/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer Sheets를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
 
-## React 18 및 19와 Web SDK 통합
+## React 18 및 19
 
 ### 통합 단계
 
-1. `useEffect` 안에서 Univer를 초기화합니다.
-2. `useEffect`가 반환된 클린업 기능에 Univer의 처분.
+1. `useEffect` 내부에서 전용 자식 `div`를 생성하고 Univer를 마운트합니다.
+2. 정리(cleanup) 함수에서 `queueMicrotask`로 `univer.dispose()`와 자식 컨테이너 제거를 지연 실행합니다.
 
 ### 프리셋 설정 [#preset-configuration]
 
@@ -21,17 +21,15 @@ Univer를 React 프로젝트로 통합하기 전에 [설치 및 기본 사용](/
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 편집기를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
+| `container` | `string \| HTMLElement` | `'app'` | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
-### 예제
-
-각 산은 그것의 자신의 아이 콘테이너를 이용합니다. React가 그것의 자신의 cleanup를 완료한 microtask에 청소 defers 처리는, 그래서 React 뿌리를 React 투입 도중 비동기적으로 배열하지 않습니다.
+### 예제 코드
 
 ```tsx
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { useEffect, useRef } from 'react'
+import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
+import UniverPresetSheetsCoreKoKR from '@univerjs/preset-sheets-core/locales/ko-KR'
+import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
 
@@ -46,10 +44,10 @@ export function App() {
     host.append(container)
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.KO_KR,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.KO_KR]: mergeLocales(
+          UniverPresetSheetsCoreKoKR,
         ),
       },
       presets: [
@@ -69,27 +67,45 @@ export function App() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-## React 16.9+ 및 17과 Web SDK 통합
+### 자식 컨테이너와 마이크로태스크 정리를 사용하는 이유
 
-### 통합 전 참고 사항
+- **`<StrictMode>` 이중 마운트 안전성**: React 18 및 19 개발 모드의 `<StrictMode>`는 부작용을 검증하기 위해 마운트 → 언마운트 → 재마운트를 수행합니다. 이펙트 실행마다 새 자식 `div`를 생성하면 이전 지연 정리가 재마운트된 컨테이너에 영향을 주지 않습니다.
+- **중첩된 React 루트의 동기 언마운트 방지**: Univer는 컨테이너 내부에 자체 React 루트를 마운트합니다. 바깥 React 트리가 언마운트를 커밋하는 도중 동기적으로 `univer.dispose()`를 호출하면 경고가 발생하므로, `queueMicrotask`로 커밋 완료 후 정리합니다.
 
-#### 호환성 참고 사항
+## React 16.9+ 및 17 호환 가이드 [#react-16-17]
 
-Univer의 전망 층은 React 18.3.1에 건축됩니다. React 16.9+와 17의 프로젝트는 최소 호환성 지원을 받고, React 버전은 무한하게 지원되지 않을 것입니다. 가능할 때 업그레이드; 새로운 특징 및 제일 경험은 현재 버전을 가정합니다.
+Univer의 뷰 계층은 React 18.3.1을 기준으로 빌드됩니다. 기존 React 16.9+ 및 17 프로젝트도 `react-dom/client` 호환 레이어를 통해 실행할 수 있으나, 장기적인 지원을 위해 React 18 이상으로 업그레이드하는 것을 권장합니다.
 
-#### 빌드 도구 별칭 구성
+### 번들러에서 `react-dom/client` 별칭(alias) 설정
 
-React 16.9+에서 17는 `react-dom/client` 수출을 제공하는 당신의 건축 공구의 별명을 특색짓습니다. 그것 없이, 몇몇 특징은 작동하지 않습니다.
+React 16.9+ 및 17에는 `react-dom/client`가 없습니다. `render`와 `unmount`를 모두 제공하는 래퍼 모듈을 만든 뒤 번들러의 `alias` 설정으로 연결하세요:
 
-**Vite 구성 예제**
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+**Vite (`vite.config.ts`)**
 
 ```typescript title="vite.config.ts"
+import path from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -100,34 +116,32 @@ export default defineConfig({
 })
 ```
 
-```typescript title="src/client.ts"
-import ReactDOM from 'react-dom'
+**Webpack (`webpack.config.js`)**
 
-export function createRoot(container: HTMLElement) {
-  return {
-    render: (element: JSX.Element) => {
-      ReactDOM.render(element, container)
+```javascript title="webpack.config.js"
+const path = require('node:path')
+
+module.exports = {
+  resolve: {
+    alias: {
+      'react-dom/client': path.resolve(__dirname, './src/client.ts'), // [!code ++]
     },
-  }
+  },
 }
 ```
 
-#### CDN/UMD 환경 대응
+### CDN / UMD 빌드 적용
 
-`<script>` 태그를 가진 Univer 및 React를로드하면 React로드 후 다음 코드를 추가합니다. 코드는 `react-dom/client` 수출을 제공합니다.
+`<script>` 태그로 React(18 미만 또는 UMD 빌드)와 Univer를 함께 로드하는 경우, React 로드 직후 아래 스크립트를 추가해 `unmount`가 포함된 `ReactDOM.createRoot`와 `jsxRuntime`을 보완하세요:
 
 ```html
 <script>
   /**
-   * With the support for React 19[^1], UMD users may need additional adaptation.
-   *
-   * [^1]: [support for React 19] https://github.com/dream-num/univer/pull/4247
+   * With support for React 19 (https://github.com/dream-num/univer/pull/4247),
+   * UMD setups on React < 18 or UMD React builds need the shims below.
    */
 
-  /**
-   * Fix `Uncaught TypeError: client.createRoot is not a function`
-   * If using UMD React < 18, you might need the following code.
-   */
+  // Fix `Uncaught TypeError: client.createRoot is not a function` on UMD React < 18
   ;(function (global) {
     'use strict'
     if (!global.ReactDOM) {
@@ -140,16 +154,15 @@ export function createRoot(container: HTMLElement) {
           render: (element) => {
             ReactDOM.render(element, container)
           },
+          unmount: () => {
+            ReactDOM.unmountComponentAtNode(container)
+          },
         }
       }
     }
   })(this)
 
-  /**
-   * Fix `Uncaught TypeError: jsxRuntime.jsx is not a function`
-   * If using UMD React, you might need the following code.
-   * Reference: https://unpkg.com/react@18.3.1/cjs/react-jsx-runtime.production.min.js
-   */
+  // Fix `Uncaught TypeError: jsxRuntime.jsx is not a function` on UMD React
   ;(function (global) {
     'use strict'
     if (!global.React) {
@@ -206,60 +219,4 @@ export function createRoot(container: HTMLElement) {
     }
   })(this)
 </script>
-```
-
-### 통합 단계
-
-1. `useEffect` 안에서 Univer를 초기화합니다.
-2. `useEffect`가 반환된 클린업 기능에 Univer의 처분.
-
-### 예제
-
-```tsx
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { useEffect, useRef } from 'react'
-
-import '@univerjs/preset-sheets-core/lib/index.css'
-
-export function App() {
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const host = containerRef.current
-    if (!host) return
-    const container = document.createElement('div')
-    container.style.height = '100%'
-    host.append(container)
-
-    const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
-      locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
-        ),
-      },
-      presets: [
-        UniverSheetsCorePreset({
-          container,
-        }),
-      ],
-    })
-
-    univerAPI.createWorkbook({})
-
-    return () => {
-      queueMicrotask(() => {
-        univer.dispose()
-        container.remove()
-      })
-    }
-  }, [])
-
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
-}
 ```

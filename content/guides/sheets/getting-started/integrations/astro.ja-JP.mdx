@@ -2,14 +2,16 @@
 title: Astro に統合する
 ---
 
-[インストールと基本的な使い方](/guides/sheets/getting-started/installation)を読んでください。以下の例では、UniverシートをAstroページで明示的な高さを持つコンテナにマウントします。
+導入の前に[インストールと基本的な使い方](/guides/sheets/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Sheets をマウントし、アンマウント時に破棄する手順を示します。
 
-ブラウザでコードが実行されるように、`<script>`要素からエディタを初期化します。 `astro:page-load`で最初のロードと再び初期化を実行し、ClientRouterが有効になっているときに`astro:before-swap`の前にエディタをディスポースします。 エディタはAstroのフロントマッタからインポートしてください。 詳細については、[Astroナビゲーションイベント](https://docs.astro.build/en/reference/modules/astro-transitions/)を参照してください。
+ビルド時・サーバー側で実行される Astro フロントマター（`---`）内では Univer をインポートしないでください。通常の Astro ページでは `<script>` タグ内でブラウザ初期化し、React や Vue のアイランドとして組み込む場合は `client:only` を指定します。
+
+## クライアント `<script>` で統合する
 
 ### 統合手順
 
-1. `mount()`および`astro:page-load`のUniverを初期化して下さい。
-2. `astro:before-swap` で Univer を破棄します。
+1. 初回読み込み時と `astro:page-load` イベントで Univer をマウントします。
+2. ページ遷移前の `astro:before-swap` イベントで既存のインスタンスを破棄します。
 
 ### プリセット設定 [#preset-configuration]
 
@@ -17,9 +19,9 @@ title: Astro に統合する
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-### 事例紹介
+### サンプルコード
 
 ```astro title="src/pages/index.astro"
 <div id="univer-sheets" style="height: 600px"></div>
@@ -27,7 +29,7 @@ title: Astro に統合する
 <script>
   import type { Univer } from '@univerjs/presets'
   import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-  import UniverPresetSheetsCorejaJP from '@univerjs/preset-sheets-core/locales/ja-JP'
+  import UniverPresetSheetsCoreJaJP from '@univerjs/preset-sheets-core/locales/ja-JP'
   import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
   import '@univerjs/preset-sheets-core/lib/index.css'
@@ -40,11 +42,20 @@ title: Astro に統合する
 
     const { univer, univerAPI } = createUniver({
       locale: LocaleType.JA_JP,
-      locales: { [LocaleType.JA_JP]: mergeLocales(UniverPresetSheetsCorejaJP) },
-      presets: [UniverSheetsCorePreset({ container })],
+      locales: {
+        [LocaleType.JA_JP]: mergeLocales(
+          UniverPresetSheetsCoreJaJP,
+        ),
+      },
+      presets: [
+        UniverSheetsCorePreset({
+          container,
+        }),
+      ],
     })
 
     univerAPI.createWorkbook({})
+
     univerInstance = univer
   }
 
@@ -58,3 +69,21 @@ title: Astro に統合する
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### ナビゲーションイベントと二重初期化ガード
+
+`<ClientRouter />` 未使用時は初回読み込みで `mount()` が 1 度実行されます。`<ClientRouter />`（View Transitions）有効時は初回表示と各遷移後に [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) が発火するため、二重初期化を防ぐ `if (!container || univerInstance) return` のガードが必須です。また `<script>` 内で import した CSS はグローバルにバンドルされます（スコープ付きの `<style>` タグには入れないでください）。
+
+## UI フレームワークのアイランドで統合する
+
+`@astrojs/react` や `@astrojs/vue` のコンポーネントとして Univer をラップした場合、`.astro` ページでは必ず `client:only` ディレクティブを指定してサーバー描画をスキップしてください。
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+`client:load`、`client:idle`、`client:visible` はサーバー上で事前レンダリングを行うため、ブラウザ API 不在によりエラーになります。

@@ -2,12 +2,15 @@
 title: Integrate in Web Component
 ---
 
-This page starts from [installation and basic usage](/guides/bases/getting-started/installation). The custom element below mounts Univer Bases in a container with an explicit height.
+Before integrating Univer Bases, read [installation and basic usage](/guides/bases/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
+
+## Quick start (Light DOM)
 
 ### Integration steps
 
-1. Initialize Univer in `connectedCallback`.
-2. Dispose of Univer in `disconnectedCallback`.
+1. Guard against duplicate runs in `connectedCallback` and mount Univer directly onto the custom element (`this`).
+2. Call `dispose()` in `disconnectedCallback` and clear the instance reference.
+3. Guard `customElements.define` with `customElements.get` so HMR reloads do not throw.
 
 ### Plugin configuration [#plugin-configuration]
 
@@ -15,28 +18,21 @@ This page starts from [installation and basic usage](/guides/bases/getting-start
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its ID. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contents of the client license file. |
+| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
 ```typescript
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-import BasesUIenUS from '@univerjs-pro/bases-ui/locale/en-US'
-import BasesenUS from '@univerjs-pro/bases/locale/en-US'
+import BasesUIEnUS from '@univerjs-pro/bases-ui/locale/en-US'
+import BasesEnUS from '@univerjs-pro/bases/locale/en-US'
 import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignenUS from '@univerjs/design/locale/en-US'
+import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIenUS from '@univerjs/ui/locale/en-US'
+import UIEnUS from '@univerjs/ui/locale/en-US'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -46,31 +42,29 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.EN_US,
       locales: {
         [LocaleType.EN_US]: mergeLocales(
-          DesignenUS,
-          UIenUS,
-          BasesenUS,
-          BasesUIenUS,
+          DesignEnUS,
+          UIEnUS,
+          BasesEnUS,
+          BasesUIEnUS,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
-
     univer.registerPlugin(UniverProFormulaEnginePlugin)
     univer.registerPlugin(UniverBasesPlugin)
     univer.registerPlugin(UniverBasesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BASE, {})
+
     this.univer = univer
   }
 
@@ -80,9 +74,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-bases-editor', UniverEditorElement)
+if (!customElements.get('univer-bases-editor')) {
+  customElements.define('univer-bases-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-bases-editor style="display: block; height: 600px"></univer-bases-editor>
 ```
+
+### Host sizing and lifecycle notes
+
+- **Set `display: block` alongside `height`**: Custom elements default to `display: inline` in browsers, where `height: 600px` has no effect and the editor collapses to `0px`. Always set `display: block` (or `flex` / `grid`) on the host element.
+- **Why both guards matter**: Moving an existing custom element in the DOM triggers `connectedCallback` again—checking `if (this.univer) return` avoids creating a second instance. Checking `customElements.get(...)` avoids `DOMException` errors during hot module replacement (HMR).
+
+## Shadow DOM and style isolation
+
+The example above mounts into Light DOM (`const container = this`) because Univer's stylesheets target the document globally and floating UI layers (dropdowns, context menus, dialogs, tooltips) portal to `document.body` by default.
+
+If your architecture requires Shadow DOM (`attachShadow({ mode: 'open' })`), account for two style boundaries:
+
+1. **Inject styles into the Shadow Root**: Global `<link>` / `import '...css'` rules do not cross into a Shadow Tree. Import the CSS as an inline string via your bundler and attach it to `shadowRoot.adoptedStyleSheets` (or inject a `<style>` tag).
+2. **Keep base UI styles on the document**: Because floating menus and dialogs still mount under `document.body` outside the Shadow Root, also load Univer's stylesheet at the document level so portaled overlays remain styled.

@@ -2,12 +2,38 @@
 title: Integrate in Angular
 ---
 
-This page starts from [installation and basic usage](/guides/bases/getting-started/installation). The example mounts Univer Bases in an Angular component, inside a container with an explicit height.
+Before integrating Univer Bases, read [installation and basic usage](/guides/bases/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
 
-### Integration steps
+## Quick start
 
-1. Initialize Univer in `ngAfterViewInit`.
-2. Dispose of the instance in `ngOnDestroy`.
+### Project configuration
+
+Complete two project-level settings before creating the component so styles load properly and TypeScript compilation succeeds:
+
+1. **Load global styles**: Angular CLI does not bundle bare `.css` imports inside TypeScript component files. Import the Univer stylesheets in `src/styles.css` (or add the paths to `architect.build.options.styles` in `angular.json`):
+
+   ```css title="src/styles.css"
+   @import '@univerjs/design/lib/index.css';
+   @import '@univerjs/ui/lib/index.css';
+   @import '@univerjs-pro/bases-ui/lib/index.css';
+   ```
+
+   Keep `@univerjs/design` and `@univerjs/ui` ahead of product UI stylesheets so base tokens are defined first.
+
+2. **Enable `skipLibCheck` in `tsconfig.json`**: Univer's `.d.ts` files reference types from `react`, whereas Angular projects do not install `@types/react` by default. If `skipLibCheck` is set to `false` (or omitted, since TypeScript defaults it to `false`), `ng serve` and `ng build` type-check `node_modules/@univerjs/*` and fail with declaration errors. Confirm that `skipLibCheck` is `true`:
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### Mount the component
+
+1. Initialize Univer in `ngAfterViewInit` once the template container element is available.
+2. Call `dispose()` in `ngOnDestroy` and clear the instance reference.
 
 ### Plugin configuration [#plugin-configuration]
 
@@ -15,34 +41,23 @@ This page starts from [installation and basic usage](/guides/bases/getting-start
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | The DOM element to mount into, or its ID. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contents of the client license file. |
+| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
 import { Component, ViewChild } from '@angular/core'
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-import BasesUIenUS from '@univerjs-pro/bases-ui/locale/en-US'
-import BasesenUS from '@univerjs-pro/bases/locale/en-US'
+import BasesUIEnUS from '@univerjs-pro/bases-ui/locale/en-US'
+import BasesEnUS from '@univerjs-pro/bases/locale/en-US'
 import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignenUS from '@univerjs/design/locale/en-US'
+import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIenUS from '@univerjs/ui/locale/en-US'
-
-import '@univerjs/design/lib/index.css'
-import '@univerjs/ui/lib/index.css'
-import '@univerjs-pro/bases-ui/lib/index.css'
+import UIEnUS from '@univerjs/ui/locale/en-US'
 
 @Component({
   selector: 'app-univer',
@@ -60,30 +75,42 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
       locale: LocaleType.EN_US,
       locales: {
         [LocaleType.EN_US]: mergeLocales(
-          DesignenUS,
-          UIenUS,
-          BasesenUS,
-          BasesUIenUS,
+          DesignEnUS,
+          UIEnUS,
+          BasesEnUS,
+          BasesUIEnUS,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
-
     univer.registerPlugin(UniverProFormulaEnginePlugin)
     univer.registerPlugin(UniverBasesPlugin)
     univer.registerPlugin(UniverBasesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BASE, {})
+
     this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## Production considerations
+
+### Run outside NgZone
+
+In Zone.js-based Angular apps, Univer registers frequent `requestAnimationFrame` callbacks, timers, and pointer listeners for Canvas rendering. Initializing Univer inside `NgZone.runOutsideAngular` prevents those internal events from triggering unnecessary Angular change detection cycles (zoneless Angular apps do not need this wrapper):
+
+### Server-side rendering (@angular/ssr)
+
+When `@angular/ssr` or build-time prerendering is enabled, guard initialization with `isPlatformBrowser` so browser-only DOM and Canvas APIs are never invoked on the server:
+
+### Peer dependencies
+
+Univer renders its UI layer with React and manages streams with RxJS. Modern `npm` and `pnpm` install peer dependencies automatically; if you use `yarn` or plugin mode, ensure `react`, `react-dom`, and a single compatible `rxjs` (`>=7.0.0`) copy are installed.

@@ -3,21 +3,17 @@ title: 在 Vue 中整合
 ---
 
 <Callout>
-  如需把 Vue 元件用作自定義元件，見[自定義元件](/guides/docs/ui/components#vue)。
+  如需把 Vue 元件嵌入 Univer 的側邊欄、對話方塊或浮層中，請參閱[自定義元件](/guides/docs/ui/components#vue)。
 </Callout>
 
-在 Vue 專案中整合 Univer 之前，請閱讀[安裝和基本使用](/guides/docs/getting-started/installation)，並確認你瞭解 Vue 的元件與生命週期鉤子的工作方式。
+開始之前，請先閱讀[安裝和基本使用](/guides/docs/getting-started/installation)。下文示範如何將 Univer Docs 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
 ## Vue 3.x
 
-### 整合前須知
-
-- 不要用代理包裝 Univer 和 FUniver 的例項，否則可能出現難以預料的錯誤和效能問題。
-
 ### 整合步驟
 
-1. 在 `onMounted` 中初始化 Univer。
-2. 在 `onBeforeUnmount` 中銷燬它。
+1. 使用一般變數保存實例參考，並在 `onMounted` 中初始化 Univer。
+2. 在 `onBeforeUnmount` 中呼叫 `dispose()` 銷毀實例並清空變數。
 
 ### 預設設定 [#preset-configuration]
 
@@ -25,25 +21,27 @@ title: 在 Vue 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 掛載 Univer 的元素，或該元素的 DOM ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
-### 示例程式碼
+### 範例程式碼
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
 import UniverPresetDocsCoreZhTW from '@univerjs/preset-docs-core/locales/zh-TW'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import '@univerjs/preset-docs-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.ZH_TW,
     locales: {
@@ -53,7 +51,7 @@ onMounted(() => {
     },
     presets: [
       UniverDocsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -70,46 +68,31 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
-## Vue 2.x
+### 響應式、樣式與 SSR 注意事項
 
-### 整合前須知
+- **切勿用 `ref()` 或 `reactive()` 包裹實例**：Vue 3 基於 `Proxy` 的深層響應式追蹤會攔截 `Univer` 與 `FUniver` 內部的依賴注入容器與狀態流，導致執行錯誤或明顯卡頓。請如上方範例使用一般 `let` 變數；若確需響應式參考，請改用 `shallowRef()` 或 `markRaw()`。
+- **`<style scoped>` 作用域邊界**：單一檔案元件的 `scoped` 樣式不會作用於 Univer 動態建立的內部節點，也不會影響掛載在 `document.body` 下的下拉選單、對話方塊與提示框。如需覆寫樣式，請寫入全域樣式表或使用 `:deep()`。
+- **Nuxt 與 Vue SSR**：在 Nuxt 3 等伺服器端渲染環境中，請使用 `<ClientOnly>` 包裹編輯器元件（或命名為 `*.client.vue`），也可在 `onMounted` 中透過動態 `import()` 載入 Univer 模組，避免伺服器端執行瀏覽器 API 報錯。
 
-- 使用 pnpm 安裝 `@univerjs/presets` 時，可能還需要單獨安裝 react 和 react-dom。
-- 如果開發環境中出現 ResizeObserver loop limit exceeded 警告，可以忽略，也可以使用以下程式碼片段抑制該警告：
+## Vue 2.x [#vue-2x]
 
-```typescript
-if (process.env.NODE_ENV === 'development') {
-  const _ResizeObserver = window.ResizeObserver
-  function debounce(fn, delay) {
-    let timer = null
-    return function () {
-      if (timer) {
-        clearTimeout(timer)
-      }
-      timer = setTimeout(() => {
-        fn.apply(this, arguments)
-      }, delay)
-    }
-  }
-  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
-    constructor(callback) {
-      callback = debounce(callback, 50)
-      super(callback)
-    }
-  }
-}
+本節面向使用 Vite 與 `@vitejs/plugin-vue2` 建置的既有 Vue 2.7 應用（新專案建議直接使用 Vue 3）。
+
+### 安裝版本一致的依賴
+
+安裝 Univer 套件的同時，顯式安裝 React 18 與 RxJS 同伴依賴（使用 `pnpm` 或 `yarn` 時尤為必要）：
+
+```bash
+npm install @univerjs/presets @univerjs/preset-docs-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### 整合步驟
+### 在選項式 API 中掛載
 
-1. 在 `mounted` 中初始化 Univer。
-2. 在 `beforeDestroy` 中銷燬它。
-
-### 示例程式碼
+請勿把 `univerInstance` 或 `univerAPI` 宣告在元件的響應式 `data()` 中，否則 Vue 2 會遞迴走訪實例屬性進行響應式劫持。請在 `mounted()` 中直接掛載到 `this`，並在 `beforeDestroy()` 中銷毀：
 
 ```vue
 <script>
@@ -150,3 +133,35 @@ export default {
   <div ref="container" style="height: 600px" />
 </template>
 ```
+
+### 常見問題排查
+
+**啟動時出現 `setConfig` 或依賴注入相關錯誤**：使用下列命令檢查依賴樹，確認所有 `@univerjs/*` 套件版本完全一致，且 `react` 與 `react-dom` 未混用多個版本：
+
+```bash
+npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-docs-core react react-dom
+```
+
+**開發環境彈出 `ResizeObserver loop limit exceeded` 警告**：部分 Vue 2 開發伺服器的錯誤浮層會將尺寸變更時的良性 `ResizeObserver` 通知視為異常顯示。可在開發環境下對 `ResizeObserver` 加上輕量防抖以抑制該浮層：
+
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
+
+**Webpack 4 / Vue CLI 3–4**：Univer 依賴 `package.json` 的 `exports` 欄位解析 `/facade`、`/locales/*` 等子路徑。Webpack 4 不支援 `exports` 機制，建議升級至 Vite 或 Webpack 5，僅靠手動維護部分 `alias` 容易掩蓋模組重複或缺失問題。

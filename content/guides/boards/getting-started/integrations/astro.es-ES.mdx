@@ -2,14 +2,16 @@
 title: Integrar en Astro
 ---
 
-Lea el [instalación y uso básico](/guides/boards/getting-started/installation) primero. Esta página Astro monta las tablas Univer en un contenedor con una altura explícita.
+Antes de integrar Univer Boards, revisa [instalación y uso básico](/guides/boards/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
-Inicia el editor en un `<script>` plano para que funcione directamente en el navegador. Ejecute la configuración en primera carga y de nuevo en `astro:page-load`. Cuando se utiliza ClientRouter, descargue el editor antes de `astro:before-swap` . Mantenga las importaciones del editor fuera del frontmatter Astro, la referencia [Eventos de navegación Astro](https://docs.astro.build/en/reference/modules/astro-transitions/) documenta el ciclo vital.
+Mantén las importaciones de Univer fuera del frontmatter de Astro (`---`), que se ejecuta en compilación o servidor. En páginas Astro estándar, inicializa el editor dentro de una etiqueta `<script>` en el navegador; si lo envuelves en una isla de React o Vue, móntalo con `client:only`.
+
+## Integrar con un `<script>` cliente
 
 ### Pasos de integración
 
-1. Inicializa Univer en `mount()` / `astro:page-load`.
-2. Libera Univer en `astro:before-swap`.
+1. Monta Univer en la carga inicial y en el evento `astro:page-load`.
+2. Libera la instancia activa en `astro:before-swap` antes de cambiar de página.
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -17,15 +19,9 @@ Inicia el editor en un `<script>` plano para que funcione directamente en el nav
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
+### Ejemplo
 
 ```astro title="src/pages/index.astro"
 <div id="univer-boards" style="height: 600px"></div>
@@ -33,21 +29,20 @@ Inicia el editor en un `<script>` plano para que funcione directamente en el nav
 <script>
   import { UniverBoardsPlugin } from '@univerjs-pro/boards'
   import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-  import BoardsUIesES from '@univerjs-pro/boards-ui/locale/es-ES'
+  import BoardsUIEsES from '@univerjs-pro/boards-ui/locale/es-ES'
   import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-  import InkUIesES from '@univerjs-pro/ink-ui/locale/es-ES'
-  import { UniverLicensePlugin } from '@univerjs-pro/license'
+  import InkUIEsES from '@univerjs-pro/ink-ui/locale/es-ES'
   import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-  import DesignesES from '@univerjs/design/locale/es-ES'
+  import DesignEsES from '@univerjs/design/locale/es-ES'
   import { UniverDocsPlugin } from '@univerjs/docs'
   import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-  import DocsUIesES from '@univerjs/docs-ui/locale/es-ES'
+  import DocsUIEsES from '@univerjs/docs-ui/locale/es-ES'
   import { UniverDrawingPlugin } from '@univerjs/drawing'
   import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-  import DrawingUIesES from '@univerjs/drawing-ui/locale/es-ES'
+  import DrawingUIEsES from '@univerjs/drawing-ui/locale/es-ES'
   import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
   import { UniverUIPlugin } from '@univerjs/ui'
-  import UIesES from '@univerjs/ui/locale/es-ES'
+  import UIEsES from '@univerjs/ui/locale/es-ES'
 
   import '@univerjs/design/lib/index.css'
   import '@univerjs/ui/lib/index.css'
@@ -66,19 +61,16 @@ Inicia el editor en un `<script>` plano para que funcione directamente en el nav
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          DocsUIesES,
-          DrawingUIesES,
-          InkUIesES,
-          BoardsUIesES,
+          DesignEsES,
+          UIEsES,
+          DocsUIEsES,
+          DrawingUIEsES,
+          InkUIEsES,
+          BoardsUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -90,6 +82,7 @@ Inicia el editor en un `<script>` plano para que funcione directamente en el nav
     univer.registerPlugin(UniverBoardsUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BOARD, {})
+
     univerInstance = univer
   }
 
@@ -103,3 +96,21 @@ Inicia el editor en un `<script>` plano para que funcione directamente en el nav
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### Ciclo de navegación y guarda contra duplicados
+
+Sin `<ClientRouter />`, `mount()` se ejecuta una sola vez al cargar la página. Cuando `<ClientRouter />` (View Transitions) está habilitado, Astro también emite [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) en la visita inicial y tras cada navegación, por lo que la guarda `if (!container || univerInstance) return` es imprescindible para evitar una doble inicialización. Importar el CSS dentro de `<script>` lo incluye globalmente; evita colocar estilos de Univer en etiquetas `<style>` con alcance aislado.
+
+## Integrar mediante islas de frameworks UI
+
+Si encapsulas Univer dentro de un componente de `@astrojs/react` o `@astrojs/vue`, renderízalo con la directiva `client:only` en la página `.astro` para omitir por completo el renderizado en servidor:
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+No uses `client:load`, `client:idle` ni `client:visible`: esas directivas prerenderizan primero el componente en el servidor y fallarán al faltar las APIs del navegador.

@@ -3,17 +3,17 @@ title: 在 React 中整合
 ---
 
 <Callout>
-  如需把 React 元件用作自定義元件，見[自定義元件](/guides/docs/ui/components#react)。
+  如需把 React 元件嵌入 Univer 的側邊欄、對話方塊或浮層中，請參閱[自定義元件](/guides/docs/ui/components#react)。
 </Callout>
 
-在 React 專案中整合 Univer 之前，請閱讀 [Univer 的安裝和基本使用](/guides/docs/getting-started/installation)，並確認你熟悉 React 的核心概念和生命週期鉤子。
+開始之前，請先閱讀[安裝和基本使用](/guides/docs/getting-started/installation)。下文示範如何將 Univer Docs 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
-## 在 React 18 & 19 中整合 Web SDK
+## React 18 與 19
 
 ### 整合步驟
 
-1. 在 `useEffect` 中初始化 Univer。
-2. 在 `useEffect` 返回的清理函式中銷燬它。
+1. 在 `useEffect` 內建立獨立的子 `div` 容器並初始化 Univer。
+2. 在 `useEffect` 回傳的清理函式中，透過 `queueMicrotask` 延遲銷毀實例並移除子容器。
 
 ### 預設設定 [#preset-configuration]
 
@@ -21,17 +21,15 @@ title: 在 React 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 掛載 Univer 的元素，或該元素的 DOM ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
-### 示例程式碼
-
-每次掛載都會建立自己的子容器。銷燬操作放在微任務中執行，等外層 React 清理完成後執行，因此巢狀的 React root 不會在 React 提交期間被同步解除安裝。
+### 範例程式碼
 
 ```tsx
+import { useEffect, useRef } from 'react'
 import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
 import UniverPresetDocsCoreZhTW from '@univerjs/preset-docs-core/locales/zh-TW'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { useEffect, useRef } from 'react'
 
 import '@univerjs/preset-docs-core/lib/index.css'
 
@@ -69,27 +67,45 @@ export function App() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-## 在 React 16.9+ & 17 中整合 Web SDK
+### 為什麼使用獨立子容器與微任務清理
 
-### 整合須知
+- **相容 `<StrictMode>` 雙重掛載檢查**：React 18 與 19 在開發環境的 `<StrictMode>` 下會額外執行一次「掛載 → 卸載 → 重新掛載」。每次 `useEffect` 新建獨立子容器，可讓兩次生命週期完全隔離，避免前一次的延遲清理影響重新掛載後的實例。
+- **避免同步卸載巢狀 React Root**：Univer 的 UI 層在容器內部維護了獨立的 React Root。若在外層 React 元件提交卸載（commit）期間同步呼叫 `univer.dispose()`，會觸發巢狀卸載警告；放入 `queueMicrotask` 可等待目前提交結束後再安全清理。
 
-#### 相容性說明
+## React 16.9+ 與 17 相容方案 [#react-16-17]
 
-Univer 的檢視層基於 React 18.3.1 建置。React 16.9+ & 17 專案只獲得最低限度的相容支援，且該支援不會長期維持。新特性和最佳體驗均在最新版本的 React 上提供，因此建議儘早升級。
+Univer 視圖層基於 React 18.3.1 建置。既有 React 16.9+ 與 17 專案可透過提供 `react-dom/client` 相容層接入，但建議在條件允許時升級至 React 18 以上版本以獲得完整支援。
 
-#### 構建工具 alias 配置
+### 在建置工具中設定 `react-dom/client` 別名
 
-在 React 16.9+ & 17 環境中，需要使用建置工具的 alias 功能把 `react-dom/client` 指向一份相容實現。缺少該配置時，部分功能無法正常工作。
+React 16.9+ 與 17 不包含 `react-dom/client` 匯出。請建立一個同時實作 `render` 與 `unmount` 的墊片模組，並透過建置工具的 `alias` 將 `react-dom/client` 指向該檔案：
 
-**Vite 配置示例**
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+**Vite 設定（`vite.config.ts`）**
 
 ```typescript title="vite.config.ts"
+import path from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -100,34 +116,32 @@ export default defineConfig({
 })
 ```
 
-```typescript title="src/client.ts"
-import ReactDOM from 'react-dom'
+**Webpack 設定（`webpack.config.js`）**
 
-export function createRoot(container: HTMLElement) {
-  return {
-    render: (element: JSX.Element) => {
-      ReactDOM.render(element, container)
+```javascript title="webpack.config.js"
+const path = require('node:path')
+
+module.exports = {
+  resolve: {
+    alias: {
+      'react-dom/client': path.resolve(__dirname, './src/client.ts'), // [!code ++]
     },
-  }
+  },
 }
 ```
 
-#### CDN/UMD 場景適配
+### CDN / UMD 場景適配
 
-如果透過 `<script>` 標籤載入 React 和 Univer，請在 React 載入完成後新增以下程式碼。該程式碼補全了 UMD 建置未提供的 `react-dom/client` 匯出：
+若透過 `<script>` 標籤載入 React（低於 18 的版本或 UMD 建置）與 Univer，請在 React 腳本載入完成後加入以下程式碼，補齊包含 `unmount` 的 `ReactDOM.createRoot` 與 `jsxRuntime`：
 
 ```html
 <script>
   /**
-   * With the support for React 19[^1], UMD users may need additional adaptation.
-   *
-   * [^1]: [support for React 19] https://github.com/dream-num/univer/pull/4247
+   * With support for React 19 (https://github.com/dream-num/univer/pull/4247),
+   * UMD setups on React < 18 or UMD React builds need the shims below.
    */
 
-  /**
-   * Fix `Uncaught TypeError: client.createRoot is not a function`
-   * If using UMD React < 18, you might need the following code.
-   */
+  // Fix `Uncaught TypeError: client.createRoot is not a function` on UMD React < 18
   ;(function (global) {
     'use strict'
     if (!global.ReactDOM) {
@@ -140,16 +154,15 @@ export function createRoot(container: HTMLElement) {
           render: (element) => {
             ReactDOM.render(element, container)
           },
+          unmount: () => {
+            ReactDOM.unmountComponentAtNode(container)
+          },
         }
       }
     }
   })(this)
 
-  /**
-   * Fix `Uncaught TypeError: jsxRuntime.jsx is not a function`
-   * If using UMD React, you might need the following code.
-   * Reference: https://unpkg.com/react@18.3.1/cjs/react-jsx-runtime.production.min.js
-   */
+  // Fix `Uncaught TypeError: jsxRuntime.jsx is not a function` on UMD React
   ;(function (global) {
     'use strict'
     if (!global.React) {
@@ -206,60 +219,4 @@ export function createRoot(container: HTMLElement) {
     }
   })(this)
 </script>
-```
-
-### 整合步驟
-
-1. 在 `useEffect` 中初始化 Univer。
-2. 在 `useEffect` 返回的清理函式中銷燬它。
-
-### 示例程式碼
-
-```tsx
-import { UniverDocsCorePreset } from '@univerjs/preset-docs-core'
-
-import UniverPresetDocsCoreZhTW from '@univerjs/preset-docs-core/locales/zh-TW'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { useEffect, useRef } from 'react'
-
-import '@univerjs/preset-docs-core/lib/index.css'
-
-export function App() {
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const host = containerRef.current
-    if (!host) return
-    const container = document.createElement('div')
-    container.style.height = '100%'
-    host.append(container)
-
-    const { univer, univerAPI } = createUniver({
-      locale: LocaleType.ZH_TW,
-      locales: {
-        [LocaleType.ZH_TW]: mergeLocales(
-          UniverPresetDocsCoreZhTW,
-        ),
-      },
-      presets: [
-        UniverDocsCorePreset({
-          container,
-        }),
-      ],
-    })
-
-    univerAPI.createDocument({})
-
-    return () => {
-      queueMicrotask(() => {
-        univer.dispose()
-        container.remove()
-      })
-    }
-  }, [])
-
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
-}
 ```

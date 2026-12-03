@@ -2,12 +2,15 @@
 title: Web Component에 통합하기
 ---
 
-이 페이지는 [설치 및 기본 사용](/guides/bases/getting-started/installation)에서 시작합니다. 아래의 사용자 정의 요소는 명시된 높이로 컨테이너에 Univer베이스를 마운트합니다.
+시작하기 전에 [설치 및 기본 사용법](/guides/bases/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer Bases를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
+
+## 빠른 시작(Light DOM)
 
 ### 통합 단계
 
-1. `connectedCallback`에서 Univer를 초기화합니다.
-2. `disconnectedCallback`에서 Univer를 해제합니다.
+1. `connectedCallback`에서 중복 실행 여부를 확인하고 커스텀 엘리먼트 자신(`this`)에 Univer를 마운트합니다.
+2. `disconnectedCallback`에서 `dispose()`를 호출하고 참조를 비웁니다.
+3. HMR 재실행 시 오류가 나지 않도록 `customElements.get`으로 확인한 뒤 `customElements.define`을 호출합니다.
 
 ### 플러그인 설정 [#plugin-configuration]
 
@@ -15,28 +18,21 @@ title: Web Component에 통합하기
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 편집기를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 클라이언트 라이선스 파일의 내용입니다. |
+| `container` | `string \| HTMLElement` |  | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
 ### 예제 코드
 
 ```typescript
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
-import BasesUIkoKR from '@univerjs-pro/bases-ui/locale/ko-KR'
-import BaseskoKR from '@univerjs-pro/bases/locale/ko-KR'
+import BasesUIKoKR from '@univerjs-pro/bases-ui/locale/ko-KR'
+import BasesKoKR from '@univerjs-pro/bases/locale/ko-KR'
 import { UniverProFormulaEnginePlugin } from '@univerjs-pro/engine-formula'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignkoKR from '@univerjs/design/locale/ko-KR'
+import DesignKoKR from '@univerjs/design/locale/ko-KR'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIkoKR from '@univerjs/ui/locale/ko-KR'
+import UIKoKR from '@univerjs/ui/locale/ko-KR'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -46,31 +42,29 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.KO_KR,
       locales: {
         [LocaleType.KO_KR]: mergeLocales(
-          DesignkoKR,
-          UIkoKR,
-          BaseskoKR,
-          BasesUIkoKR,
+          DesignKoKR,
+          UIKoKR,
+          BasesKoKR,
+          BasesUIKoKR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
-
     univer.registerPlugin(UniverProFormulaEnginePlugin)
     univer.registerPlugin(UniverBasesPlugin)
     univer.registerPlugin(UniverBasesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BASE, {})
+
     this.univer = univer
   }
 
@@ -80,9 +74,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-bases-editor', UniverEditorElement)
+if (!customElements.get('univer-bases-editor')) {
+  customElements.define('univer-bases-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-bases-editor style="display: block; height: 600px"></univer-bases-editor>
 ```
+
+### 호스트 요소 크기 및 생명주기 참고 사항
+
+- **`display: block`과 명시적 높이를 함께 설정**: 커스텀 엘리먼트의 브라우저 기본값은 `display: inline`이므로 `height: 600px`만 주면 적용되지 않아 높이가 `0`이 됩니다. 호스트 요소에 반드시 `display: block`(또는 `flex` / `grid`)을 함께 지정하세요.
+- **두 가지 가드가 필요한 이유**: DOM 트리에서 요소를 이동하면 `connectedCallback`이 다시 호출되므로 `if (this.univer) return`으로 중복 생성을 방지합니다. `customElements.get(...)`은 개발 환경의 HMR 중 중복 등록 예외를 막아줍니다.
+
+## Shadow DOM과 스타일 격리
+
+위 예제는 Light DOM(`const container = this`)에 마운트합니다. Univer 스타일시트가 전역 문서를 기준으로 작성되어 있고, 드롭다운·컨텍스트 메뉴·대화상자 같은 플로팅 레이어가 기본적으로 `document.body` 아래에 마운트되기 때문입니다.
+
+스타일 격리를 위해 Shadow DOM(`attachShadow({ mode: 'open' })`)을 꼭 사용해야 한다면 다음 두 가지를 함께 처리하세요:
+
+1. **Shadow Root 내부에 스타일 주입**: 전역 CSS는 Shadow Tree 내부로 전달되지 않습니다. 번들러의 인라인 문자열 임포트(예: Vite의 `?inline`)로 CSS를 가져와 `shadowRoot.adoptedStyleSheets`에 연결하세요.
+2. **전역 문서에도 기본 UI 스타일 유지**: `document.body`로 포털 렌더링되는 대화상자와 메뉴는 Shadow Root 바깥에 위치하므로, 전역 문서에도 Univer 스타일을 함께 로드해야 스타일이 깨지지 않습니다.

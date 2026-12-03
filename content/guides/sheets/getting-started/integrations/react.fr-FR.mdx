@@ -3,35 +3,33 @@ title: Intégrer dans React
 ---
 
 <Callout>
-  Pour utiliser les composants React comme composants personnalisés dans l'éditeur, consultez [composants personnalisés](/guides/sheets/ui/components#react).
+  Pour afficher des composants React dans les barres latérales ou boîtes de dialogue d'Univer, consultez [composants personnalisés](/guides/sheets/ui/components#react).
 </Callout>
 
-Avant d'intégrer Univer dans un projet React, lisez [l'installation et l'utilisation de base](/guides/sheets/getting-started/installation) et assurez-vous de comprendre les composants React ainsi que les crochets du cycle de vie.
+Avant d'intégrer Univer Sheets, lisez [installation et utilisation de base](/guides/sheets/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-## Intégrer Web SDK à React 18 et 19
+## React 18 et 19
 
-### Étapes d’intégration
+### Étapes d'intégration
 
-1. Initialisez Univer dans `useEffect`.
-2. Jetez Univer dans la fonction de nettoyage retournée par `useEffect`.
+1. Créez un `div` enfant dédié dans `useEffect` et montez Univer à l'intérieur.
+2. Différez `univer.dispose()` et la suppression du conteneur enfant via `queueMicrotask` dans la fonction de nettoyage.
 
-### Configuration des préréglages [#preset-configuration]
+### Configuration du preset [#preset-configuration]
 
 `UniverSheetsCorePreset`
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | Élément DOM de montage de l’éditeur ou son identifiant. |
+| `container` | `string \| HTMLElement` | `'app'` | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
 ### Exemple
 
-Chaque montage utilise son propre conteneur enfant. Le nettoyage reporte l'élimination à une microtâche, par laquelle React a terminé son propre nettoyage, de sorte que les racines imbriquées React ne sont jamais démontées synchronement lors d'un commit React.
-
 ```tsx
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 import { useEffect, useRef } from 'react'
+import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
+import UniverPresetSheetsCoreFrFR from '@univerjs/preset-sheets-core/locales/fr-FR'
+import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
 
@@ -46,10 +44,10 @@ export function App() {
     host.append(container)
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.FR_FR,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.FR_FR]: mergeLocales(
+          UniverPresetSheetsCoreFrFR,
         ),
       },
       presets: [
@@ -69,27 +67,45 @@ export function App() {
     }
   }, [])
 
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
+  return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
 
-## Intégrer Web SDK à React 16.9+ et 17
+### Pourquoi utiliser un sous-conteneur et un nettoyage en micro-tâche
 
-### Remarques préalables à l’intégration
+- **Compatibilité avec la double exécution de `<StrictMode>`** : en développement, `<StrictMode>` dans React 18 et 19 monte, démonte puis remonte les effets. Créer un `div` enfant distinct à chaque exécution isole les deux cycles afin que le nettoyage différé n'affecte jamais l'instance remontée.
+- **Éviter le démontage synchrone d'une racine React imbriquée** : Univer monte sa propre racine React interne. Appeler `univer.dispose()` de façon synchrone pendant la phase de commit de React déclenche un avertissement ; `queueMicrotask` attend la fin du commit en cours.
 
-#### Compatibilité
+## Compatibilité avec React 16.9+ et 17 [#react-16-17]
 
-Le calque de vue de Univer est construit sur React 18.3.1. Les projets React 16,9+ et 17 bénéficient d'une compatibilité minimale et les anciennes versions React ne seront pas prises en charge indéfiniment.
+La couche vue d'Univer est compilée sur React 18.3.1. Les projets existants sous React 16.9+ et 17 peuvent exécuter Univer grâce à un adaptateur `react-dom/client`, bien qu'une mise à niveau vers React 18+ reste recommandée à terme.
 
-#### Configuration des alias de l’outil de build
+### Configurer un alias `react-dom/client` dans le bundler
 
-Sur React 16.9+ et 17, utilisez la fonction alias de votre outil de construction pour fournir l'exportation `react-dom/client`. Sans elle, certaines fonctionnalités ne fonctionnent pas.
+React 16.9+ et 17 ne fournissent pas `react-dom/client`. Créez un module exposant à la fois `render` et `unmount`, puis redirigez `react-dom/client` vers ce fichier via un `alias` :
 
-**Exemple de configuration Vite**
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+**Vite (`vite.config.ts`)**
 
 ```typescript title="vite.config.ts"
+import path from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -100,34 +116,32 @@ export default defineConfig({
 })
 ```
 
-```typescript title="src/client.ts"
-import ReactDOM from 'react-dom'
+**Webpack (`webpack.config.js`)**
 
-export function createRoot(container: HTMLElement) {
-  return {
-    render: (element: JSX.Element) => {
-      ReactDOM.render(element, container)
+```javascript title="webpack.config.js"
+const path = require('node:path')
+
+module.exports = {
+  resolve: {
+    alias: {
+      'react-dom/client': path.resolve(__dirname, './src/client.ts'), // [!code ++]
     },
-  }
+  },
 }
 ```
 
-#### Adaptation aux environnements CDN/UMD
+### Adapter les builds CDN / UMD
 
-Si vous chargez Univer et React avec les étiquettes `<script>`, ajoutez le code suivant après les charges React. Le code fournit l'exportation `react-dom/client`:
+Si vous chargez React (version 16.9 / 17 ou build UMD) et Univer avec des balises `<script>`, ajoutez le script suivant juste après React afin de fournir `ReactDOM.createRoot` (avec `unmount`) ainsi que `jsxRuntime` :
 
 ```html
 <script>
   /**
-   * With the support for React 19[^1], UMD users may need additional adaptation.
-   *
-   * [^1]: [support for React 19] https://github.com/dream-num/univer/pull/4247
+   * With support for React 19 (https://github.com/dream-num/univer/pull/4247),
+   * UMD setups on React < 18 or UMD React builds need the shims below.
    */
 
-  /**
-   * Fix `Uncaught TypeError: client.createRoot is not a function`
-   * If using UMD React < 18, you might need the following code.
-   */
+  // Fix `Uncaught TypeError: client.createRoot is not a function` on UMD React < 18
   ;(function (global) {
     'use strict'
     if (!global.ReactDOM) {
@@ -140,16 +154,15 @@ Si vous chargez Univer et React avec les étiquettes `<script>`, ajoutez le code
           render: (element) => {
             ReactDOM.render(element, container)
           },
+          unmount: () => {
+            ReactDOM.unmountComponentAtNode(container)
+          },
         }
       }
     }
   })(this)
 
-  /**
-   * Fix `Uncaught TypeError: jsxRuntime.jsx is not a function`
-   * If using UMD React, you might need the following code.
-   * Reference: https://unpkg.com/react@18.3.1/cjs/react-jsx-runtime.production.min.js
-   */
+  // Fix `Uncaught TypeError: jsxRuntime.jsx is not a function` on UMD React
   ;(function (global) {
     'use strict'
     if (!global.React) {
@@ -206,60 +219,4 @@ Si vous chargez Univer et React avec les étiquettes `<script>`, ajoutez le code
     }
   })(this)
 </script>
-```
-
-### Étapes d’intégration
-
-1. Initialisez Univer dans `useEffect`.
-2. Jetez Univer dans la fonction de nettoyage retournée par `useEffect`.
-
-### Exemple
-
-```tsx
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
-import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { useEffect, useRef } from 'react'
-
-import '@univerjs/preset-sheets-core/lib/index.css'
-
-export function App() {
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const host = containerRef.current
-    if (!host) return
-    const container = document.createElement('div')
-    container.style.height = '100%'
-    host.append(container)
-
-    const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
-      locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
-        ),
-      },
-      presets: [
-        UniverSheetsCorePreset({
-          container,
-        }),
-      ],
-    })
-
-    univerAPI.createWorkbook({})
-
-    return () => {
-      queueMicrotask(() => {
-        univer.dispose()
-        container.remove()
-      })
-    }
-  }, [])
-
-  return (
-    <div ref={containerRef} style={{ height: 600 }} />
-  )
-}
 ```

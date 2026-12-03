@@ -2,12 +2,15 @@
 title: Integrar en Web Component
 ---
 
-Leer [instalación y uso básico](/guides/pdfs/getting-started/installation) primero. El elemento personalizado debajo monta Univer Pdfs en un componente Web, dentro de un contenedor cuya altura se establece explícitamente.
+Antes de integrar Univer PDFs, revisa [instalación y uso básico](/guides/pdfs/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
+
+## Inicio rápido (Light DOM)
 
 ### Pasos de integración
 
-1. Cree la instancia Univer en `connectedCallback`.
-2. Difusión de la instancia en `disconnectedCallback`.
+1. Comprueba en `connectedCallback` si ya existe una instancia y monta Univer directamente sobre el propio elemento personalizado (`this`).
+2. Llama a `dispose()` en `disconnectedCallback` y limpia la referencia.
+3. Protege `customElements.define` con `customElements.get` para evitar errores al recargar módulos en caliente (HMR).
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -15,26 +18,19 @@ Leer [instalación y uso básico](/guides/pdfs/getting-started/installation) pri
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
+### Ejemplo
 
 ```typescript
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIesES from '@univerjs-pro/pdfs-ui/locale/es-ES'
+import PdfsUIEsES from '@univerjs-pro/pdfs-ui/locale/es-ES'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignesES from '@univerjs/design/locale/es-ES'
+import DesignEsES from '@univerjs/design/locale/es-ES'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIesES from '@univerjs/ui/locale/es-ES'
+import UIEsES from '@univerjs/ui/locale/es-ES'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -46,28 +42,27 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          PdfsUIesES,
+          DesignEsES,
+          UIEsES,
+          PdfsUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
 
     const univerAPI = FUniver.newAPI(univer)
     univerAPI.createPdf({ name: 'Untitled PDF' })
+
     this.univer = univer
   }
 
@@ -77,9 +72,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-pdfs-editor', UniverEditorElement)
+if (!customElements.get('univer-pdfs-editor')) {
+  customElements.define('univer-pdfs-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-pdfs-editor style="display: block; height: 600px"></univer-pdfs-editor>
 ```
+
+### Dimensiones del host y ciclo de vida
+
+- **Definir `display: block` junto con `height`**: los elementos personalizados usan `display: inline` de forma predeterminada en el navegador, donde `height: 600px` no surte efecto y el editor colapsa a `0px`. Define siempre `display: block` (o `flex` / `grid`) en el elemento host.
+- **Por qué importan ambas guardas**: mover un elemento personalizado dentro del DOM vuelve a disparar `connectedCallback` — comprobar `if (this.univer) return` evita crear una segunda instancia. Comprobar `customElements.get(...)` evita excepciones `DOMException` durante HMR.
+
+## Shadow DOM y aislamiento de estilos
+
+El ejemplo anterior monta el editor en Light DOM (`const container = this`) porque las hojas de estilo de Univer apuntan al documento global y las capas flotantes (menús desplegables, menús contextuales, diálogos y tooltips) se montan bajo `document.body` de forma predeterminada.
+
+Si tu arquitectura exige Shadow DOM (`attachShadow({ mode: 'open' })`), contempla dos fronteras de estilos:
+
+1. **Inyectar los estilos en el Shadow Root**: el CSS global no atraviesa hacia un Shadow Tree. Importa el CSS como cadena en línea mediante tu empaquetador (por ejemplo `?inline` en Vite) y asígnalo a `shadowRoot.adoptedStyleSheets`.
+2. **Mantener los estilos base de UI en el documento**: dado que los diálogos y menús flotantes montados en `document.body` quedan fuera del Shadow Root, carga también la hoja de estilo de Univer a nivel de documento.

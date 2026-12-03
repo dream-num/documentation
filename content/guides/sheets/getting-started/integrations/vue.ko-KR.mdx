@@ -3,21 +3,17 @@ title: Vue에 통합하기
 ---
 
 <Callout>
-  편집기에서 사용자 정의 구성 요소로 Vue 구성 요소를 사용하려면 [사용자 정의 구성](/guides/sheets/ui/components#vue)를 참조하십시오.
+  Vue 컴포넌트를 Univer 사이드바나 대화상자 내부에 렌더링하려면 [사용자 정의 컴포넌트](/guides/sheets/ui/components#vue)를 참고하세요.
 </Callout>
 
-Univer를 Vue 프로젝트로 통합하기 전에 [설치 및 기본 사용](/guides/sheets/getting-started/installation)을 읽고 Vue 구성 요소 및 수명주기 후크와 익숙해졌습니다.
+시작하기 전에 [설치 및 기본 사용법](/guides/sheets/getting-started/installation)을 먼저 읽어보세요. 아래 예제는 명시적인 높이를 가진 컨테이너에 Univer Sheets를 마운트하고 호스트가 언마운트될 때 안전하게 정리하는 방법을 보여줍니다.
 
 ## Vue 3.x
 
-### 통합 전 참고 사항
-
-- Univer 또는 FUniver 인스턴스를 프록시하지 마십시오. Proxies는 예측 가능한 오류 또는 성능 문제를 일으킬 수 있습니다.
-
 ### 통합 단계
 
-1. `onMounted`에 Univer를 초기화합니다.
-2. `onBeforeUnmount`에서 Univer의 처리.
+1. 일반 변수에 인스턴스를 보관하고 `onMounted`에서 Univer를 초기화합니다.
+2. `onBeforeUnmount`에서 `dispose()`를 호출하고 변수를 `null`로 초기화합니다.
 
 ### 프리셋 설정 [#preset-configuration]
 
@@ -25,34 +21,37 @@ Univer를 Vue 프로젝트로 통합하기 전에 [설치 및 기본 사용](/gu
 
 | <span data-config-options="">옵션</span> | 유형 | 기본값 | 동작 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 편집기를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
+| `container` | `string \| HTMLElement` | `'app'` | 에디터를 마운트할 DOM 요소 또는 해당 요소의 ID입니다. |
 
-### 예제
+### 예제 코드
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
+import UniverPresetSheetsCoreKoKR from '@univerjs/preset-sheets-core/locales/ko-KR'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
-    locale: LocaleType.EN_US,
+    locale: LocaleType.KO_KR,
     locales: {
-      [LocaleType.EN_US]: mergeLocales(
-        UniverPresetSheetsCoreEnUS,
+      [LocaleType.KO_KR]: mergeLocales(
+        UniverPresetSheetsCoreKoKR,
       ),
     },
     presets: [
       UniverSheetsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -69,40 +68,47 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
+### 반응성, 스타일 및 SSR 주의 사항
+
+- **`ref()`나 `reactive()`로 인스턴스를 감싸지 마세요**: Vue 3의 깊은 `Proxy` 추적은 `Univer`와 `FUniver` 내부의 의존성 주입 컨테이너와 스트림을 가로채 런타임 오류나 성능 저하를 일으킵니다. 일반 `let` 변수를 사용하거나, 참조 반응성이 꼭 필요하면 `shallowRef()` 또는 `markRaw()`를 사용하세요.
+- **`<style scoped>` 범위 제한**: 컴포넌트의 `scoped` 스타일은 Univer가 동적으로 생성한 내부 DOM이나 `document.body`에 포털로 렌더링되는 메뉴·대화상자에는 적용되지 않습니다. 스타일 재정의는 전역 CSS나 `:deep()`를 사용하세요.
+- **Nuxt 및 Vue SSR**: Nuxt 3 같은 SSR 환경에서는 에디터 컴포넌트를 `<ClientOnly>`로 감싸거나(`*.client.vue` 사용) `onMounted` 내부에서 동적 `import()`를 사용해 서버 실행을 피하세요.
+
 ## Vue 2.x [#vue-2x]
 
-이 절은 기존 Vue 2 애플리케이션을 대상으로 합니다. 예제는 Vue **2.7.16**, Vite **6.3.6**, `@vitejs/plugin-vue2` **2.3.3**을 사용합니다. 새 프로젝트는 Vue 3으로 시작하세요.
+기존 Vue 2 애플리케이션을 위한 안내입니다(Vue **2.7.16**, Vite **6.3.6**, `@vitejs/plugin-vue2` **2.3.3** 기준 검증 완료. 새 프로젝트는 Vue 3로 시작하세요). 바로 실행해 보려면 [최소 Vue 2 스타터](/assets/examples/vue2/univer-vue2-starter.zip)를 내려받아 `npm install && npm run dev`를 실행하세요.
 
-빈 프로젝트에서 예제를 시도하려면 [시작자](/assets/examples/vue2/univer-vue2-starter.zip)를 다운로드하고 추출하고 `npm install` 및 `npm run dev`을 실행하고 터미널에서 인쇄 된 URL을 엽니 다. 스타터 인터페이스는 영어로되어 있습니다. 이미 Vue 2 프로젝트를 가지고 있다면 아래 단계를 따르십시오.
+### 일치하는 의존성 설치
 
-### 의존성 버전 맞추기
+Univer 패키지와 함께 React 18 및 RxJS 피어 의존성을 명시적으로 설치합니다(`pnpm`이나 `yarn` 사용 시 특히 중요):
 
 ```bash
 npm install @univerjs/presets @univerjs/preset-sheets-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### 페이지에 컴포넌트 추가
+### Options API에서 마운트
 
-Univer 인스턴스를 유지하고 민감하는 `data`에서 객체를 Facade. `mounted`의 편집기를 생성하면 컨테이너가 존재하고 `univer.dispose()`를 `beforeDestroy`로 호출합니다. Facade를 통해 동일한 인스턴스를 해제하지 마십시오.
+`univerInstance`를 반응형 `data()`에 넣지 마세요(내부 필드까지 반응형 감시 대상이 됩니다). `mounted()`에서 `this`에 직접 할당하고 `beforeDestroy()`에서 정리합니다:
 
 ```vue
 <script>
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
+import UniverPresetSheetsCoreKoKR from '@univerjs/preset-sheets-core/locales/ko-KR'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
 export default {
   mounted() {
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.KO_KR,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.KO_KR]: mergeLocales(
+          UniverPresetSheetsCoreKoKR,
         ),
       },
       presets: [
@@ -112,20 +118,18 @@ export default {
       ],
     })
 
-    this.univerInstance = univer
-    this.univerAPI = univerAPI
-
     const workbook = univerAPI.createWorkbook({})
     workbook.getActiveSheet().getRange('A1:D3').setValues([
       ['Item', 'Quantity', 'Unit price', 'Total'],
       ['Notebook', 3, 12, '=B2*C2'],
       ['Pen', 5, 2, '=B3*C3'],
     ])
+
+    this.univerInstance = univer
   },
   beforeDestroy() {
     this.univerInstance?.dispose()
     this.univerInstance = null
-    this.univerAPI = null
   },
 }
 </script>
@@ -135,20 +139,36 @@ export default {
 </template>
 ```
 
-### 실행 결과 확인
+마운트 후 `D2` 셀 합계는 **36**으로 계산되며, `B2`를 **3**에서 **4**로 바꾸면 **48**로 갱신됩니다.
 
-첫 번째 행의 총은 **36**입니다. **3**에서 **4**로 양을 변경하고 총 **48**가됩니다. 그런 다음 정리 작업을 확인하기 위해 구성 요소를 제거하고 다시 마운트합니다.
+### 문제 해결
 
-### 초기화에 실패하는 경우
-
-`setConfig` 오류가 발생하면 시작자와 설정 비교하고 아래 명령으로 의존성 트리를 검사합니다. Univer 패키지의 일치 세트를 유지하고 호환 React / ReactDOM 쌍을 호환하십시오. 혼자 스택 추적은 Vue 2가 지원되지 않습니다.
+**초기화 중 `setConfig` 또는 DI 오류가 발생할 때**: 아래 명령으로 의존성 트리를 확인하여 모든 `@univerjs/*` 패키지 버전이 일치하고 `react` / `react-dom`이 중복 설치되지 않았는지 점검하세요:
 
 ```bash
 npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-sheets-core react react-dom
 ```
 
-편집기 영역만 공백이면 컨테이너가 높이가 있고 사전 설정 CSS가 가져올 수 있다는 것을 확인하십시오. Univer 인스턴스를 구성 요소에 맞게 완벽하게 반응하지 마십시오.
+**개발 환경에서 `ResizeObserver loop limit exceeded` 경고가 표시될 때**: 일부 Vue 2 개발 서버 오버레이가 크기 조절 시 발생하는 무해한 `ResizeObserver` 알림을 오류로 표시할 수 있습니다. 개발 환경에서 디바운스를 적용해 경고를 억제할 수 있습니다:
 
-### Webpack 4 / Vue CLI 3–4
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
 
-Starter는 Vite 및 패키지 수출을 사용하므로 성공적인 빌드는 Webpack 4를 확인하지 않습니다. 레거시 빌드가 Facade 또는 Locale 수출을 해결할 수 없다면 빌드 도구를 업그레이드하십시오. 별표의 일부를 복사하면 누락되거나 중복 모듈을 숨길 수 있습니다.
+**Webpack 4 / Vue CLI 3–4**: Univer 패키지는 `/facade`, `/locales/*` 같은 서브패스 해석에 `package.json`의 `exports` 필드를 사용합니다. Webpack 4는 `exports`를 지원하지 않으므로 수동 `alias`를 덧대기보다 Vite나 Webpack 5로 업그레이드하는 것을 권장합니다.

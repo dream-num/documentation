@@ -2,12 +2,14 @@
 title: Vue に統合する
 ---
 
-[インストールと基本的な使い方](/guides/boards/getting-started/installation)を最初に読みます。このVueの例は、Univerボードを明示的に設定された高さのコンテナにマウントします。
+導入の前に[インストールと基本的な使い方](/guides/boards/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Boards をマウントし、アンマウント時に破棄する手順を示します。
+
+## Vue 3.x
 
 ### 統合手順
 
-1. `onMounted` で Univer を初期化します。
-2. `onBeforeUnmount` で Univer を破棄します。
+1. インスタンスは通常の変数に保持し、`onMounted` 内で Univer を初期化します。
+2. `onBeforeUnmount` 内で `dispose()` を呼び出し、変数を `null` に戻します。
 
 ### プラグイン設定 [#plugin-configuration]
 
@@ -15,36 +17,29 @@ title: Vue に統合する
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` |  | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | クライアント用ライセンスファイルの内容。 |
-
-### 事例紹介
+### サンプルコード
 
 ```vue
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIjaJP from '@univerjs-pro/boards-ui/locale/ja-JP'
+import BoardsUIJaJP from '@univerjs-pro/boards-ui/locale/ja-JP'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIjaJP from '@univerjs-pro/ink-ui/locale/ja-JP'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIJaJP from '@univerjs-pro/ink-ui/locale/ja-JP'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignjaJP from '@univerjs/design/locale/ja-JP'
+import DesignJaJP from '@univerjs/design/locale/ja-JP'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIjaJP from '@univerjs/docs-ui/locale/ja-JP'
+import DocsUIJaJP from '@univerjs/docs-ui/locale/ja-JP'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIjaJP from '@univerjs/drawing-ui/locale/ja-JP'
+import DrawingUIJaJP from '@univerjs/drawing-ui/locale/ja-JP'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIjaJP from '@univerjs/ui/locale/ja-JP'
+import UIJaJP from '@univerjs/ui/locale/ja-JP'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -54,7 +49,7 @@ import '@univerjs-pro/ink-ui/lib/index.css'
 import '@univerjs-pro/boards-ui/lib/index.css'
 
 const containerRef = ref<HTMLDivElement | null>(null)
-let univerInstance: Univer | undefined
+let univerInstance: Univer | null = null
 
 onMounted(() => {
   const container = containerRef.value
@@ -64,19 +59,16 @@ onMounted(() => {
     locale: LocaleType.JA_JP,
     locales: {
       [LocaleType.JA_JP]: mergeLocales(
-        DesignjaJP,
-        UIjaJP,
-        DocsUIjaJP,
-        DrawingUIjaJP,
-        InkUIjaJP,
-        BoardsUIjaJP,
+        DesignJaJP,
+        UIJaJP,
+        DocsUIJaJP,
+        DrawingUIJaJP,
+        InkUIJaJP,
+        BoardsUIJaJP,
       ),
     },
   })
 
-  univer.registerPlugin(UniverLicensePlugin, {
-    license: 'your license.txt',
-  })
   univer.registerPlugin(UniverRenderEnginePlugin)
   univer.registerPlugin(UniverUIPlugin, { container })
   univer.registerPlugin(UniverDocsPlugin)
@@ -88,13 +80,31 @@ onMounted(() => {
   univer.registerPlugin(UniverBoardsUIPlugin)
 
   univer.createUnit(UniverInstanceType.UNIVER_BOARD, {})
+
   univerInstance = univer
 })
 
-onBeforeUnmount(() => univerInstance?.dispose())
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
 </script>
 
 <template>
   <div ref="containerRef" style="height: 600px" />
 </template>
 ```
+
+### リアクティブ・スタイル・SSR の注意点
+
+- **`ref()` や `reactive()` でインスタンスを包まない**: Vue 3 の深い `Proxy` は `Univer` や `FUniver` 内部の DI コンテナやストリームに干渉し、予期しないエラーや速度低下を引き起こします。通常の `let` 変数を使うか、参照自体をリアクティブにしたい場合は `shallowRef()` または `markRaw()` を使用してください。
+- **`<style scoped>` の適用範囲**: コンポーネントの `scoped` スタイルは Univer が動的に生成する内部 DOM や `document.body` 直下に描画されるメニュー・ダイアログには適用されません。スタイル調整にはグローバル CSS または `:deep()` を使用してください。
+- **Nuxt と Vue SSR**: Nuxt 3 などの SSR 環境では、エディタコンポーネントを `<ClientOnly>` で囲む（または `*.client.vue` とする）か、`onMounted` 内で動的 `import()` を行ってサーバー実行を避けてください。
+
+## Vue 2.x [#vue-2x]
+
+Vite と `@vitejs/plugin-vue2` を使用した既存の Vue 2.7 アプリケーション向けの手順です（新規プロジェクトでは Vue 3 を使用してください）。
+
+- **依存関係の統一**: すべての Univer パッケージのバージョンを揃え、`react@18.3.1`、`react-dom@18.3.1`、`rxjs@7.8.2` を明示的にインストールします。起動時に `setConfig` や DI エラーが出る場合は `npm ls` で重複を確認してください。
+- **Options API のライフサイクル**: 上記と同じ初期化処理を `mounted()` 内で `this.$refs.container` に対して実行し、`data()` ではなく `this.univerInstance` に直接保持して、`beforeDestroy()` で `dispose()` を呼びます。
+- **ビルドツールと開発オーバーレイ**: Univer は `package.json` の `exports` を使用するため、Webpack 4 / Vue CLI 3–4 ではなく Vite（`@vitejs/plugin-vue2`）または Webpack 5 を使用してください。開発時の `ResizeObserver loop limit exceeded` 通知は無害であり、必要に応じてデバウンスで抑制できます。

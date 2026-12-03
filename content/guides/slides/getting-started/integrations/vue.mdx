@@ -2,12 +2,18 @@
 title: Integrate in Vue
 ---
 
-Read [installation and basic usage](/guides/slides/getting-started/installation) first. The example below mounts Univer Slides in a Vue component and sets an explicit height on the container.
+<Callout>
+  To render Vue components inside Univer sidebars, dialogs, or popups, see [custom components](/guides/slides/ui/components#vue).
+</Callout>
+
+Before integrating Univer Slides, read [installation and basic usage](/guides/slides/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
+
+## Vue 3.x
 
 ### Integration steps
 
-1. Initialize Univer in `onMounted`.
-2. Dispose of the instance in `onBeforeUnmount`.
+1. Hold the instance in a plain variable and initialize Univer inside `onMounted`.
+2. Call `dispose()` inside `onBeforeUnmount` and reset the variable.
 
 ### Plugin configuration [#plugin-configuration]
 
@@ -15,33 +21,26 @@ Read [installation and basic usage](/guides/slides/getting-started/installation)
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Mount element or its DOM ID. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Client license file contents. |
+| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
 ```vue
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
 import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-import SlidesUIenUS from '@univerjs-pro/slides-ui/locale/en-US'
-import SlidesenUS from '@univerjs-pro/slides/locale/en-US'
+import SlidesUIEnUS from '@univerjs-pro/slides-ui/locale/en-US'
+import SlidesEnUS from '@univerjs-pro/slides/locale/en-US'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignenUS from '@univerjs/design/locale/en-US'
+import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIenUS from '@univerjs/docs-ui/locale/en-US'
+import DocsUIEnUS from '@univerjs/docs-ui/locale/en-US'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIenUS from '@univerjs/ui/locale/en-US'
+import UIEnUS from '@univerjs/ui/locale/en-US'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -49,7 +48,7 @@ import '@univerjs/docs-ui/lib/index.css'
 import '@univerjs-pro/slides-ui/lib/index.css'
 
 const containerRef = ref<HTMLDivElement | null>(null)
-let univerInstance: Univer | undefined
+let univerInstance: Univer | null = null
 
 onMounted(() => {
   const container = containerRef.value
@@ -59,39 +58,49 @@ onMounted(() => {
     locale: LocaleType.EN_US,
     locales: {
       [LocaleType.EN_US]: mergeLocales(
-        DesignenUS,
-        UIenUS,
-        DocsUIenUS,
-        SlidesenUS,
-        SlidesUIenUS,
+        DesignEnUS,
+        UIEnUS,
+        DocsUIEnUS,
+        SlidesEnUS,
+        SlidesUIEnUS,
       ),
     },
   })
 
-  univer.registerPlugin(UniverLicensePlugin, {
-    license: 'your license.txt',
-  })
   univer.registerPlugin(UniverRenderEnginePlugin)
-  univer.registerPlugin(UniverUIPlugin, {
-    container,
-  })
-
+  univer.registerPlugin(UniverUIPlugin, { container })
   univer.registerPlugin(UniverDocsPlugin)
   univer.registerPlugin(UniverDocsUIPlugin)
   univer.registerPlugin(UniverDrawingPlugin)
-
-
   univer.registerPlugin(UniverSlidesPlugin)
   univer.registerPlugin(UniverSlidesUIPlugin)
 
   univer.createUnit(UniverInstanceType.UNIVER_SLIDE, {})
+
   univerInstance = univer
 })
 
-onBeforeUnmount(() => univerInstance?.dispose())
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
 </script>
 
 <template>
   <div ref="containerRef" style="height: 600px" />
 </template>
 ```
+
+### Reactivity, styling, and SSR notes
+
+- **Never wrap Univer in `ref()` or `reactive()`**: Vue 3's deep `Proxy` instrumentation intercepts internal dependency injection tokens and observables on `Univer` and `FUniver`, causing runtime errors or severe lag. Keep instances in plain `let` variables as shown above, or use `shallowRef()` / `markRaw()` if reactivity on the reference itself is required.
+- **`<style scoped>` boundaries**: Scoped component styles do not apply to Univer's dynamically created DOM or to popups, menus, and dialogs portaled to `document.body`. Put custom overrides in a global stylesheet or target descendants with `:deep()`.
+- **Nuxt and Vue SSR**: In Nuxt 3 or custom Vue SSR apps, wrap the editor component in `<ClientOnly>` (or name it `*.client.vue`), or dynamically `import()` Univer packages inside `onMounted` so server rendering never evaluates browser globals.
+
+## Vue 2.x [#vue-2x]
+
+This section covers existing Vue 2.7 applications bundled with Vite and `@vitejs/plugin-vue2` (start new projects on Vue 3).
+
+- **Dependencies**: Install matching Univer package versions together with `react@18.3.1`, `react-dom@18.3.1`, and `rxjs@7.8.2` (use `npm ls` to verify a single copy of `react` / `react-dom` if startup throws `setConfig` or DI errors).
+- **Options API lifecycle**: Reuse the same initialization logic inside `mounted()` with `this.$refs.container`, assign the instance directly on `this.univerInstance` (never inside reactive `data()`), and call `this.univerInstance?.dispose()` in `beforeDestroy()`.
+- **Build tool & dev overlay**: Univer packages rely on `package.json` `exports` (use Vite with `@vitejs/plugin-vue2` or Webpack 5 rather than Webpack 4 / Vue CLI 3–4). Benign `ResizeObserver loop limit exceeded` dev-server overlays can be safely ignored or debounced.

@@ -2,14 +2,16 @@
 title: Integrar en Astro
 ---
 
-Comience con [instalación y uso básico](/guides/pdfs/getting-started/installation). El ejemplo a continuación utiliza Astro para montar Pdfs Univer en un contenedor con una altura explícita.
+Antes de integrar Univer PDFs, revisa [instalación y uso básico](/guides/pdfs/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
 
-Utilizar un elemento llano `<script>` para inicializar el editor directamente en el navegador. Iniciar sobre la primera carga y de nuevo en `astro:page-load`. Con ClientRouter, deseche la instancia antes de `astro:before-swap`. Mantenga las importaciones del editor fuera del frontmatter Astro. Ver [Eventos de navegación Astro](https://docs.astro.build/en/reference/modules/astro-transitions/).
+Mantén las importaciones de Univer fuera del frontmatter de Astro (`---`), que se ejecuta en compilación o servidor. En páginas Astro estándar, inicializa el editor dentro de una etiqueta `<script>` en el navegador; si lo envuelves en una isla de React o Vue, móntalo con `client:only`.
+
+## Integrar con un `<script>` cliente
 
 ### Pasos de integración
 
-1. Cree la instancia Univer en `mount()` / `astro:page-load`.
-2. Difusión de la instancia en `astro:before-swap`.
+1. Monta Univer en la carga inicial y en el evento `astro:page-load`.
+2. Libera la instancia activa en `astro:before-swap` antes de cambiar de página.
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -19,27 +21,20 @@ Utilizar un elemento llano `<script>` para inicializar el editor directamente en
 | --- | --- | --- | --- |
 | `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
+### Ejemplo
 
 ```astro title="src/pages/index.astro"
 <div id="univer-pdfs" style="height: 600px"></div>
 
 <script>
-  import { UniverLicensePlugin } from '@univerjs-pro/license'
   import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
   import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-  import PdfsUIesES from '@univerjs-pro/pdfs-ui/locale/es-ES'
+  import PdfsUIEsES from '@univerjs-pro/pdfs-ui/locale/es-ES'
   import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
   import { FUniver } from '@univerjs/core/facade'
-  import DesignesES from '@univerjs/design/locale/es-ES'
+  import DesignEsES from '@univerjs/design/locale/es-ES'
   import { UniverUIPlugin } from '@univerjs/ui'
-  import UIesES from '@univerjs/ui/locale/es-ES'
+  import UIEsES from '@univerjs/ui/locale/es-ES'
 
   import '@univerjs/design/lib/index.css'
   import '@univerjs/ui/lib/index.css'
@@ -57,22 +52,20 @@ Utilizar un elemento llano `<script>` para inicializar el editor directamente en
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          PdfsUIesES,
+          DesignEsES,
+          UIEsES,
+          PdfsUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
 
     const univerAPI = FUniver.newAPI(univer)
     univerAPI.createPdf({ name: 'Untitled PDF' })
+
     univerInstance = univer
   }
 
@@ -86,3 +79,21 @@ Utilizar un elemento llano `<script>` para inicializar el editor directamente en
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### Ciclo de navegación y guarda contra duplicados
+
+Sin `<ClientRouter />`, `mount()` se ejecuta una sola vez al cargar la página. Cuando `<ClientRouter />` (View Transitions) está habilitado, Astro también emite [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) en la visita inicial y tras cada navegación, por lo que la guarda `if (!container || univerInstance) return` es imprescindible para evitar una doble inicialización. Importar el CSS dentro de `<script>` lo incluye globalmente; evita colocar estilos de Univer en etiquetas `<style>` con alcance aislado.
+
+## Integrar mediante islas de frameworks UI
+
+Si encapsulas Univer dentro de un componente de `@astrojs/react` o `@astrojs/vue`, renderízalo con la directiva `client:only` en la página `.astro` para omitir por completo el renderizado en servidor:
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+No uses `client:load`, `client:idle` ni `client:visible`: esas directivas prerenderizan primero el componente en el servidor y fallarán al faltar las APIs del navegador.

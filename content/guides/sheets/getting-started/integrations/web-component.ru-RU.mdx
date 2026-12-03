@@ -3,25 +3,33 @@ title: Интеграция в Web Component
 ---
 
 <Callout>
-  Чтобы использовать веб-компоненты в качестве пользовательских компонентов в редакторе, см. [пользовательские компоненты](/guides/sheets/ui/components#web-component).
+  Чтобы использовать Web Components внутри боковых панелей или диалогов Univer, см. раздел [пользовательские компоненты](/guides/sheets/ui/components#web-component).
 </Callout>
 
-Univer может работать внутри веб-компонента.
+Перед интеграцией Univer Sheets ознакомьтесь с разделом [установка и базовое использование](/guides/sheets/getting-started/installation). В примере ниже редактор монтируется в контейнер с явной высотой и корректно уничтожается при размонтировании.
 
-### Настройка пресетов [#preset-configuration]
+## Быстрый старт (Light DOM)
+
+### Шаги интеграции
+
+1. Проверьте отсутствие активного экземпляра в `connectedCallback` и смонтируйте Univer непосредственно в сам пользовательский элемент (`this`).
+2. Вызовите `dispose()` в `disconnectedCallback` и очистите ссылку.
+3. Оберните `customElements.define` проверкой `customElements.get`, чтобы избежать ошибок при горячей перезагрузке модулей (HMR).
+
+### Конфигурация пресета [#preset-configuration]
 
 `UniverSheetsCorePreset`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для размещения редактора или его идентификатор. |
+| `container` | `string \| HTMLElement` | `'app'` | DOM-элемент для монтирования редактора или его строковый ID. |
 
-### Пример
+### Пример кода
 
 ```typescript
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
-import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US'
+import UniverPresetSheetsCoreRuRU from '@univerjs/preset-sheets-core/locales/ru-RU'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -34,10 +42,10 @@ class UniverEditorElement extends HTMLElement {
     const container = this
 
     const { univer, univerAPI } = createUniver({
-      locale: LocaleType.EN_US,
+      locale: LocaleType.RU_RU,
       locales: {
-        [LocaleType.EN_US]: mergeLocales(
-          UniverPresetSheetsCoreEnUS,
+        [LocaleType.RU_RU]: mergeLocales(
+          UniverPresetSheetsCoreRuRU,
         ),
       },
       presets: [
@@ -58,9 +66,40 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-sheets-editor', UniverEditorElement)
+if (!customElements.get('univer-sheets-editor')) {
+  customElements.define('univer-sheets-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-sheets-editor style="display: block; height: 600px"></univer-sheets-editor>
+```
+
+### Размеры хост-элемента и жизненный цикл
+
+- **Задавайте `display: block` вместе с `height`**: пользовательские элементы по умолчанию имеют `display: inline`, из-за чего `height: 600px` игнорируется и высота редактора становится равной `0px`. Всегда указывайте `display: block` (или `flex` / `grid`) на хост-элементе.
+- **Назначение обеих проверок**: перемещение элемента в DOM повторно вызывает `connectedCallback` — условие `if (this.univer) return` предотвращает создание дубликата. Проверка `customElements.get(...)` защищает от исключения `DOMException` при HMR.
+
+## Shadow DOM и изоляция стилей
+
+В примере выше редактор монтируется в Light DOM (`const container = this`), поскольку таблицы стилей Univer рассчитаны на глобальный документ, а всплывающие элементы (выпадающие списки, контекстные меню, диалоги, подсказки) по умолчанию рендерятся в `document.body`.
+
+Если архитектура требует использования Shadow DOM (`attachShadow({ mode: 'open' })`), учтите две границы стилей:
+
+1. **Внедрите стили внутрь Shadow Root**: глобальный CSS не проникает в Shadow Tree. Импортируйте CSS как встроенную строку через сборщик (например, с суффиксом `?inline` в Vite) и передайте в `shadowRoot.adoptedStyleSheets`.
+2. **Оставьте базовые стили UI на уровне документа**: всплывающие окна и меню в `document.body` находятся вне Shadow Root, поэтому глобальному документу также нужна подключённая таблица стилей Univer.
+
+```typescript
+import editorCss from '@univerjs/preset-sheets-core/lib/index.css?inline'
+
+const sheet = new CSSStyleSheet()
+sheet.replaceSync(editorCss)
+
+// Inside connectedCallback():
+const shadow = this.attachShadow({ mode: 'open' })
+shadow.adoptedStyleSheets = [sheet]
+
+const container = document.createElement('div')
+container.style.height = '100%'
+shadow.append(container)
 ```

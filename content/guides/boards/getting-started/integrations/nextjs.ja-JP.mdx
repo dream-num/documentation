@@ -2,16 +2,16 @@
 title: Next.js への統合
 ---
 
-[インストールと基本的な使い方](/guides/boards/getting-started/installation)を最初に読みます。 この例では、Univerアプリルータクライアントコンポーネントから明示的な高さを持つコンテナにNext.jsボードをマウントします。
+導入の前に[インストールと基本的な使い方](/guides/boards/getting-started/installation)を確認してください。以下では明示的な高さを持つコンテナに Univer Boards をマウントし、アンマウント時に破棄する手順を示します。
 
-`ssr: false`[^ssr] でクライアントコンポーネントからエディタをロードします。`use client`を追加すると、それ自体でプレレンダリングを無効にしません。[Next.jsでSSRをスキッピング](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)を参照してください。
+`next/dynamic` で `ssr: false`[^ssr] を指定してエディタを読み込みます。`'use client'` だけではクライアント境界を示すのみで、Next.js は既定で初回プリレンダリングをサーバー上で実行します。詳細は [Next.js: SSR のスキップ](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr)を参照してください。
 
-`YOUR_CLIENT_LICENSE` をクライアントライセンス コンテンツに置き換え、ファイルパスではなく、[ライセンス構成](/server/license). を参照してください。
+## クイックスタート（App Router）
 
 ### 統合手順
 
-1. `useEffect` で Univer を初期化します。
-2. `useEffect cleanup` で Univer を破棄します。
+1. クライアントコンポーネントを作成し、`useEffect` 内で Univer を初期化・破棄します。
+2. `dynamic(..., { ssr: false })` を軽量なクライアントローダーに分離し、`page.tsx` を Server Component のまま維持します。
 
 ### プラグイン設定 [#plugin-configuration]
 
@@ -19,17 +19,9 @@ title: Next.js への統合
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | エディターのマウント先となる DOM 要素、またはその ID。 |
+| `container` | `string \| HTMLElement` |  | エディタをマウントする DOM 要素、またはその要素 ID。 |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | クライアント用ライセンスファイルの内容。 |
-
-### 事例紹介
-
-マウントごとに専用の子コンテナーを作成します。親の React コンポーネントのクリーンアップ後、マイクロタスクでインスタンスを破棄します。これにより、React のコミット中にネストされた React ルートが同期的にアンマウントされることを防ぎます。
+### サンプルコード
 
 ```tsx title="univer-editor.tsx"
 'use client'
@@ -37,21 +29,20 @@ title: Next.js への統合
 import { useEffect, useRef } from 'react'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIjaJP from '@univerjs-pro/boards-ui/locale/ja-JP'
+import BoardsUIJaJP from '@univerjs-pro/boards-ui/locale/ja-JP'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIjaJP from '@univerjs-pro/ink-ui/locale/ja-JP'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIJaJP from '@univerjs-pro/ink-ui/locale/ja-JP'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignjaJP from '@univerjs/design/locale/ja-JP'
+import DesignJaJP from '@univerjs/design/locale/ja-JP'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIjaJP from '@univerjs/docs-ui/locale/ja-JP'
+import DocsUIJaJP from '@univerjs/docs-ui/locale/ja-JP'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIjaJP from '@univerjs/drawing-ui/locale/ja-JP'
+import DrawingUIJaJP from '@univerjs/drawing-ui/locale/ja-JP'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIjaJP from '@univerjs/ui/locale/ja-JP'
+import UIJaJP from '@univerjs/ui/locale/ja-JP'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -74,19 +65,16 @@ export default function UniverEditor() {
       locale: LocaleType.JA_JP,
       locales: {
         [LocaleType.JA_JP]: mergeLocales(
-          DesignjaJP,
-          UIjaJP,
-          DocsUIjaJP,
-          DrawingUIjaJP,
-          InkUIjaJP,
-          BoardsUIjaJP,
+          DesignJaJP,
+          UIJaJP,
+          DocsUIJaJP,
+          DrawingUIJaJP,
+          InkUIJaJP,
+          BoardsUIJaJP,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'YOUR_CLIENT_LICENSE',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -111,16 +99,37 @@ export default function UniverEditor() {
 }
 ```
 
-```tsx title="page.tsx"
+```tsx title="univer-editor-loader.tsx"
 'use client'
 
 import dynamic from 'next/dynamic'
 
-const UniverEditor = dynamic(() => import('./univer-editor'), { ssr: false })
+const UniverEditor = dynamic(() => import('./univer-editor'), {
+  ssr: false,
+  loading: () => <div style={{ height: 600 }} />,
+})
 
-export default function Page() {
+export default function UniverEditorLoader() {
   return <UniverEditor />
 }
 ```
 
-[^ssr]: サーバーサイドレンダリング（SSR）はブラウザーがページを読み込む前に描画コードを実行します。この環境には `window` や DOM がありません。Client Component も事前描画される場合があるため、エディターの SSR を個別に無効化します。
+```tsx title="page.tsx"
+import UniverEditorLoader from './univer-editor-loader'
+
+export default function Page() {
+  return <UniverEditorLoader />
+}
+```
+
+## 構成のポイントと詳細設定
+
+### クライアントローダーを分離する理由
+
+App Router の `page.tsx` は既定で Server Component であり、Next.js 15 以降では Server Component 内で直接 `dynamic(..., { ssr: false })` を呼ぶことができません。`'use client'` を付けたローダーに切り出すことで `page.tsx` 側のサーバー機能を保てます。また `loading` に同じ高さ（`600px`）を指定することでハイドレーション時のレイアウトシフト（CLS）を防げます。
+
+### Pages Router とパッケージのトランスパイル
+
+Pages Router（`pages/`）ではページファイル先頭で直接 `dynamic(() => import('../components/univer-editor'), { ssr: false })` を記述できます。モノレポ構成などで ESM 解決エラーが出る場合は、`next.config.ts` の `transpilePackages` に該当パッケージを追加してください。
+
+[^ssr]: サーバーサイドレンダリング（SSR）はブラウザ到達前に Node.js 上でコンポーネントを評価するため、`window` や `document`、Canvas が存在しません。エディタの SSR を無効化することで、ブラウザ環境でのみ実行されるようになります。

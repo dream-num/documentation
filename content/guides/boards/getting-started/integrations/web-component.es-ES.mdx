@@ -2,12 +2,15 @@
 title: Integrar en Web Component
 ---
 
-Leer [instalación y uso básico](/guides/boards/getting-started/installation) primero. Este ejemplo envuelve las tablas Univer en un elemento personalizado y lo monta en un contenedor con una altura explícita.
+Antes de integrar Univer Boards, revisa [instalación y uso básico](/guides/boards/getting-started/installation). El siguiente ejemplo monta el editor en un contenedor con altura explícita y libera la instancia al desmontar el componente.
+
+## Inicio rápido (Light DOM)
 
 ### Pasos de integración
 
-1. Inicializa Univer en `connectedCallback`.
-2. Libera Univer en `disconnectedCallback`.
+1. Comprueba en `connectedCallback` si ya existe una instancia y monta Univer directamente sobre el propio elemento personalizado (`this`).
+2. Llama a `dispose()` en `disconnectedCallback` y limpia la referencia.
+3. Protege `customElements.define` con `customElements.get` para evitar errores al recargar módulos en caliente (HMR).
 
 ### Configuración de plugins [#plugin-configuration]
 
@@ -15,34 +18,27 @@ Leer [instalación y uso básico](/guides/boards/getting-started/installation) p
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor o su ID. |
+| `container` | `string \| HTMLElement` |  | Elemento DOM donde se monta el editor, o su ID. |
 
-`UniverLicensePlugin`
-
-| <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenido del archivo de licencia del cliente. |
-
-### Código de ejemplo
+### Ejemplo
 
 ```typescript
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
-import BoardsUIesES from '@univerjs-pro/boards-ui/locale/es-ES'
+import BoardsUIEsES from '@univerjs-pro/boards-ui/locale/es-ES'
 import { UniverInkUIPlugin } from '@univerjs-pro/ink-ui'
-import InkUIesES from '@univerjs-pro/ink-ui/locale/es-ES'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
+import InkUIEsES from '@univerjs-pro/ink-ui/locale/es-ES'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignesES from '@univerjs/design/locale/es-ES'
+import DesignEsES from '@univerjs/design/locale/es-ES'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIesES from '@univerjs/docs-ui/locale/es-ES'
+import DocsUIEsES from '@univerjs/docs-ui/locale/es-ES'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import DrawingUIesES from '@univerjs/drawing-ui/locale/es-ES'
+import DrawingUIEsES from '@univerjs/drawing-ui/locale/es-ES'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIesES from '@univerjs/ui/locale/es-ES'
+import UIEsES from '@univerjs/ui/locale/es-ES'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -55,25 +51,23 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.ES_ES,
       locales: {
         [LocaleType.ES_ES]: mergeLocales(
-          DesignesES,
-          UIesES,
-          DocsUIesES,
-          DrawingUIesES,
-          InkUIesES,
-          BoardsUIesES,
+          DesignEsES,
+          UIEsES,
+          DocsUIEsES,
+          DrawingUIEsES,
+          InkUIEsES,
+          BoardsUIEsES,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
@@ -85,6 +79,7 @@ class UniverEditorElement extends HTMLElement {
     univer.registerPlugin(UniverBoardsUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_BOARD, {})
+
     this.univer = univer
   }
 
@@ -94,9 +89,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-boards-editor', UniverEditorElement)
+if (!customElements.get('univer-boards-editor')) {
+  customElements.define('univer-boards-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-boards-editor style="display: block; height: 600px"></univer-boards-editor>
 ```
+
+### Dimensiones del host y ciclo de vida
+
+- **Definir `display: block` junto con `height`**: los elementos personalizados usan `display: inline` de forma predeterminada en el navegador, donde `height: 600px` no surte efecto y el editor colapsa a `0px`. Define siempre `display: block` (o `flex` / `grid`) en el elemento host.
+- **Por qué importan ambas guardas**: mover un elemento personalizado dentro del DOM vuelve a disparar `connectedCallback` — comprobar `if (this.univer) return` evita crear una segunda instancia. Comprobar `customElements.get(...)` evita excepciones `DOMException` durante HMR.
+
+## Shadow DOM y aislamiento de estilos
+
+El ejemplo anterior monta el editor en Light DOM (`const container = this`) porque las hojas de estilo de Univer apuntan al documento global y las capas flotantes (menús desplegables, menús contextuales, diálogos y tooltips) se montan bajo `document.body` de forma predeterminada.
+
+Si tu arquitectura exige Shadow DOM (`attachShadow({ mode: 'open' })`), contempla dos fronteras de estilos:
+
+1. **Inyectar los estilos en el Shadow Root**: el CSS global no atraviesa hacia un Shadow Tree. Importa el CSS como cadena en línea mediante tu empaquetador (por ejemplo `?inline` en Vite) y asígnalo a `shadowRoot.adoptedStyleSheets`.
+2. **Mantener los estilos base de UI en el documento**: dado que los diálogos y menús flotantes montados en `document.body` quedan fuera del Shadow Root, carga también la hoja de estilo de Univer a nivel de documento.

@@ -2,12 +2,38 @@
 title: Intégrer dans Angular
 ---
 
-Commencez par [l'installation et l'utilisation de base](/guides/pdfs/getting-started/installation). L'exemple ci-dessous utilise un composant Angular pour monter des Pdfs Univer dans un conteneur à hauteur explicite.
+Avant d'intégrer Univer PDFs, lisez [installation et utilisation de base](/guides/pdfs/getting-started/installation). L'exemple ci-dessous monte l'éditeur dans un conteneur de hauteur explicite et le détruit lorsque le composant hôte est démonté.
 
-### Étapes d’intégration
+## Démarrage rapide
 
-1. Créez l'instance Univer dans `ngAfterViewInit`.
-2. Jetez l'instance dans `ngOnDestroy`.
+### Configuration du projet
+
+Effectuez deux réglages au niveau du projet avant de créer le composant afin que les styles soient chargés et que la compilation TypeScript réussisse :
+
+1. **Charger les styles globaux** : Angular CLI ne prend pas en charge l'importation directe de fichiers `.css` tiers dans les fichiers TypeScript de composants. Importez les feuilles de style dans `src/styles.css` via `@import` (ou ajoutez les chemins au tableau `architect.build.options.styles` dans `angular.json`) :
+
+   ```css title="src/styles.css"
+   @import '@univerjs/design/lib/index.css';
+   @import '@univerjs/ui/lib/index.css';
+   @import '@univerjs-pro/pdfs-ui/lib/index.css';
+   ```
+
+   Conservez `@univerjs/design` et `@univerjs/ui` avant les feuilles de style des plugins métier afin de définir d'abord les jetons de base.
+
+2. **Activer `skipLibCheck` dans `tsconfig.json`** : certains fichiers `.d.ts` d'Univer référencent des types `react`, alors qu'un projet Angular n'installe pas `@types/react` par défaut. Si `skipLibCheck` vaut `false` (ou est omis, sa valeur par défaut dans TypeScript étant `false`), `ng serve` et `ng build` vérifient `node_modules/@univerjs/*` et échouent. Vérifiez que `"skipLibCheck": true` est activé :
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### Monter le composant
+
+1. Initialisez Univer dans `ngAfterViewInit` une fois le conteneur du template disponible.
+2. Appelez `dispose()` dans `ngOnDestroy` et réinitialisez la référence.
 
 ### Configuration des plugins [#plugin-configuration]
 
@@ -15,32 +41,21 @@ Commencez par [l'installation et l'utilisation de base](/guides/pdfs/getting-sta
 
 | <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Élément DOM où monter l’éditeur, ou son identifiant. |
+| `container` | `string \| HTMLElement` |  | L'élément DOM dans lequel monter l'éditeur, ou son identifiant DOM. |
 
-`UniverLicensePlugin`
+### Exemple
 
-| <span data-config-options="">Option</span> | Type | Valeur par défaut | Effet |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contenu du fichier de licence client. |
-
-### Exemple de code
-
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
 import { Component, ViewChild } from '@angular/core'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIfrFR from '@univerjs-pro/pdfs-ui/locale/fr-FR'
+import PdfsUIFrFR from '@univerjs-pro/pdfs-ui/locale/fr-FR'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignfrFR from '@univerjs/design/locale/fr-FR'
+import DesignFrFR from '@univerjs/design/locale/fr-FR'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIfrFR from '@univerjs/ui/locale/fr-FR'
-
-import '@univerjs/design/lib/index.css'
-import '@univerjs/ui/lib/index.css'
-import '@univerjs-pro/pdfs-ui/lib/index.css'
+import UIFrFR from '@univerjs/ui/locale/fr-FR'
 
 import '@univerjs-pro/pdfs/facade'
 
@@ -60,27 +75,40 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
       locale: LocaleType.FR_FR,
       locales: {
         [LocaleType.FR_FR]: mergeLocales(
-          DesignfrFR,
-          UIfrFR,
-          PdfsUIfrFR,
+          DesignFrFR,
+          UIFrFR,
+          PdfsUIFrFR,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
 
     const univerAPI = FUniver.newAPI(univer)
     univerAPI.createPdf({ name: 'Untitled PDF' })
+
     this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## Considérations pour la production
+
+### Exécuter en dehors de `NgZone`
+
+Dans les applications Angular basées sur Zone.js, les appels fréquents à `requestAnimationFrame`, les minuteurs et les événements pointeur du moteur Canvas déclenchent inutilement la détection de changements globale. Enveloppez l'initialisation dans `NgZone.runOutsideAngular` pour éviter ce surcoût (inutile en mode zoneless) :
+
+### Rendu côté serveur (`@angular/ssr`)
+
+Lorsque `@angular/ssr` ou le prérendu est activé, protégez l'initialisation avec `isPlatformBrowser` afin de n'invoquer les API DOM et Canvas que dans le navigateur :
+
+### Dépendances paires (peer dependencies)
+
+Univer utilise React pour sa couche UI et RxJS pour ses flux. Les versions récentes de `npm` et `pnpm` installent automatiquement les dépendances paires ; avec `yarn` ou en mode plugin, assurez-vous que `react`, `react-dom` et une seule copie compatible de `rxjs` (`>=7.0.0`) sont présents.

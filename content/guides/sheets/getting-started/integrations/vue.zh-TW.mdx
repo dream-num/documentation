@@ -3,21 +3,17 @@ title: 在 Vue 中整合
 ---
 
 <Callout>
-  如需在編輯器中使用 Vue 元件作為自定義元件，請參閱[自定義元件](/guides/sheets/ui/components#vue)。
+  如需把 Vue 元件嵌入 Univer 的側邊欄、對話方塊或浮層中，請參閱[自定義元件](/guides/sheets/ui/components#vue)。
 </Callout>
 
-在 Vue 專案中整合 Univer 之前，請先閱讀[安裝和基本使用](/guides/sheets/getting-started/installation)，並熟悉 Vue 元件和生命週期鉤子。
+開始之前，請先閱讀[安裝和基本使用](/guides/sheets/getting-started/installation)。下文示範如何將 Univer Sheets 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
 ## Vue 3.x
 
-### 整合前須知
-
-- 不要為 Univer 或 FUniver 例項新增代理，否則可能出現難以預料的報錯或效能問題。
-
 ### 整合步驟
 
-1. 在 `onMounted` 中初始化 Univer。
-2. 在 `onBeforeUnmount` 中銷燬 Univer。
+1. 使用一般變數保存實例參考，並在 `onMounted` 中初始化 Univer。
+2. 在 `onBeforeUnmount` 中呼叫 `dispose()` 銷毀實例並清空變數。
 
 ### 預設設定 [#preset-configuration]
 
@@ -25,24 +21,27 @@ title: 在 Vue 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` | `'app'` | 編輯器掛載的元素，或該元素的 DOM ID。 |
+| `container` | `string \| HTMLElement` | `'app'` | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
 
 ```vue
-<script lang="ts" setup>
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreZhTW from '@univerjs/preset-sheets-core/locales/zh-TW'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
-const container = ref<HTMLElement | null>(null)
-
+const containerRef = ref<HTMLDivElement | null>(null)
 let univerInstance: Univer | null = null
 
 onMounted(() => {
+  const container = containerRef.value
+  if (!container) return
+
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.ZH_TW,
     locales: {
@@ -52,7 +51,7 @@ onMounted(() => {
     },
     presets: [
       UniverSheetsCorePreset({
-        container: container.value as HTMLElement,
+        container,
       }),
     ],
   })
@@ -69,31 +68,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" style="height: 600px" />
+  <div ref="containerRef" style="height: 600px" />
 </template>
 ```
 
+### 響應式、樣式與 SSR 注意事項
+
+- **切勿用 `ref()` 或 `reactive()` 包裹實例**：Vue 3 基於 `Proxy` 的深層響應式追蹤會攔截 `Univer` 與 `FUniver` 內部的依賴注入容器與狀態流，導致執行錯誤或明顯卡頓。請如上方範例使用一般 `let` 變數；若確需響應式參考，請改用 `shallowRef()` 或 `markRaw()`。
+- **`<style scoped>` 作用域邊界**：單一檔案元件的 `scoped` 樣式不會作用於 Univer 動態建立的內部節點，也不會影響掛載在 `document.body` 下的下拉選單、對話方塊與提示框。如需覆寫樣式，請寫入全域樣式表或使用 `:deep()`。
+- **Nuxt 與 Vue SSR**：在 Nuxt 3 等伺服器端渲染環境中，請使用 `<ClientOnly>` 包裹編輯器元件（或命名為 `*.client.vue`），也可在 `onMounted` 中透過動態 `import()` 載入 Univer 模組，避免伺服器端執行瀏覽器 API 報錯。
+
 ## Vue 2.x [#vue-2x]
 
-本節適用於現有的 Vue 2 應用程式。範例使用 Vue **2.7.16**、Vite **6.3.6** 和 `@vitejs/plugin-vue2` **2.3.3**。新專案應從 Vue 3 開始。
+本節面向既有 Vue 2 應用（已在 Vue **2.7.16**、Vite **6.3.6** 與 `@vitejs/plugin-vue2` **2.3.3** 下驗證；新專案建議直接使用 Vue 3）。如需先在獨立環境試用，可下載[最小 Vue 2 範例專案](/assets/examples/vue2/univer-vue2-starter.zip)，解壓後執行 `npm install && npm run dev`。
 
-如需在空專案中試用，請下載並解壓[最小專案](/assets/examples/vue2/univer-vue2-starter.zip)，執行 `npm install` 和 `npm run dev`，然後開啟終端中輸出的地址。該範例的介面為英文。已有 Vue 2 專案請按以下步驟接入。
+### 安裝版本一致的依賴
 
-### 安裝一致的相依套件
+安裝 Univer 套件的同時，顯式安裝 React 18 與 RxJS 同伴依賴（使用 `pnpm` 或 `yarn` 時尤為必要）：
 
 ```bash
 npm install @univerjs/presets @univerjs/preset-sheets-core react@18.3.1 react-dom@18.3.1 rxjs@7.8.2
 ```
 
-### 將元件加入頁面
+### 在選項式 API 中掛載
 
-不要把 Univer 例項和 Facade 物件放入響應式 `data`。請在容器已經存在後於 `mounted` 中建立編輯器，並在 `beforeDestroy` 中呼叫 `univer.dispose()`。不要透過 Facade 再次銷燬同一個例項。
+請勿把 `univerInstance` 或 `univerAPI` 宣告在元件的響應式 `data()` 中，否則 Vue 2 會遞迴走訪實例屬性進行響應式劫持。請在 `mounted()` 中直接掛載到 `this`，並在 `beforeDestroy()` 中銷毀：
 
 ```vue
 <script>
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreZhTW from '@univerjs/preset-sheets-core/locales/zh-TW'
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
+
 import '@univerjs/preset-sheets-core/lib/index.css'
 
 export default {
@@ -112,20 +118,18 @@ export default {
       ],
     })
 
-    this.univerInstance = univer
-    this.univerAPI = univerAPI
-
     const workbook = univerAPI.createWorkbook({})
     workbook.getActiveSheet().getRange('A1:D3').setValues([
       ['Item', 'Quantity', 'Unit price', 'Total'],
       ['Notebook', 3, 12, '=B2*C2'],
       ['Pen', 5, 2, '=B3*C3'],
     ])
+
+    this.univerInstance = univer
   },
   beforeDestroy() {
     this.univerInstance?.dispose()
     this.univerInstance = null
-    this.univerAPI = null
   },
 }
 </script>
@@ -135,20 +139,36 @@ export default {
 </template>
 ```
 
-### 驗證執行結果
+掛載完成後，儲存格 `D2` 的公式計算結果應為 **36**；將 `B2` 從 **3** 改為 **4** 後，合計會自動更新為 **48**。
 
-第一行的合計為 **36**。將數量從 **3** 改為 **4** 後，合計應變為 **48**。隨後移除並重新掛載元件，確認銷燬流程正常。
+### 常見問題排查
 
-### 初始化失敗時
-
-如果出現 `setConfig` 報錯，請先與最小專案對照，再用以下命令檢查依賴樹。Univer 各包應保持同一套版本，React 與 ReactDOM 也應相互相容。僅憑報錯堆疊不能說明 Vue 2 不受支援。
+**啟動時出現 `setConfig` 或依賴注入相關錯誤**：使用下列命令檢查依賴樹，確認所有 `@univerjs/*` 套件版本完全一致，且 `react` 與 `react-dom` 未混用多個版本：
 
 ```bash
 npm ls @univerjs/core @univerjs/ui @univerjs/presets @univerjs/preset-sheets-core react react-dom
 ```
 
-如果只有編輯區域空白，請檢查容器是否設定了高度、預設 CSS 是否已引入。不要僅僅為了把例項儲存在元件上而使其成為響應式物件。
+**開發環境彈出 `ResizeObserver loop limit exceeded` 警告**：部分 Vue 2 開發伺服器的錯誤浮層會將尺寸變更時的良性 `ResizeObserver` 通知視為異常顯示。可在開發環境下對 `ResizeObserver` 加上輕量防抖以抑制該浮層：
 
-### Webpack 4 / Vue CLI 3–4
+```typescript
+if (process.env.NODE_ENV === 'development') {
+  const _ResizeObserver = window.ResizeObserver
+  function debounce(fn: ResizeObserverCallback, delay: number): ResizeObserverCallback {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return function (entries, observer) {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        fn.call(this, entries, observer)
+      }, delay)
+    }
+  }
+  window.ResizeObserver = class ResizeObserver extends _ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super(debounce(callback, 50))
+    }
+  }
+}
+```
 
-最小專案使用 Vite 和包匯出機制，因此它建置成功並不代表 Webpack 4 也能正常工作。如果舊建置工具無法解析 Facade 或語言套件匯出，請升級建置工具。只複製部分 alias 清單可能會掩蓋模組缺失或重複的問題。
+**Webpack 4 / Vue CLI 3–4**：Univer 依賴 `package.json` 的 `exports` 欄位解析 `/facade`、`/locales/*` 等子路徑。Webpack 4 不支援 `exports` 機制，建議升級至 Vite 或 Webpack 5，僅靠手動維護部分 `alias` 容易掩蓋模組重複或缺失問題。

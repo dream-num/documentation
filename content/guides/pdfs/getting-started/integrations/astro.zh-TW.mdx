@@ -2,14 +2,16 @@
 title: 在 Astro 中整合
 ---
 
-請先閱讀[安裝和基本使用](/guides/pdfs/getting-started/installation)。下面的範例使用 Astro 掛載 Univer Pdfs，容器需要指定明確的高度。
+開始之前，請先閱讀[安裝和基本使用](/guides/pdfs/getting-started/installation)。下文示範如何將 Univer PDFs 掛載到具有明確高度的容器中，並在宿主卸載時安全銷毀。
 
-使用普通的 `<script>` 元素在瀏覽器中直接初始化編輯器。首次載入時執行一次初始化，之後在 `astro:page-load` 時再次執行；如果使用了 ClientRouter，則在 `astro:before-swap` 之前銷燬例項。請勿將編輯器程式碼放在 Astro frontmatter 中。詳見 [Astro 導航事件](https://docs.astro.build/en/reference/modules/astro-transitions/)。
+請勿在 Astro 檔案頂部的 frontmatter（`---` 區塊）中匯入 Univer，該區塊僅在伺服器端或建置期執行。一般 Astro 頁面可直接在客戶端 `<script>` 標籤中初始化編輯器；若透過 React、Vue 等框架元件封裝，則需搭配 `client:only` 指令掛載。
+
+## 使用客戶端 `<script>` 接入
 
 ### 整合步驟
 
-1. 在 `mount()` / `astro:page-load` 中建立 Univer 例項。
-2. 在 `astro:before-swap` 中銷燬該例項。
+1. 在首次載入及 `astro:page-load` 事件中掛載 Univer。
+2. 在 `astro:before-swap` 事件觸發前銷毀目前實例。
 
 ### 外掛設定 [#plugin-configuration]
 
@@ -17,13 +19,7 @@ title: 在 Astro 中整合
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 用戶端授權檔的內容。 |
+| `container` | `string \| HTMLElement` |  | 編輯器掛載的 DOM 元素，或該元素的 ID。 |
 
 ### 範例程式碼
 
@@ -31,15 +27,14 @@ title: 在 Astro 中整合
 <div id="univer-pdfs" style="height: 600px"></div>
 
 <script>
-  import { UniverLicensePlugin } from '@univerjs-pro/license'
   import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
   import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-  import PdfsUIzhTW from '@univerjs-pro/pdfs-ui/locale/zh-TW'
+  import PdfsUIZhTW from '@univerjs-pro/pdfs-ui/locale/zh-TW'
   import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
   import { FUniver } from '@univerjs/core/facade'
-  import DesignzhTW from '@univerjs/design/locale/zh-TW'
+  import DesignZhTW from '@univerjs/design/locale/zh-TW'
   import { UniverUIPlugin } from '@univerjs/ui'
-  import UIzhTW from '@univerjs/ui/locale/zh-TW'
+  import UIZhTW from '@univerjs/ui/locale/zh-TW'
 
   import '@univerjs/design/lib/index.css'
   import '@univerjs/ui/lib/index.css'
@@ -57,22 +52,20 @@ title: 在 Astro 中整合
       locale: LocaleType.ZH_TW,
       locales: {
         [LocaleType.ZH_TW]: mergeLocales(
-          DesignzhTW,
-          UIzhTW,
-          PdfsUIzhTW,
+          DesignZhTW,
+          UIZhTW,
+          PdfsUIZhTW,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
 
     const univerAPI = FUniver.newAPI(univer)
     univerAPI.createPdf({ name: 'Untitled PDF' })
+
     univerInstance = univer
   }
 
@@ -86,3 +79,21 @@ title: 在 Astro 中整合
   document.addEventListener('astro:before-swap', dispose)
 </script>
 ```
+
+### 導覽生命週期與防重守衛
+
+未啟用 `<ClientRouter />` 時，頁面載入會直接執行一次 `mount()`。啟用 `<ClientRouter />`（視圖過渡）後，Astro 在首次造訪與每次客戶端路由切換完成時都會派發 [`astro:page-load`](https://docs.astro.build/en/guides/view-transitions/#astropage-load) 事件，因此 `mount()` 開頭的 `if (!container || univerInstance) return` 守衛必不可少，用於防止首次載入重複初始化。此外，在 `<script>` 中匯入的 CSS 會作為全域樣式打包；請勿將 Univer 樣式覆寫放在具作用域隔離的 `<style>` 標籤內。
+
+## 透過 UI 框架元件（Islands）接入
+
+若專案已整合 `@astrojs/react` 或 `@astrojs/vue` 並依對應框架指南封裝了編輯器元件，在 `.astro` 頁面中渲染時**必須使用 `client:only` 指令**，以徹底跳過伺服器端預渲染：
+
+```astro title="src/pages/index.astro"
+---
+import UniverEditor from '../components/UniverEditor'
+---
+
+<UniverEditor client:only="react" />
+```
+
+請勿使用 `client:load`、`client:idle` 或 `client:visible`——這些指令仍會先在伺服器端執行一次元件渲染，進而因缺少瀏覽器 DOM 而報錯。

@@ -2,12 +2,14 @@
 title: Integrate in React
 ---
 
-Read [installation and basic usage](/guides/pdfs/getting-started/installation) first. The React component below mounts Univer Pdfs in a container whose height is set explicitly.
+Before integrating Univer PDFs, read [installation and basic usage](/guides/pdfs/getting-started/installation). The setup below mounts the editor into a container with an explicit height and disposes of it when the host unmounts.
+
+## React 18 and 19
 
 ### Integration steps
 
-1. Create the Univer instance in `useEffect`.
-2. Dispose of the instance in `useEffect cleanup`.
+1. Create a dedicated child `div` inside `useEffect` and mount Univer into it.
+2. Defer `univer.dispose()` and child container removal with `queueMicrotask` in the cleanup function.
 
 ### Plugin configuration [#plugin-configuration]
 
@@ -15,29 +17,20 @@ Read [installation and basic usage](/guides/pdfs/getting-started/installation) f
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | Element to mount into, or its DOM ID. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Option</span> | Type | Default | What it does |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Contents of the client license file. |
+| `container` | `string \| HTMLElement` |  | The DOM element to mount the editor into, or its element ID. |
 
 ### Example
 
-Each mount gets its own child container. The instance is disposed of in a microtask, after the surrounding React cleanup has completed, so nested React roots are never unmounted synchronously during a React commit.
-
 ```tsx
 import { useEffect, useRef } from 'react'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIenUS from '@univerjs-pro/pdfs-ui/locale/en-US'
+import PdfsUIEnUS from '@univerjs-pro/pdfs-ui/locale/en-US'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignenUS from '@univerjs/design/locale/en-US'
+import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIenUS from '@univerjs/ui/locale/en-US'
+import UIEnUS from '@univerjs/ui/locale/en-US'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -45,7 +38,7 @@ import '@univerjs-pro/pdfs-ui/lib/index.css'
 
 import '@univerjs-pro/pdfs/facade'
 
-export function UniverEditor() {
+export function App() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,16 +52,13 @@ export function UniverEditor() {
       locale: LocaleType.EN_US,
       locales: {
         [LocaleType.EN_US]: mergeLocales(
-          DesignenUS,
-          UIenUS,
-          PdfsUIenUS,
+          DesignEnUS,
+          UIEnUS,
+          PdfsUIEnUS,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
@@ -87,3 +77,33 @@ export function UniverEditor() {
   return <div ref={containerRef} style={{ height: 600 }} />
 }
 ```
+
+### Why a child container and microtask cleanup are used
+
+- **`<StrictMode>` double-invocation safety**: In development, React 18 and 19 `<StrictMode>` mounts, unmounts, and remounts effects to surface side-effect bugs. Allocating a fresh child `div` per effect run isolates the two lifecycles so a pending teardown never touches the remounted container.
+- **Avoiding synchronous nested root unmounts**: Univer mounts its own internal React root inside the container. Calling `univer.dispose()` synchronously while the outer React tree is committing an unmount triggers React's nested unmount warning; `queueMicrotask` waits until the current commit finishes.
+
+## React 16.9+ and 17 compatibility [#react-16-17]
+
+Univer's view layer is built against React 18.3.1. Existing React 16.9+ and 17 applications can run Univer via a `react-dom/client` compatibility shim, though upgrading to React 18+ is recommended for long-term support.
+
+### Alias `react-dom/client` in your bundler
+
+React 16.9+ and 17 do not ship `react-dom/client`. Create a small wrapper that exposes both `render` and `unmount`, then point `react-dom/client` to it in your bundler:
+
+```typescript title="src/client.ts"
+import ReactDOM from 'react-dom'
+
+export function createRoot(container: HTMLElement) {
+  return {
+    render(element: JSX.Element) {
+      ReactDOM.render(element, container)
+    },
+    unmount() {
+      ReactDOM.unmountComponentAtNode(container)
+    },
+  }
+}
+```
+
+Point `resolve.alias['react-dom/client']` in your bundler config (`vite.config.ts` or `webpack.config.js`) to `./src/client.ts`.

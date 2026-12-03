@@ -2,12 +2,19 @@
 title: 在 Web Component 中集成
 ---
 
-请先阅读[安装和基本使用](/guides/slides/getting-started/installation)。下面的示例把 Univer Slides 封装为一个自定义元素，并在宿主元素上设置明确的高度。
+<Callout>
+  如需把 Web Component 嵌入 Univer 的侧边栏、对话框或浮层中，请参阅[自定义组件](/guides/slides/ui/components#web-component)。
+</Callout>
+
+开始之前，请先阅读[安装和基本使用](/guides/slides/getting-started/installation)。下文演示如何将 Univer Slides 挂载到具有明确高度的容器中，并在宿主卸载时安全销毁。
+
+## 快速接入（Light DOM）
 
 ### 集成步骤
 
-1. 在 `connectedCallback` 中初始化 Univer。
-2. 在 `disconnectedCallback` 中销毁实例。
+1. 在 `connectedCallback` 中检查实例是否已存在，并将当前自定义元素自身（`this`）作为容器初始化 Univer。
+2. 在 `disconnectedCallback` 中调用 `dispose()` 销毁实例并置空引用。
+3. 使用 `customElements.get` 检查后再调用 `customElements.define`，避免热更新重复注册报错。
 
 ### 插件配置 [#plugin-configuration]
 
@@ -15,31 +22,24 @@ title: 在 Web Component 中集成
 
 | <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | 编辑器挂载的 DOM 元素或元素 ID。 |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">配置项</span> | 类型 | 默认值 | 作用 |
-| --- | --- | --- | --- |
-| `license` | `string` |  | 客户端许可证文件的内容。 |
+| `container` | `string \| HTMLElement` |  | 编辑器挂载的 DOM 元素，或该元素的 ID。 |
 
 ### 示例代码
 
 ```typescript
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
 import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
-import SlidesUIzhCN from '@univerjs-pro/slides-ui/locale/zh-CN'
-import SlideszhCN from '@univerjs-pro/slides/locale/zh-CN'
+import SlidesUIZhCN from '@univerjs-pro/slides-ui/locale/zh-CN'
+import SlidesZhCN from '@univerjs-pro/slides/locale/zh-CN'
 import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
-import DesignzhCN from '@univerjs/design/locale/zh-CN'
+import DesignZhCN from '@univerjs/design/locale/zh-CN'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
-import DocsUIzhCN from '@univerjs/docs-ui/locale/zh-CN'
+import DocsUIZhCN from '@univerjs/docs-ui/locale/zh-CN'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIzhCN from '@univerjs/ui/locale/zh-CN'
+import UIZhCN from '@univerjs/ui/locale/zh-CN'
 
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
@@ -50,38 +50,32 @@ class UniverEditorElement extends HTMLElement {
   private univer?: Univer
 
   connectedCallback() {
+    if (this.univer) return
     const container = this
 
     const univer = new Univer({
       locale: LocaleType.ZH_CN,
       locales: {
         [LocaleType.ZH_CN]: mergeLocales(
-          DesignzhCN,
-          UIzhCN,
-          DocsUIzhCN,
-          SlideszhCN,
-          SlidesUIzhCN,
+          DesignZhCN,
+          UIZhCN,
+          DocsUIZhCN,
+          SlidesZhCN,
+          SlidesUIZhCN,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverRenderEnginePlugin)
-    univer.registerPlugin(UniverUIPlugin, {
-      container,
-    })
-
+    univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverDocsPlugin)
     univer.registerPlugin(UniverDocsUIPlugin)
     univer.registerPlugin(UniverDrawingPlugin)
-
-
     univer.registerPlugin(UniverSlidesPlugin)
     univer.registerPlugin(UniverSlidesUIPlugin)
 
     univer.createUnit(UniverInstanceType.UNIVER_SLIDE, {})
+
     this.univer = univer
   }
 
@@ -91,9 +85,25 @@ class UniverEditorElement extends HTMLElement {
   }
 }
 
-customElements.define('univer-slides-editor', UniverEditorElement)
+if (!customElements.get('univer-slides-editor')) {
+  customElements.define('univer-slides-editor', UniverEditorElement)
+}
 ```
 
 ```html
 <univer-slides-editor style="display: block; height: 600px"></univer-slides-editor>
 ```
+
+### 宿主尺寸与生命周期细节
+
+- **同时设置 `display: block` 与明确高度**：自定义元素在浏览器中的默认样式为 `display: inline`，此时直接设置 `height: 600px` 不会生效，画布高度会坍缩为 `0`。请务必在宿主元素上指定 `display: block`（或 `flex` / `grid`）。
+- **两处防重守卫的作用**：当自定义元素在 DOM 树中被移动位置时，`connectedCallback` 会再次触发，通过 `if (this.univer) return` 可防止重复创建实例；通过 `customElements.get(...)` 判断则可避免开发环境模块热替换（HMR）时抛出元素名已被注册的异常。
+
+## Shadow DOM 与样式隔离
+
+上方示例默认将编辑器挂载在 Light DOM（即直接使用宿主元素 `this`，不调用 `attachShadow`）。这是因为 Univer 的样式表默认作用于全局文档，且下拉菜单、右键菜单、对话框、提示框等浮层组件默认挂载在 `document.body` 下。
+
+如果业务因微前端或组件库样式隔离必须开启 Shadow DOM（`attachShadow({ mode: 'open' })`），需要同时处理两处样式边界：
+
+1. **向 Shadow Root 内注入样式**：页面全局引入的 CSS 无法穿透进入 Shadow Tree。请借助构建工具将样式作为内联字符串导入（如 Vite 的 `?inline`），构造 `CSSStyleSheet` 后赋值给 `shadowRoot.adoptedStyleSheets`（或在 `shadowRoot` 内插入 `<style>` 标签）。
+2. **在页面全局保留基础 UI 样式**：挂载到 `document.body` 的弹窗和菜单仍位于 Shadow Root 之外，因此全局文档仍需加载一份 Univer 样式表，否则弹出的浮层会丢失样式。

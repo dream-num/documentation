@@ -2,45 +2,60 @@
 title: Интеграция в Angular
 ---
 
-Начните с [Установка и базовое использование](/guides/pdfs/getting-started/installation). В приведенном ниже примере используется компонент Angular для установки Univer Pdfs в контейнер с явной высотой.
+Перед интеграцией Univer PDFs ознакомьтесь с разделом [установка и базовое использование](/guides/pdfs/getting-started/installation). В примере ниже редактор монтируется в контейнер с явной высотой и корректно уничтожается при размонтировании.
 
-### Шаги интеграции
+## Быстрый старт
 
-1. Создайте экземпляр Univer в `ngAfterViewInit`.
-2. Удалите экземпляр в `ngOnDestroy`.
+### Настройка проекта
 
-### Настройка плагинов [#plugin-configuration]
+Перед созданием компонента выполните две проектные настройки, чтобы стили корректно загрузились, а сборка TypeScript прошла без ошибок:
+
+1. **Подключите глобальные стили**: Angular CLI не поддерживает прямой `import` сторонних `.css`-файлов внутри TypeScript-компонентов. Импортируйте таблицы стилей в `src/styles.css` через `@import` (или добавьте пути в массив `architect.build.options.styles` файла `angular.json`):
+
+   ```css title="src/styles.css"
+   @import '@univerjs/design/lib/index.css';
+   @import '@univerjs/ui/lib/index.css';
+   @import '@univerjs-pro/pdfs-ui/lib/index.css';
+   ```
+
+   Подключайте `@univerjs/design` и `@univerjs/ui` перед стилями UI конкретного продукта, чтобы базовые токены определялись первыми.
+
+2. **Включите `skipLibCheck` в `tsconfig.json`**: некоторые `.d.ts`-файлы Univer ссылаются на типы `react`, тогда как в проектах Angular пакет `@types/react` по умолчанию не установлен. Если `skipLibCheck` равен `false` (или опущен, так как по умолчанию в TypeScript он равен `false`), `ng serve` и `ng build` будут проверять `node_modules/@univerjs/*` и завершатся с ошибками типов. Убедитесь, что указано `"skipLibCheck": true`:
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "skipLibCheck": true
+     }
+   }
+   ```
+
+### Монтирование компонента
+
+1. Инициализируйте Univer в хуке `ngAfterViewInit`, когда элемент контейнера уже доступен.
+2. Вызовите `dispose()` в `ngOnDestroy` и очистите ссылку на экземпляр.
+
+### Конфигурация плагинов [#plugin-configuration]
 
 `UniverUIPlugin`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
-| `container` | `string \| HTMLElement` |  | DOM-элемент для редактора или его идентификатор. |
-
-`UniverLicensePlugin`
-
-| <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
-| --- | --- | --- | --- |
-| `license` | `string` |  | Содержимое клиентского файла лицензии. |
+| `container` | `string \| HTMLElement` |  | DOM-элемент для монтирования редактора или его строковый ID. |
 
 ### Пример кода
 
-```typescript
+```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
 import { Component, ViewChild } from '@angular/core'
-import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { UniverPdfsPlugin } from '@univerjs-pro/pdfs'
 import { UniverPdfsUIPlugin } from '@univerjs-pro/pdfs-ui'
-import PdfsUIruRU from '@univerjs-pro/pdfs-ui/locale/ru-RU'
+import PdfsUIRuRU from '@univerjs-pro/pdfs-ui/locale/ru-RU'
 import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import DesignruRU from '@univerjs/design/locale/ru-RU'
+import DesignRuRU from '@univerjs/design/locale/ru-RU'
 import { UniverUIPlugin } from '@univerjs/ui'
-import UIruRU from '@univerjs/ui/locale/ru-RU'
-
-import '@univerjs/design/lib/index.css'
-import '@univerjs/ui/lib/index.css'
-import '@univerjs-pro/pdfs-ui/lib/index.css'
+import UIRuRU from '@univerjs/ui/locale/ru-RU'
 
 import '@univerjs-pro/pdfs/facade'
 
@@ -60,27 +75,40 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
       locale: LocaleType.RU_RU,
       locales: {
         [LocaleType.RU_RU]: mergeLocales(
-          DesignruRU,
-          UIruRU,
-          PdfsUIruRU,
+          DesignRuRU,
+          UIRuRU,
+          PdfsUIRuRU,
         ),
       },
     })
 
-    univer.registerPlugin(UniverLicensePlugin, {
-      license: 'your license.txt',
-    })
     univer.registerPlugin(UniverUIPlugin, { container })
     univer.registerPlugin(UniverPdfsPlugin)
     univer.registerPlugin(UniverPdfsUIPlugin)
 
     const univerAPI = FUniver.newAPI(univer)
     univerAPI.createPdf({ name: 'Untitled PDF' })
+
     this.univer = univer
   }
 
   ngOnDestroy() {
     this.univer?.dispose()
+    this.univer = undefined
   }
 }
 ```
+
+## Особенности продакшен-окружения
+
+### Запуск вне `NgZone` для оптимизации производительности
+
+В приложениях Angular на базе Zone.js частые вызовы `requestAnimationFrame`, таймеры и события указателя при отрисовке Canvas вызывают лишние циклы проверки изменений. Оберните инициализацию в `NgZone.runOutsideAngular`, чтобы избежать накладных расходов (в zoneless-приложениях это не требуется):
+
+### Серверный рендеринг (`@angular/ssr`)
+
+Если включён `@angular/ssr` или пререндеринг при сборке, проверяйте платформу через `isPlatformBrowser`, чтобы не обращаться к браузерным DOM и Canvas API на сервере:
+
+### Проверка peer-зависимостей
+
+Univer использует React для отображения UI и RxJS для потоков данных. Современные версии `npm` и `pnpm` устанавливают peer-зависимости автоматически; при использовании `yarn` или режима плагинов убедитесь, что установлены `react`, `react-dom` и единственная совместимая копия `rxjs` (`>=7.0.0`).
