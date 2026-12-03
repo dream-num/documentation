@@ -418,11 +418,9 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
               <li
                 key={section.parent.url}
                 className={clsx(
-                  'rounded-lg border transition-[background-color,border-color] duration-200 motion-reduce:transition-none',
+                  'rounded-lg transition-colors duration-200 motion-reduce:transition-none',
                   compact ? 'px-1.5 py-1' : 'px-2 py-1.5',
-                  isActiveSection
-                    ? 'border-docs-accent-border/75 bg-docs-accent-soft/60'
-                    : 'border-transparent hover:bg-muted/45',
+                  isActiveSection ? 'bg-docs-accent-soft/80' : 'hover:bg-muted/50',
                 )}
               >
                 <div className="flex items-center gap-1">
@@ -449,7 +447,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
                   {hasChildren && !isOpen ? (
                     <span
                       aria-hidden="true"
-                      className="shrink-0 rounded-full border border-(--separator) bg-card px-1.5 py-px font-mono text-[10px] leading-tight text-muted-foreground tabular-nums"
+                      className="shrink-0 rounded-full bg-muted/85 px-1.5 py-px font-mono text-[10px] leading-tight text-muted-foreground tabular-nums"
                     >
                       {section.children.length}
                     </span>

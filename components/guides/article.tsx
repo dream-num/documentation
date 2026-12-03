@@ -61,11 +61,11 @@ export async function GuidesArticle({
           <DocsPageActions githubUrl={githubUrl} markdownUrl={markdownUrl} />
         </div>
       </div>
-      <header className="border-b border-(--separator) pb-5">
+      <header className="pb-2">
         <h1 className="text-[28px]/9 font-semibold tracking-[-0.025em] text-foreground">{title}</h1>
         {description ? <p className="mt-2.5 max-w-2xl text-[15px]/6 text-muted-foreground">{description}</p> : null}
       </header>
-      <div className="mt-7 min-w-0">{children}</div>
+      <div className="mt-6 min-w-0">{children}</div>
       <div className="mt-12 border-t border-(--separator) pt-6">
         <DocsFeedback lang={lang} url={url} />
         <DocsPagination

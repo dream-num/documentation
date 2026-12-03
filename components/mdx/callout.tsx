@@ -10,12 +10,12 @@ const calloutStyles = {
   warning: {
     icon: TriangleAlertIcon,
     className:
-      'border-amber-600/25 bg-amber-500/6 [&>svg]:text-amber-600 dark:border-amber-400/25 dark:bg-amber-400/8 dark:[&>svg]:text-amber-400',
+      'border-amber-600/18 bg-amber-500/6 [&>svg]:text-amber-600 dark:border-amber-400/20 dark:bg-amber-400/8 dark:[&>svg]:text-amber-400',
   },
   error: {
     icon: CircleAlertIcon,
     className:
-      'border-red-600/25 bg-red-500/6 [&>svg]:text-red-600 dark:border-red-400/25 dark:bg-red-400/8 dark:[&>svg]:text-red-400',
+      'border-red-600/18 bg-red-500/6 [&>svg]:text-red-600 dark:border-red-400/20 dark:bg-red-400/8 dark:[&>svg]:text-red-400',
   },
 } as const
 
@@ -41,7 +41,7 @@ export function Callout({
   return (
     <div
       className={clsx(
-        `my-4 flex gap-2.5 rounded-md border px-3 py-2.5 text-sm/6 text-foreground`,
+        'my-4 flex gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm/6 text-foreground',
         style.className,
         className,
       )}

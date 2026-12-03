@@ -22,7 +22,7 @@ export function DocsPagination({
       {previous?.url ? (
         <Link
           href={previous.url}
-          className="group flex flex-col justify-center rounded-md border border-(--separator) bg-card px-4 py-3 transition-colors hover:border-docs-accent-border hover:bg-docs-accent-soft/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="group flex flex-col justify-center rounded-lg border border-(--separator) bg-card px-4 py-3 transition-colors hover:border-docs-accent-border hover:bg-docs-accent-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <span className="mb-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <ArrowLeftIcon aria-hidden="true" className="size-3.5 transition-transform group-hover:-translate-x-0.5" />
@@ -36,7 +36,7 @@ export function DocsPagination({
       {next?.url ? (
         <Link
           href={next.url}
-          className="group flex flex-col items-end justify-center rounded-md border border-(--separator) bg-card px-4 py-3 text-right transition-colors hover:border-docs-accent-border hover:bg-docs-accent-soft/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="group flex flex-col items-end justify-center rounded-lg border border-(--separator) bg-card px-4 py-3 text-right transition-colors hover:border-docs-accent-border hover:bg-docs-accent-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <span className="mb-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             {labels.next}

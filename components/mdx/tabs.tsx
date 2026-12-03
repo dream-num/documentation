@@ -32,7 +32,7 @@ export function Tabs({ items, children, className, variant = 'default' }: ITabsP
   return (
     <TabsRoot
       className={clsx(
-        install ? 'my-5' : 'my-5 gap-0 overflow-hidden rounded-md border border-(--separator) bg-card',
+        install ? 'my-5' : 'my-5 gap-0 overflow-hidden rounded-lg border border-(--separator) bg-card',
         className,
       )}
       data-mdx-tabs
@@ -41,7 +41,7 @@ export function Tabs({ items, children, className, variant = 'default' }: ITabsP
       <TabsList
         className={clsx(
           install
-            ? 'inline-flex h-8 w-fit max-w-full self-start overflow-x-auto rounded-md border border-(--separator) bg-docs-panel-head p-0.5'
+            ? 'inline-flex h-8 w-fit max-w-full self-start overflow-x-auto rounded-lg bg-muted/75 p-0.5'
             : 'flex h-9 w-full max-w-full justify-start gap-0.5 overflow-x-auto rounded-none border-b border-(--separator) bg-docs-panel-head px-1.5 py-0',
         )}
       >

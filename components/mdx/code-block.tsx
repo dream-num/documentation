@@ -25,7 +25,7 @@ export function InlineCode({ className, ...props }: ComponentProps<'code'>) {
   return (
     <code
       className={clsx(
-        'rounded border border-(--separator) bg-(--code) px-1.5 py-[0.1em] font-mono text-[0.86em] font-medium wrap-anywhere text-foreground',
+        'rounded-sm bg-muted/80 px-1.5 py-[0.12em] font-mono text-[0.86em] font-medium wrap-anywhere text-foreground',
         className,
       )}
       {...props}
@@ -49,7 +49,7 @@ export function CodeBlockTabs({ children, className, defaultValue, ...props }: C
 
   return (
     <Tabs
-      className={clsx('my-5 gap-0 overflow-hidden rounded-md border border-(--separator) bg-card', className)}
+      className={clsx('my-5 gap-0 overflow-hidden rounded-lg border border-(--separator) bg-card', className)}
       defaultValue={defaultValue ?? findFirstTabValue(children)}
       {...props}
     >
@@ -181,7 +181,7 @@ export function CodeBlock({
 
   return (
     <div
-      className="group relative my-5 overflow-hidden rounded-md border border-(--separator) bg-(--code)"
+      className="group relative my-5 overflow-hidden rounded-lg border border-(--separator) bg-(--code)"
       data-code-block
     >
       <div className="flex h-9 items-center justify-between gap-2 border-b border-(--separator) bg-docs-panel-head pr-1.5 pl-3">
@@ -190,7 +190,7 @@ export function CodeBlock({
           {displayTitle ? (
             <>
               <span className="truncate font-mono text-foreground">{displayTitle}</span>
-              <span className="shrink-0 rounded border border-(--separator) bg-card px-1.5 py-px font-mono text-[10px] leading-4 text-muted-foreground">
+              <span className="shrink-0 rounded bg-muted/85 px-1.5 py-px font-mono text-[10px] leading-4 text-muted-foreground">
                 {language}
               </span>
             </>

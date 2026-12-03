@@ -50,13 +50,10 @@ export async function DocsHeader({
           items={items}
           title={title}
         />
-        <Link
-          aria-label={t('navigation.univer-home')}
-          className="flex shrink-0 items-center border-r border-(--separator) pr-2.5 sm:pr-4"
-          href="/"
-        >
+        <Link aria-label={t('navigation.univer-home')} className="flex shrink-0 items-center pr-1.5 sm:pr-2" href="/">
           <Logo className="h-8 w-auto" />
         </Link>
+        <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-(--separator) sm:block" />
         <PrimaryNavigation items={guideItems} labels={navigationLabels} />
         <div className="min-w-0 flex-1" />
         <div className="flex items-center gap-1">
