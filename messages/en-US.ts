@@ -552,6 +552,9 @@ const enUSMessages = {
     toc: {
       title: 'Table of Contents',
       'no-headings': 'No headings available',
+      'back-to-top': 'Top',
+      'expand-section': 'Expand section',
+      'collapse-section': 'Collapse section',
     },
     feedback: {
       question: 'How is this guide?',
