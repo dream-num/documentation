@@ -362,16 +362,37 @@ await formula.onCalculationResultApplied()
 console.table(workbook.getCircularReferences())
 ```
 
-### 公式错误值 [#formula-error-values]
+### 查找公式出错的单元格 [#formula-error-values]
 
-`@univerjs/engine-formula` 的 `ErrorType` 定义了以下错误码。读取 `getValue()` 后，可用同一包导出的 `ERROR_TYPE_SET` 判断字符串是否匹配错误码。`=1/0` 和 `="#DIV/0!"` 返回的字符串相同，仅凭匹配结果无法判断计算是否出错。
+Univer 会自动在表格中显示公式错误。如果你的应用需要在服务端导出错误清单，可以在计算完成后读取整个工作簿的结果：
+
+```ts
+const workbook = univerAPI.getActiveWorkbook()
+if (workbook) {
+  console.table(workbook.getAllFormulaError())
+}
+```
+
+例如，工作表 `Sheet1` 的 A1 中有公式 `=1/0`，清单会包含一条记录，其中 `sheetName` 为 `Sheet1`，`row` 和 `column` 都是 `0`，`errorType` 为 `#DIV/0!`。只检查一个区域时，用 `sheet.getRange('A1:D20').getFormulaError()`。这两个方法读取已存储的结果，涵盖共享公式和数组公式。导入的单元格如果只有缓存错误值、没有关联公式，会被跳过。
+
+如果要找循环引用，请在计算完成后调用 `workbook.getCircularReferences()`。关闭迭代计算时，循环公式会保留原有缓存值（可能已是 `#CYCLE!`），没有缓存就显示 0。仅搜索 `#CYCLE!` 会漏掉这些单元格。
+
+**只有原始值时如何判断**
+
+如果你的接口只拿到了 `getValue()` 的返回值，可以用 `@univerjs/engine-formula` 导出的 `ERROR_TYPE_SET` 匹配 `ErrorType` 定义的错误码。`=1/0` 和 `="#DIV/0!"` 都返回字符串 `#DIV/0!`，因此匹配成功也可能只是公式返回了同名文本。
+
+```ts
+import type { ErrorType } from '@univerjs/engine-formula'
+import { ERROR_TYPE_SET } from '@univerjs/engine-formula'
+
+function isKnownErrorToken(value: unknown) {
+  return typeof value === 'string' && ERROR_TYPE_SET.has(value as ErrorType)
+}
+```
 
 `#DIV/0!`, `#NAME?`, `#VALUE!`, `#NUM!`, `#N/A`, `#CYCLE!`, `#REF!`, `#SPILL!`, `#CALC!`, `#ERROR!`, `#GETTING_DATA`, `#NULL!`
 
-用 `range.getFormulaError()` 或 `workbook.getAllFormulaError()` 查询已存储的公式结果。两者都涵盖共享公式和数组公式，并跳过导入后仅有缓存错误值、没有公式关联的单元格。
-
-- 关闭迭代计算时，循环公式保留缓存值（可能已是 `#CYCLE!`），没有缓存则返回 0。要定位循环引用，请在计算完成后调用 `workbook.getCircularReferences()`。
-- 缺少结果表达式的 `=LET(a,1)` 会返回 `#ERROR!`。`#GETTING_DATA` 是 Excel 错误码，`ERROR.TYPE` 对它返回 8。显式输入 `=#GETTING_DATA` 可以得到这个最终结果，内置异步计算在等待时不会自动返回它。
+缺少结果表达式的 `=LET(a,1)` 会返回 `#ERROR!`。Excel 错误码 `#GETTING_DATA` 可以是最终值，例如显式输入 `=#GETTING_DATA`。内置异步计算不会用它表示正在加载。
 
 ### 获取公式字符串的计算结果
 

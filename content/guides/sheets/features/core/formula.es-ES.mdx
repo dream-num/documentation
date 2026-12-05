@@ -362,16 +362,37 @@ await formula.onCalculationResultApplied()
 console.table(workbook.getCircularReferences())
 ```
 
-### Valores de error de las fórmulas [#formula-error-values]
+### Encontrar celdas con errores de fórmula [#formula-error-values]
 
-`ErrorType` de `@univerjs/engine-formula` define los códigos siguientes. El conjunto exportado `ERROR_TYPE_SET` permite reconocerlos en el valor devuelto por `getValue()`. Tanto `=1/0` como `="#DIV/0!"` devuelven la misma cadena, por lo que una coincidencia por sí sola no indica si el cálculo falló.
+Univer muestra automáticamente los errores de fórmula en la hoja. Para generar un informe de errores en tu aplicación, lee los resultados del libro cuando termine el cálculo.
+
+```ts
+const workbook = univerAPI.getActiveWorkbook()
+if (workbook) {
+  console.table(workbook.getAllFormulaError())
+}
+```
+
+Si A1 de `Sheet1` contiene `=1/0`, el informe incluye una entrada con `sheetName: 'Sheet1'`, `row: 0`, `column: 0` y `errorType: '#DIV/0!'`. Para comprobar solo un rango, usa `sheet.getRange('A1:D20').getFormulaError()`. Ambos métodos leen los resultados guardados, incluidas las fórmulas compartidas y matriciales. Omiten las celdas importadas que solo contienen un error en caché sin una fórmula asociada.
+
+Para localizar referencias circulares, llama a `workbook.getCircularReferences()` después del cálculo. Si la iteración está desactivada, una fórmula circular conserva su valor en caché (que podría ser `#CYCLE!`) o muestra cero. Buscar solo `#CYCLE!` puede pasar por alto esas celdas.
+
+**Cuando solo se dispone del valor**
+
+Si tu integración solo recibe el resultado de `getValue()`, puedes utilizar `ERROR_TYPE_SET` de `@univerjs/engine-formula` para reconocer los códigos definidos en `ErrorType`. Tanto `=1/0` como `="#DIV/0!"` devuelven la cadena `#DIV/0!`, de modo que una coincidencia por sí sola no identifica un fallo de cálculo.
+
+```ts
+import type { ErrorType } from '@univerjs/engine-formula'
+import { ERROR_TYPE_SET } from '@univerjs/engine-formula'
+
+function isKnownErrorToken(value: unknown) {
+  return typeof value === 'string' && ERROR_TYPE_SET.has(value as ErrorType)
+}
+```
 
 `#DIV/0!`, `#NAME?`, `#VALUE!`, `#NUM!`, `#N/A`, `#CYCLE!`, `#REF!`, `#SPILL!`, `#CALC!`, `#ERROR!`, `#GETTING_DATA`, `#NULL!`
 
-Consulta los resultados almacenados con `range.getFormulaError()` o `workbook.getAllFormulaError()`. Ambos métodos incluyen fórmulas compartidas y matriciales, y omiten las celdas importadas que solo contienen un error en caché sin una fórmula asociada.
-
-- Con la iteración desactivada, una fórmula circular conserva su valor en caché (que puede ser `#CYCLE!`) o devuelve cero. Para localizar las referencias circulares, llama a `workbook.getCircularReferences()` después del cálculo.
-- La fórmula incompleta `=LET(a,1)` devuelve `#ERROR!`. `#GETTING_DATA` es un error de Excel al que `ERROR.TYPE` asigna el código 8. Si se escribe `=#GETTING_DATA`, el error puede ser el resultado final. Los cálculos asíncronos integrados no lo generan automáticamente mientras esperan.
+La fórmula incompleta `=LET(a,1)` devuelve `#ERROR!`. El error de Excel `#GETTING_DATA` puede ser el resultado final, por ejemplo con `=#GETTING_DATA`. Los cálculos asíncronos integrados no lo utilizan como indicador de carga.
 
 ### Obtener resultado de ejecución de cadenas de fórmula
 
