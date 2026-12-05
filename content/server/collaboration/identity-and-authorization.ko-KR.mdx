@@ -8,13 +8,15 @@ Univer Collaboration SDK는 사용자, 역할, 또는 ACL 모델을 정의하지
 
 이 페이지는 [Middleware 및 이벤트](/server/collaboration/middleware-and-events)를 하나의 콘크리트 작업에 적용합니다: 미들웨어를 통해 정체성과 권한성을 통합합니다.
 
-## 편집 및 읽기 권한 검증 [#verify-permissions]
+## 실행 가능한 예제 [#runnable-example]
 
-`pnpm example:permissions`를 실행하고 `http://127.0.0.1:3010`을 열어 세 계정을 차례로 사용해 봅니다.
+권한 동작을 먼저 체험해 보려면 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) 저장소 루트에서 `pnpm example:permissions`를 실행하고 `http://127.0.0.1:3010`을 열어 기본 제공 계정을 전환해 보세요:
 
-1. Bob으로 셀 하나를 수정합니다.
-2. Casey로 전환해 변경 내용이 보이고 해당 셀은 읽기 전용인지 확인합니다.
-3. Dana로 전환해 문서를 열 수 없는지 확인합니다.
+1. Bob(편집자)으로 셀을 수정합니다.
+2. Casey(읽기 전용)로 전환해 변경 내용은 보이지만 편집할 수 없음을 확인합니다.
+3. Dana(권한 없음)로 전환해 문서를 열 수 없음을 확인합니다.
+
+연동 원리를 먼저 이해하고 싶다면 아래의 신원 모델과 권한 경계부터 바로 읽으셔도 됩니다.
 
 ## 신원 모델
 
@@ -85,6 +87,7 @@ Session Ticket HTTP 요청
 | Unit Room 참여 | Endpoint `joinUnit` |
 | 스냅샷, 블록, 변경 집합 읽기 | Service `readUnitData` |
 | 콘텐츠 편집 제출 | Service `submitChangeset` |
+| 콘텐츠 권한 및 보호 범위 검사 | Service `commitChangeset` |
 | Unit 생성 | Service `createUnit` |
 | Unit 삭제 | Service `deleteUnits` |
 | Unit 복구 | Service `recoverUnits` |
@@ -124,9 +127,31 @@ service.use("submitChangeset", async (context, next) => {
 
 위 정책에서는 모든 changeset에 편집 권한이 필요합니다. 뷰어가 댓글을 달 수 있다면 [서버 예제](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)처럼 `isCommentOnlyChangeset()`로 댓글 관련 변경만 포함된 제출을 구분한 뒤 댓글 권한을 확인합니다.
 
-### 시트 변경 검사
+### 콘텐츠 권한 검사
 
-`submitChangeset` 정책은 각 changeset을 한 번만 승인합니다. 변경 적용 가로채기를 활성화하면 서버는 개별 시트 변경(틀 고정, 눈금선, 행 및 열 표시 여부, 시트 삽입 및 복사, 보호 변경)도 검증하며, 이 중 하나라도 호출자의 권한 지점을 벗어나면 전체 changeset을 거부합니다. 가로채기는 `UniverCollaborationServerPlugin`의 `enableMutationApplyInterceptor` 옵션 또는 환경 변수 `ENABLE_MUTATION_APPLY_INTERCEPTOR=true`로 활성화합니다.
+`submitChangeset`은 Unit 수준의 편집 권한을 검사합니다. 시트 보호나 범위 보호처럼 더 세밀한 콘텐츠 권한을 검증하려면 `UniverCollabService` 생성 시 `enableUnitPermissionAnalysis: true`를 켜세요.
+
+이 옵션은 이번 changeset에 필요한 권한만 분석하며 **제출을 자동으로 거부하지 않습니다**. Service는 분석 결과를 `commitChangeset` Middleware의 `context.requiredUnitPermissions`로 전달하며, 애플리케이션은 자체 ACL과 대조해 허용되지 않으면 `CollabError("PERMISSION_DENIED", ...)`를 던져야 합니다:
+
+```ts
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+const service = new UniverCollabService({
+  dbAdapter,
+  enableUnitPermissionAnalysis: true,
+});
+
+service.use("commitChangeset", async (context, next) => {
+  for (const required of context.requiredUnitPermissions) {
+    if (!(await acl.allows(context.userID, required))) {
+      throw new CollabError("PERMISSION_DENIED", "Content permission denied");
+    }
+  }
+  await next();
+});
+```
+
+각 권한 항목의 `objectType`과 `action`은 `@univerjs/protocol`의 `UnitObject` 및 `UnitAction` enum에 대응합니다. 사용법은 [객체 수준 권한 예제](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)를 참고하세요.
 
 ## Unit 수명 주기 보호
 
@@ -204,5 +229,3 @@ univer
 ```
 
 `userID`에 응용 프로그램의 안정적인 사용자 ID를지도하고 서버에서 정통 `context.userID`와 동일하게 유지하십시오. 공동 작업 중에 회원 이름과 아바타는 [- 연혁](/server/collaboration/presence)에서 설명 된 서버의 `connect` Middleware에서 설정됩니다.
-
-[Permissions 예제](/server/collaboration/examples#permissions)는 완전한 runnable 버전입니다.

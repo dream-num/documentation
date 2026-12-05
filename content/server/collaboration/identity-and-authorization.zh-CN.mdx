@@ -8,13 +8,15 @@ Univer Collaboration SDK 不定义用户、角色，也不提供 ACL 模型。�
 
 本页将 [Middleware 与 Event](/server/collaboration/middleware-and-events) 应用到一个具体场景：接入身份与权限。
 
-## 验证编辑与只读权限 [#verify-permissions]
+## 可运行示例 [#runnable-example]
 
-运行 `pnpm example:permissions`，打开 `http://127.0.0.1:3010`，依次切换账号：
+如果想先体验权限效果，可在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) 仓库根目录运行 `pnpm example:permissions`，打开 `http://127.0.0.1:3010` 切换内置账号：
 
-1. 用 Bob 修改一个单元格。
-2. 切换到 Casey，确认能看到刚才的修改，但不能编辑单元格。
-3. 切换到 Dana，确认无法打开这份文档。
+1. 用 Bob（编辑者）修改一个单元格。
+2. 切换到 Casey（只读），确认能看到修改但无法编辑。
+3. 切换到 Dana（无权限），确认无法打开文档。
+
+如果想先了解接入原理，可以直接从下面的身份模型和授权边界开始阅读。
 
 ## 身份模型
 
@@ -84,7 +86,8 @@ Ticket 字符串本身既不包含 `userID`，也不包含 `customData`。`membe
 | WebSocket 建连                    | Endpoint `connect`        |
 | 加入 Unit Room                    | Endpoint `joinUnit`       |
 | 读取 Snapshot、Block 或 Changeset | Service `readUnitData`    |
-| 提交内容修改                      | Service `submitChangeset` |
+| 提交内容修改                       | Service `submitChangeset` |
+| 内容权限与受保护区域校验             | Service `commitChangeset` |
 | 创建 Unit                         | Service `createUnit`      |
 | 删除 Unit                         | Service `deleteUnits`     |
 | 恢复 Unit                         | Service `recoverUnits`    |
@@ -124,9 +127,31 @@ service.use("submitChangeset", async (context, next) => {
 
 上面的策略对所有 changeset 都要求编辑权限。如果查看者也可以评论，可参考[示例的服务端实现](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)，用 `isCommentOnlyChangeset()` 识别纯评论变更集，再检查评论权限。
 
-### 工作表变更检查
+### 内容权限检查
 
-`submitChangeset` 策略会对每个变更集授权一次。开启变更应用拦截后，服务端还会逐条校验工作表变更（包括冻结、网格线、行列显隐、工作表插入与复制、保护规则变更），其中任一条超出调用方的权限点位时，整个变更集都会被拒绝。可通过 `UniverCollaborationServerPlugin` 的 `enableMutationApplyInterceptor` 选项或环境变量 `ENABLE_MUTATION_APPLY_INTERCEPTOR=true` 开启拦截。
+`submitChangeset` 负责 Unit 级别的编辑授权；如果需要校验工作表保护、区域保护等更细粒度的内容权限，在创建 `UniverCollabService` 时开启 `enableUnitPermissionAnalysis: true`。
+
+该选项只负责分析本次变更集涉及哪些权限需求，**不会自动拒绝提交**。Service 会把分析结果放到 `commitChangeset` Middleware 的 `context.requiredUnitPermissions` 中，由应用对照自身 ACL 逐项校验，不满足时抛出 `CollabError("PERMISSION_DENIED", ...)`：
+
+```ts
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+const service = new UniverCollabService({
+  dbAdapter,
+  enableUnitPermissionAnalysis: true,
+});
+
+service.use("commitChangeset", async (context, next) => {
+  for (const required of context.requiredUnitPermissions) {
+    if (!(await acl.allows(context.userID, required))) {
+      throw new CollabError("PERMISSION_DENIED", "Content permission denied");
+    }
+  }
+  await next();
+});
+```
+
+每条权限项中的 `objectType` 与 `action` 对应 `@univerjs/protocol` 的 `UnitObject` 和 `UnitAction` 枚举。用法可参考[对象级权限示例](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)。
 
 ## 保护 Unit 生命周期
 
@@ -204,5 +229,3 @@ univer
 ```
 
 将应用的稳定用户 ID 映射到 `userID`，并与服务端认证得到的 `context.userID` 保持一致。协同过程中共享的成员名称与头像在服务端 `connect` Middleware 中设置，详见[在线成员与协作光标](/server/collaboration/presence)。
-
-完整可运行的版本见 [Permissions 示例](/server/collaboration/examples#permissions)。

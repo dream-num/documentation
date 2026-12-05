@@ -8,13 +8,15 @@ Univer Collaboration SDK 不定義使用者、角色，也不提供 ACL 模型�
 
 本頁將 [Middleware 與 Event](/server/collaboration/middleware-and-events) 應用到一個具體場景：接入身分與權限。
 
-## 驗證編輯與唯讀權限 [#verify-permissions]
+## 可執行範例 [#runnable-example]
 
-執行 `pnpm example:permissions`，開啟 `http://127.0.0.1:3010`，依序切換帳號。
+如果想先體驗權限效果，可在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) 儲存庫根目錄執行 `pnpm example:permissions`，開啟 `http://127.0.0.1:3010` 切換內建帳號：
 
-1. 用 Bob 修改一個儲存格。
-2. 切換到 Casey，確認能看到剛才的修改，但不能編輯儲存格。
-3. 切換到 Dana，確認無法開啟這份文件。
+1. 用 Bob（編輯者）修改一個儲存格。
+2. 切換到 Casey（唯讀），確認能看到修改但無法編輯。
+3. 切換到 Dana（無權限），確認無法開啟文件。
+
+如果想先瞭解接入原理，可以直接從下面的身分模型與授權邊界開始閱讀。
 
 ## 身分模型
 
@@ -85,6 +87,7 @@ Ticket 字串本身既不包含 `userID`，也不包含 `customData`。`memberID
 | 加入 Unit Room | Endpoint `joinUnit` |
 | 讀取快照、區塊或變更集 | Service `readUnitData` |
 | 提交內容編輯 | Service `submitChangeset` |
+| 內容權限與受保護範圍校驗 | Service `commitChangeset` |
 | 建立 Unit | Service `createUnit` |
 | 刪除 Unit | Service `deleteUnits` |
 | 還原 Unit | Service `recoverUnits` |
@@ -124,9 +127,31 @@ service.use("submitChangeset", async (context, next) => {
 
 上述策略對所有 changeset 都要求編輯權限。如果檢視者也可以留言，可參考[範例的伺服器實作](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)，用 `isCommentOnlyChangeset()` 識別僅含留言操作的變更集，再檢查留言權限。
 
-### 工作表變更檢查
+### 內容權限檢查
 
-`submitChangeset` 策略只對每個變更集授權一次。開啟變更套用攔截後，伺服器還會逐條校驗工作表變更，包括凍結、網格線、列與欄的顯示狀態、工作表插入與複製，以及保護規則變更。其中任一項超出呼叫方的權限點位時，整個變更集都會被拒絕。可透過 `UniverCollaborationServerPlugin` 的 `enableMutationApplyInterceptor` 選項，或環境變數 `ENABLE_MUTATION_APPLY_INTERCEPTOR=true` 開啟攔截。
+`submitChangeset` 負責 Unit 層級的編輯授權；如果需要校驗工作表保護、範圍保護等更細粒度的內容權限，在建立 `UniverCollabService` 時開啟 `enableUnitPermissionAnalysis: true`。
+
+該選項只負責分析本次變更集涉及哪些權限需求，**不會自動拒絕提交**。Service 會把分析結果放到 `commitChangeset` Middleware 的 `context.requiredUnitPermissions` 中，由應用對照自身 ACL 逐項校驗，不滿足時拋出 `CollabError("PERMISSION_DENIED", ...)`：
+
+```ts
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+const service = new UniverCollabService({
+  dbAdapter,
+  enableUnitPermissionAnalysis: true,
+});
+
+service.use("commitChangeset", async (context, next) => {
+  for (const required of context.requiredUnitPermissions) {
+    if (!(await acl.allows(context.userID, required))) {
+      throw new CollabError("PERMISSION_DENIED", "Content permission denied");
+    }
+  }
+  await next();
+});
+```
+
+每筆權限項中的 `objectType` 與 `action` 對應 `@univerjs/protocol` 的 `UnitObject` 與 `UnitAction` 列舉。用法可參考[物件級權限範例](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)。
 
 ## 保護 Unit 生命週期
 
@@ -204,5 +229,3 @@ univer
 ```
 
 將應用的穩定使用者 ID 對映到 `userID`，並與伺服器端認證得到的 `context.userID` 保持一致。協同過程中共享的成員名稱與頭像在伺服器端 `connect` Middleware 中設定，詳見[線上成員與協作游標](/server/collaboration/presence)。
-
-完整可執行的版本見 [Permissions 範例](/server/collaboration/examples#permissions)。
