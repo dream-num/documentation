@@ -8,13 +8,15 @@ The Univer Collaboration SDK does not define users, roles, or an ACL model. An a
 
 This page applies [Middleware and Events](/server/collaboration/middleware-and-events) to one concrete task: integrating identity and authorization through Middleware.
 
-## Verify permissions [#verify-permissions]
+## Runnable example [#runnable-example]
 
-Run `pnpm example:permissions`, open `http://127.0.0.1:3010`, and try three accounts in turn:
+To try permissions first, run `pnpm example:permissions` from the root of the [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) repository, open `http://127.0.0.1:3010`, and switch between the built-in accounts:
 
-1. As Bob, change a cell.
-2. Switch to Casey. Verify that the change is visible and the cell is read-only.
-3. Switch to Dana. Verify that you cannot open the document.
+1. As Bob (editor), edit a cell.
+2. Switch to Casey (read-only) and confirm you can see the change but cannot edit.
+3. Switch to Dana (no access) and confirm you cannot open the document.
+
+If you prefer to learn how integration works first, start with the identity model and authorization boundaries below.
 
 ## Identity model
 
@@ -85,6 +87,7 @@ The ticket string contains neither `userID` nor `customData`. `memberID` identif
 | Joining a Unit Room                      | Endpoint `joinUnit`       |
 | Reading Snapshots, Blocks, or Changesets | Service `readUnitData`    |
 | Submitting content edits                 | Service `submitChangeset` |
+| Content permissions and protected ranges | Service `commitChangeset` |
 | Creating a Unit                          | Service `createUnit`      |
 | Deleting Units                           | Service `deleteUnits`     |
 | Recovering Units                         | Service `recoverUnits`    |
@@ -124,9 +127,31 @@ service.use("submitChangeset", async (context, next) => {
 
 This policy requires edit access for every changeset. If viewers can comment, use `isCommentOnlyChangeset()` as in the [server example](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts) to authorize comment anchors separately.
 
-### Sheet mutation checks
+### Content permission checks
 
-The `submitChangeset` policy authorizes each changeset once. With mutation apply interception enabled, the server also validates individual sheet mutations, including freeze, gridlines, row and column visibility, sheet insertion and copy, and protection changes, and rejects the whole changeset when one of them exceeds the caller's permission points. Enable interception with the `enableMutationApplyInterceptor` option of `UniverCollaborationServerPlugin`, or with `ENABLE_MUTATION_APPLY_INTERCEPTOR=true` in the environment.
+`submitChangeset` handles Unit-level edit authorization. To enforce finer-grained content permissions such as worksheet protection or range protection, enable `enableUnitPermissionAnalysis: true` when creating `UniverCollabService`.
+
+This option only analyzes which permissions a changeset requires; **it never rejects a submission automatically**. The Service passes the analysis result as `context.requiredUnitPermissions` in `commitChangeset` Middleware, where the application checks each entry against its own ACL and throws `CollabError("PERMISSION_DENIED", ...)` when not permitted:
+
+```ts
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+const service = new UniverCollabService({
+  dbAdapter,
+  enableUnitPermissionAnalysis: true,
+});
+
+service.use("commitChangeset", async (context, next) => {
+  for (const required of context.requiredUnitPermissions) {
+    if (!(await acl.allows(context.userID, required))) {
+      throw new CollabError("PERMISSION_DENIED", "Content permission denied");
+    }
+  }
+  await next();
+});
+```
+
+The `objectType` and `action` fields map to the `UnitObject` and `UnitAction` enums from `@univerjs/protocol`. See the [object-level permissions example](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions) for usage.
 
 ## Protect Unit lifecycle
 
@@ -204,5 +229,3 @@ univer
 ```
 
 Map the application's stable user ID to `userID` and keep it identical to the authenticated `context.userID` on the server. The member names and avatars shared during collaboration are set in the server's `connect` Middleware, as described in [Presence](/server/collaboration/presence).
-
-The [Permissions example](/server/collaboration/examples#permissions) is the complete runnable version.

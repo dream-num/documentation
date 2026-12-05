@@ -8,13 +8,15 @@ El Univer Collaboration SDK no define usuarios, roles o un modelo ACL. Una aplic
 
 Esta página aplica [Medios y Eventos](/server/collaboration/middleware-and-events) a una tarea concreta: integración de la identidad y la autorización a través de Middleware.
 
-## Verificar los permisos [#verify-permissions]
+## Ejemplo ejecutable [#runnable-example]
 
-Ejecuta `pnpm example:permissions`, abre `http://127.0.0.1:3010` y prueba las tres cuentas por turnos.
+Para probar primero el comportamiento de los permisos, ejecuta `pnpm example:permissions` desde la raíz del repositorio [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions), abre `http://127.0.0.1:3010` y alterna entre las cuentas integradas:
 
-1. Con la cuenta de Bob, modifica una celda.
-2. Cambia a Casey. Comprueba que el cambio es visible y que la celda es de solo lectura.
-3. Cambia a Dana. Comprueba que no puedes abrir el documento.
+1. Con Bob (editor), modifica una celda.
+2. Cambia a Casey (solo lectura) y comprueba que ves el cambio pero no puedes editar.
+3. Cambia a Dana (sin acceso) y comprueba que no puedes abrir el documento.
+
+Si prefieres conocer primero cómo funciona la integración, empieza por el modelo de identidad y los límites de autorización a continuación.
 
 ## Modelo de identidad
 
@@ -85,6 +87,7 @@ La cadena de tickets no contiene `userID` ni `customData`. `memberID` identifica
 | Entrada en una Room de Unit | Endpoint `joinUnit` |
 | Lectura de instantáneas, bloques o conjuntos de cambios | Service `readUnitData` |
 | Envío de ediciones de contenido | Service `submitChangeset` |
+| Permisos de contenido y rangos protegidos | Service `commitChangeset` |
 | Creación de una Unit | Service `createUnit` |
 | Eliminación de Units | Service `deleteUnits` |
 | Recuperación de Units | Service `recoverUnits` |
@@ -124,9 +127,31 @@ service.use("submitChangeset", async (context, next) => {
 
 Esta política exige permiso de edición para cada changeset. Si los lectores pueden comentar, usa `isCommentOnlyChangeset()` como en el [ejemplo de servidor](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts) para autorizar por separado las anclas de los comentarios.
 
-### Comprobaciones de mutaciones de hojas
+### Comprobaciones de permisos de contenido
 
-La política `submitChangeset` autoriza cada changeset una vez. Con la interceptación de aplicación de mutaciones activada, el servidor también valida cada mutación de la hoja, incluidas la congelación, las líneas de cuadrícula, la visibilidad de filas y columnas, la inserción y copia de hojas, y los cambios de protección, y rechaza el changeset completo cuando una de ellas excede los puntos de permiso del solicitante. Active la interceptación con la opción `enableMutationApplyInterceptor` de `UniverCollaborationServerPlugin`, o con `ENABLE_MUTATION_APPLY_INTERCEPTOR=true` en el entorno.
+`submitChangeset` gestiona la autorización de edición a nivel de Unit. Para comprobar permisos de contenido más granulares, como protección de hojas o de rangos, activa `enableUnitPermissionAnalysis: true` al crear `UniverCollabService`.
+
+Esta opción solo analiza qué permisos requiere un changeset y **nunca rechaza un envío automáticamente**. El Service expone el resultado en `context.requiredUnitPermissions` dentro del Middleware `commitChangeset`, donde la aplicación valida cada entrada frente a su propia ACL y lanza `CollabError("PERMISSION_DENIED", ...)` si no está permitida:
+
+```ts
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+const service = new UniverCollabService({
+  dbAdapter,
+  enableUnitPermissionAnalysis: true,
+});
+
+service.use("commitChangeset", async (context, next) => {
+  for (const required of context.requiredUnitPermissions) {
+    if (!(await acl.allows(context.userID, required))) {
+      throw new CollabError("PERMISSION_DENIED", "Content permission denied");
+    }
+  }
+  await next();
+});
+```
+
+Los campos `objectType` y `action` corresponden a las enumeraciones `UnitObject` y `UnitAction` de `@univerjs/protocol`. Consulta el [ejemplo de permisos a nivel de objeto](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions) para ver su uso.
 
 ## Proteger el ciclo de vida de las Units
 
@@ -204,5 +229,3 @@ univer
 ```
 
 Mapea el ID de usuario estable de la aplicación a `userID` y manténgalo idéntico al `context.userID` autenticado en el servidor. Los nombres de los miembros y avatares compartidos durante la colaboración se establecen en el `connect` Middleware del servidor, como se describe en [Presencia](/server/collaboration/presence).
-
-El [Ejemplo de permisos](/server/collaboration/examples#permissions) es la versión completa ejecutable.

@@ -8,13 +8,15 @@ Univer Collaboration SDK не определяет пользователей, �
 
 На этой странице [Промежуточное ПО и события](/server/collaboration/middleware-and-events) применяется к одной конкретной задаче: интеграции идентификации и авторизации через Middleware.
 
-## Проверка прав [#verify-permissions]
+## Запускаемый пример [#runnable-example]
 
-Запустите `pnpm example:permissions`, откройте `http://127.0.0.1:3010` и по очереди войдите под тремя учётными записями.
+Чтобы сначала опробовать работу прав доступа, запустите `pnpm example:permissions` из корня репозитория [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions), откройте `http://127.0.0.1:3010` и переключитесь между встроенными учётными записями:
 
-1. Войдите как Bob и измените ячейку.
-2. Переключитесь на Casey. Убедитесь, что изменение видно, а ячейка доступна только для чтения.
-3. Переключитесь на Dana. Убедитесь, что документ не открывается.
+1. От имени Bob (редактор) измените ячейку.
+2. Переключитесь на Casey (только чтение) и убедитесь, что изменение видно, но редактировать нельзя.
+3. Переключитесь на Dana (нет доступа) и убедитесь, что документ не открывается.
+
+Если хотите сначала изучить принцип интеграции, начните с модели идентификации и границ авторизации ниже.
 
 ## Модель идентификации
 
@@ -85,6 +87,7 @@ HTTP-запрос Session Ticket
 | Вход в Room Unit | Endpoint `joinUnit` |
 | Чтение снимков, блоков и наборов изменений | Service `readUnitData` |
 | Отправка правок содержимого | Service `submitChangeset` |
+| Права на содержимое и защищённые диапазоны | Service `commitChangeset` |
 | Создание Unit | Service `createUnit` |
 | Удаление Units | Service `deleteUnits` |
 | Восстановление Units | Service `recoverUnits` |
@@ -124,9 +127,31 @@ service.use("submitChangeset", async (context, next) => {
 
 Эта политика требует права на редактирование для каждого набора изменений. Если читателям разрешено комментировать, используйте `isCommentOnlyChangeset()`, как в [примере на сервере](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts), чтобы отдельно проверить права на отправку привязок комментариев.
 
-### Проверки мутаций листа
+### Проверки прав на содержимое
 
-Политика `submitChangeset` авторизует каждый набор изменений один раз. При включённом перехвате применения мутаций сервер также проверяет отдельные мутации листа, включая закрепление, линии сетки, видимость строк и столбцов, вставку и копирование листа, а также изменения защиты, и отклоняет весь набор изменений, если одна из них выходит за пределы точек разрешения вызывающей стороны. Включите перехват с помощью параметра `enableMutationApplyInterceptor` плагина `UniverCollaborationServerPlugin` или через переменную среды `ENABLE_MUTATION_APPLY_INTERCEPTOR=true`.
+`submitChangeset` отвечает за авторизацию редактирования на уровне Unit. Чтобы проверять более детальные права на содержимое — например, защиту листов или диапазонов — включите `enableUnitPermissionAnalysis: true` при создании `UniverCollabService`.
+
+Этот параметр только анализирует, какие права требуются для набора изменений, и **не отклоняет отправку автоматически**. Service передаёт результат анализа в `context.requiredUnitPermissions` Middleware `commitChangeset`, где приложение проверяет каждую запись по собственной ACL и выбрасывает `CollabError("PERMISSION_DENIED", ...)` при отсутствии прав:
+
+```ts
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+const service = new UniverCollabService({
+  dbAdapter,
+  enableUnitPermissionAnalysis: true,
+});
+
+service.use("commitChangeset", async (context, next) => {
+  for (const required of context.requiredUnitPermissions) {
+    if (!(await acl.allows(context.userID, required))) {
+      throw new CollabError("PERMISSION_DENIED", "Content permission denied");
+    }
+  }
+  await next();
+});
+```
+
+Поля `objectType` и `action` соответствуют перечислениям `UnitObject` и `UnitAction` из `@univerjs/protocol`. Пример использования см. в [примере объектных прав доступа](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions).
 
 ## Защита жизненного цикла Unit
 
@@ -204,5 +229,3 @@ univer
 ```
 
 Сопоставьте стабильный идентификатор пользователя приложения с `userID` и сохраните его идентичным аутентифицированному `context.userID` на сервере.Имена участников и аватары, используемые во время совместной работы, установлены в промежуточном программном обеспечении `connect` сервера, как описано в [Присутствие](/server/collaboration/presence).
-
-[Пример разрешений](/server/collaboration/examples#permissions) - это полная версия.
