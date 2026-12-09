@@ -73,7 +73,7 @@ const memberDescriptions = {
   'FBoard.getInteractionMode': 'Returns the current board interaction mode.',
   'FBoard.setInteractionMode': 'Sets the board interaction mode for pointer interactions.',
   'FFormula.moveFormulaRefOffset':
-    'Shifts cell and range references in a formula string by a column and row offset without modifying the workbook. Function names, worksheet names, and string literals stay unchanged. References that move before column `A` or row `1` become `#REF!`.',
+    'Shifts cell and range references in a formula string by a column and row offset without modifying the workbook. References that move before column `A` or row `1` become `#REF!`.',
   'FSheetPivotChart.unitId': 'The workbook identifier that owns this PivotChart.',
   'FSheetPivotChart.subUnitId': 'The worksheet identifier that hosts this PivotChart.',
   'FSheetPivotChart.pivotChartId': 'The stable identifier of this PivotChart.',
