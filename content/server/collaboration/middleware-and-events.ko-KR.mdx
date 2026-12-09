@@ -114,13 +114,35 @@ Endpoint의 `session.userID` 및 `session.customData`는 세션 티켓 발행 HT
 | `commitChangeset` | 변경 집합을 후보 상태에 적용한 후, Adapter가 저장하기 전 | 콘텐츠 권한 검사 및 이번 제출과 함께 저장할 메타데이터 설정 |
 
 ```ts
-service.use("createUnit", async (context, next) => {
-  await creationPolicy.assertAllowed({
-    userID: context.userID,
-    unitID: context.request.snapshot.unitID,
-    type: context.request.snapshot.type,
+// 1. 중복 제거 및 OT 이전
+service.use("submitChangeset", async (context, next) => {
+  console.log("submitChangeset", {
+    userID: context.userID, // 사용자 ID
+    unitID: context.request.changeset.unitID, // 클라이언트가 제출한 원본 changeset(OT 이전)
+    baseRev: context.request.changeset.baseRev, // 클라이언트 제출의 기준 revision
   });
-  context.customData.creationPolicyChecked = true;
+  await next();
+});
+
+// 2. OT 이후, 문서에 적용하기 이전
+service.use("applyChangeset", async (context, next) => {
+  console.log("applyChangeset", {
+    attempt: context.attempt, // revision 충돌 재시도 시 증가
+    currentRevision: context.currentRevision, // OT 후 현재 최신 revision
+    // currentRevision에 맞춰 OT 변환된 changeset(context.request.changeset은 OT 이전 원본 제출)
+    mutations: context.changeset.mutations.length,
+  });
+  await next();
+});
+
+// 3. 후보 상태에 적용한 후, 스토리지에 기록하기 이전
+service.use("commitChangeset", async (context, next) => {
+  console.log("commitChangeset", {
+    attempt: context.attempt, // revision 충돌 재시도 시 증가
+    expectedHeadRevision: context.expectedHeadRevision, // 스토리지 CAS 쓰기가 기대하는 revision
+    revision: context.changeset.revision, // 영구 저장될 변환된 changeset
+    requiredPermissions: context.requiredUnitPermissions.length, // enableUnitPermissionAnalysis가 true일 때 채워짐
+  });
   await next();
 });
 ```

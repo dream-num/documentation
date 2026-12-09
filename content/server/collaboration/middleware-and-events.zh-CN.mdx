@@ -114,13 +114,35 @@ Service Middleware 作用于权威协同数据的生命周期：
 | `commitChangeset` | changeset 已应用到候选状态，Adapter 写入之前 | 检查内容权限，设置要随本次提交保存的 metadata |
 
 ```ts
-service.use("createUnit", async (context, next) => {
-  await creationPolicy.assertAllowed({
-    userID: context.userID,
-    unitID: context.request.snapshot.unitID,
-    type: context.request.snapshot.type,
+// 1. 去重和 OT 之前
+service.use("submitChangeset", async (context, next) => {
+  console.log("submitChangeset", {
+    userID: context.userID, // 用户 ID
+    unitID: context.request.changeset.unitID, // 客户端提交的原始 changeset（OT 之前）
+    baseRev: context.request.changeset.baseRev, // 客户端提交时所基于的 revision
   });
-  context.customData.creationPolicyChecked = true;
+  await next();
+});
+
+// 2. OT 完成后，应用到文档之前
+service.use("applyChangeset", async (context, next) => {
+  console.log("applyChangeset", {
+    attempt: context.attempt, // revision 冲突重试时递增
+    currentRevision: context.currentRevision, // OT 对齐后的当前最新 revision
+    // OT 转换后、已对齐到 currentRevision 的 changeset（context.request.changeset 为 OT 前的原始提交）
+    mutations: context.changeset.mutations.length,
+  });
+  await next();
+});
+
+// 3. 已应用到候选状态，写入存储之前
+service.use("commitChangeset", async (context, next) => {
+  console.log("commitChangeset", {
+    attempt: context.attempt, // revision 冲突重试时递增
+    expectedHeadRevision: context.expectedHeadRevision, // 存储 CAS 写入期望的当前 revision
+    revision: context.changeset.revision, // 转换后准备持久化的 changeset
+    requiredPermissions: context.requiredUnitPermissions.length, // 开启 enableUnitPermissionAnalysis 时填充
+  });
   await next();
 });
 ```

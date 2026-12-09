@@ -114,13 +114,35 @@ Service Middleware охватывает жизненный цикл автори
 | `commitChangeset` | После применения changeset к промежуточному состоянию, до записи через Adapter | Проверить права на содержимое и задать метаданные, которые нужно сохранить с этой отправкой |
 
 ```ts
-service.use("createUnit", async (context, next) => {
-  await creationPolicy.assertAllowed({
-    userID: context.userID,
-    unitID: context.request.snapshot.unitID,
-    type: context.request.snapshot.type,
+// 1. До дедупликации и OT
+service.use("submitChangeset", async (context, next) => {
+  console.log("submitChangeset", {
+    userID: context.userID, // ID пользователя
+    unitID: context.request.changeset.unitID, // Исходная отправка клиента (до OT)
+    baseRev: context.request.changeset.baseRev, // Ревизия, на которой клиент основал отправку
   });
-  context.customData.creationPolicyChecked = true;
+  await next();
+});
+
+// 2. После OT, до применения к документу
+service.use("applyChangeset", async (context, next) => {
+  console.log("applyChangeset", {
+    attempt: context.attempt, // Увеличивается при повторе из-за конфликта ревизий
+    currentRevision: context.currentRevision, // Текущая ревизия после OT
+    // Преобразованный через OT changeset, выровненный по currentRevision (context.request.changeset — исходная отправка до OT)
+    mutations: context.changeset.mutations.length,
+  });
+  await next();
+});
+
+// 3. После применения к промежуточному состоянию, до записи в хранилище
+service.use("commitChangeset", async (context, next) => {
+  console.log("commitChangeset", {
+    attempt: context.attempt, // Увеличивается при повторе из-за конфликта ревизий
+    expectedHeadRevision: context.expectedHeadRevision, // Ревизия, ожидаемая при CAS-записи в хранилище
+    revision: context.changeset.revision, // Преобразованный changeset для сохранения
+    requiredPermissions: context.requiredUnitPermissions.length, // Заполняется при enableUnitPermissionAnalysis: true
+  });
   await next();
 });
 ```
