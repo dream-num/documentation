@@ -114,13 +114,36 @@ Service Middleware cubre el ciclo de vida de los datos de colaboración autoriza
 | `commitChangeset` | Después de aplicar el changeset al estado candidato y antes de que el Adapter lo guarde | Comprobar los permisos de contenido y definir los metadatos que se guardarán con el envío |
 
 ```ts
-service.use("createUnit", async (context, next) => {
-  await creationPolicy.assertAllowed({
-    userID: context.userID,
-    unitID: context.request.snapshot.unitID,
-    type: context.request.snapshot.type,
+// 1. Antes de la deduplicación y la OT
+service.use("submitChangeset", async (context, next) => {
+  console.log("submitChangeset", {
+    userID: context.userID, // ID del usuario autenticado
+    unitID: context.request.changeset.unitID, // Envío original del cliente (antes de la OT)
+    baseRev: context.request.changeset.baseRev, // Revisión en la que el cliente basó el envío
   });
-  context.customData.creationPolicyChecked = true;
+  await next();
+});
+
+// 2. Después de la OT, antes de aplicar al documento
+service.use("applyChangeset", async (context, next) => {
+  console.log("applyChangeset", {
+    attempt: context.attempt, // Se incrementa en cada reintento por conflicto de revisión
+    currentRevision: context.currentRevision, // Revisión actual tras la OT
+    // Operaciones transformadas por OT y alineadas con currentRevision;
+    // lee context.changeset en lugar de context.request.changeset para comprobaciones basadas en posición
+    mutations: context.changeset.mutations.length,
+  });
+  await next();
+});
+
+// 3. Tras aplicar al estado candidato, antes de guardar en almacenamiento
+service.use("commitChangeset", async (context, next) => {
+  console.log("commitChangeset", {
+    attempt: context.attempt, // Se incrementa en cada reintento por conflicto de revisión
+    expectedHeadRevision: context.expectedHeadRevision, // Revisión esperada por la escritura CAS en almacenamiento
+    revision: context.changeset.revision, // Changeset transformado que se va a persistir
+    requiredPermissions: context.requiredUnitPermissions.length, // Se rellena cuando enableUnitPermissionAnalysis es true
+  });
   await next();
 });
 ```

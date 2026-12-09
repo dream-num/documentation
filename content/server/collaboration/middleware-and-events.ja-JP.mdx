@@ -114,13 +114,36 @@ endpoint.use("receivePresence", async (context, next) => {
 | `commitChangeset` | 変更セットを候補状態に適用した後、Adapter が書き込む前 | コンテンツ権限を確認し、今回の送信と一緒に保存するメタデータを設定する |
 
 ```ts
-service.use("createUnit", async (context, next) => {
-  await creationPolicy.assertAllowed({
-    userID: context.userID,
-    unitID: context.request.snapshot.unitID,
-    type: context.request.snapshot.type,
+// 1. 重複排除と OT の前
+service.use("submitChangeset", async (context, next) => {
+  console.log("submitChangeset", {
+    userID: context.userID, // 認証済みユーザー ID
+    unitID: context.request.changeset.unitID, // クライアントが送信した元の changeset（OT 前）
+    baseRev: context.request.changeset.baseRev, // クライアント送信時の基準 revision
   });
-  context.customData.creationPolicyChecked = true;
+  await next();
+});
+
+// 2. OT の後、ドキュメントに適用する前
+service.use("applyChangeset", async (context, next) => {
+  console.log("applyChangeset", {
+    attempt: context.attempt, // リビジョン競合の再試行ごとに増加
+    currentRevision: context.currentRevision, // OT 後の現在の最新 revision
+    // currentRevision に合わせて OT 変換された操作。
+    // 行や範囲など位置に依存する検証では context.request.changeset ではなく context.changeset を参照する
+    mutations: context.changeset.mutations.length,
+  });
+  await next();
+});
+
+// 3. 候補状態への適用後、ストレージ書き込み前
+service.use("commitChangeset", async (context, next) => {
+  console.log("commitChangeset", {
+    attempt: context.attempt, // リビジョン競合の再試行ごとに増加
+    expectedHeadRevision: context.expectedHeadRevision, // ストレージの CAS 書き込みが期待する revision
+    revision: context.changeset.revision, // 永続化される変換済み changeset
+    requiredPermissions: context.requiredUnitPermissions.length, // enableUnitPermissionAnalysis が true のときに設定される
+  });
   await next();
 });
 ```

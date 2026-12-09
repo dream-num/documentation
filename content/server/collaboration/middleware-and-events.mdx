@@ -114,13 +114,36 @@ Service Middleware covers the lifecycle of authoritative collaboration data:
 | `commitChangeset` | After applying the changeset to the candidate state, before the Adapter writes it to storage | Check content permissions, and set metadata to save with the submission |
 
 ```ts
-service.use("createUnit", async (context, next) => {
-  await creationPolicy.assertAllowed({
-    userID: context.userID,
-    unitID: context.request.snapshot.unitID,
-    type: context.request.snapshot.type,
+// 1. Before deduplication and OT
+service.use("submitChangeset", async (context, next) => {
+  console.log("submitChangeset", {
+    userID: context.userID, // Authenticated user ID
+    unitID: context.request.changeset.unitID, // Client's original submission (pre-OT)
+    baseRev: context.request.changeset.baseRev, // Revision the client based this submission on
   });
-  context.customData.creationPolicyChecked = true;
+  await next();
+});
+
+// 2. After OT, before applying to the document
+service.use("applyChangeset", async (context, next) => {
+  console.log("applyChangeset", {
+    attempt: context.attempt, // Increments on revision conflict retry
+    currentRevision: context.currentRevision, // Current head revision after OT
+    // OT-transformed operations aligned to currentRevision;
+    // read context.changeset instead of context.request.changeset for position-based checks
+    mutations: context.changeset.mutations.length,
+  });
+  await next();
+});
+
+// 3. After applying to the candidate state, before storage commit
+service.use("commitChangeset", async (context, next) => {
+  console.log("commitChangeset", {
+    attempt: context.attempt, // Increments on revision conflict retry
+    expectedHeadRevision: context.expectedHeadRevision, // Revision expected by the storage CAS write
+    revision: context.changeset.revision, // Transformed changeset to be persisted
+    requiredPermissions: context.requiredUnitPermissions.length, // Populated when enableUnitPermissionAnalysis is true
+  });
   await next();
 });
 ```
