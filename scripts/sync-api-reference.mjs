@@ -72,8 +72,6 @@ const fieldDescriptions = {
 const memberDescriptions = {
   'FBoard.getInteractionMode': 'Returns the current board interaction mode.',
   'FBoard.setInteractionMode': 'Sets the board interaction mode for pointer interactions.',
-  'FFormula.moveFormulaRefOffset':
-    'Shifts cell and range references in a formula string by a column and row offset without modifying the workbook. References that move before column `A` or row `1` become `#REF!`.',
   'FSheetPivotChart.unitId': 'The workbook identifier that owns this PivotChart.',
   'FSheetPivotChart.subUnitId': 'The worksheet identifier that hosts this PivotChart.',
   'FSheetPivotChart.pivotChartId': 'The stable identifier of this PivotChart.',
@@ -83,22 +81,6 @@ const memberDescriptions = {
     "Returns the horizontal alignment of the top-left cell as `'left'`, `'center'`, or `'normal'` (right alignment). Default and other core alignment values return `'general'`, which is not accepted by `setHorizontalAlignment()`.",
   'FRange.getHorizontalAlignments':
     "Returns a two-dimensional array of horizontal alignments: `'left'`, `'center'`, or `'normal'` (right alignment). Default and other core alignment values return `'general'`, which is not accepted by `setHorizontalAlignment()`.",
-}
-
-const memberParameterDescriptions = {
-  'FFormula.moveFormulaRefOffset': {
-    formulaString: 'Formula string to shift, such as `=SUM(A1,B2)`.',
-    refOffsetX: 'Column offset to apply (positive moves right, negative moves left).',
-    refOffsetY: 'Row offset to apply (positive moves down, negative moves up).',
-    ignoreAbsolute:
-      'When `true`, shifts `$`-locked rows and columns as well while keeping the `$` markers. Defaults to `false`, leaving absolute references unchanged.',
-  },
-}
-
-const memberExamples = {
-  'FFormula.moveFormulaRefOffset': [
-    "```ts\nconst formulaEngine = univerAPI.getFormula()\nconst result = formulaEngine.moveFormulaRefOffset('=SUM(A1,B2)', 1, 1)\nconsole.log(result) // '=SUM(B2,C3)'\n```",
-  ],
 }
 
 function writeReference(file, content) {
@@ -468,10 +450,7 @@ export function renderMember(member, anchor, checker, links = new Map()) {
         .filter(Boolean)
         .flatMap((entry) => tags(entry, 'param'))
         .find((tag) => tag.name?.getText() === parameterName)
-      const description =
-        memberParameterDescriptions[`${member.owner}.${name}`]?.[parameterName] ??
-        getTextOfJSDocComment(parameterDoc?.comment) ??
-        ''
+      const description = getTextOfJSDocComment(parameterDoc?.comment) ?? ''
       const defaultValue = parameter.initializer?.getText()
       const omittedInOverload = nodes.some(
         (overload) => !(overload.parameters ?? []).some((item) => item.name.getText() === parameterName),
@@ -496,7 +475,7 @@ export function renderMember(member, anchor, checker, links = new Map()) {
   if (throws) parts.push(`**Throws**\n\n${markdown(throws)}`)
   const remarks = commentOf(docs, 'remarks')
   if (remarks) parts.push(markdown(remarks))
-  const examples = memberExamples[`${member.owner}.${name}`] ?? [
+  const examples = [
     ...new Set(
       documentationNodes
         .flatMap((node) => tags(node, 'example').map((tag) => getTextOfJSDocComment(tag.comment)))
