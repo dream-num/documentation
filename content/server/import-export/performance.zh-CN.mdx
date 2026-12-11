@@ -1,0 +1,165 @@
+---
+icon: Gauge
+title: 导入导出性能基准与部署配置指南
+description: 评估 @univerjs-pro/exchange-node 在不同文档规模、机器规格与并发度下的导入导出性能表现，并提供分池、扩缩容、进程超时与防 OOM 部署建议。
+---
+
+本指南基于 `@univerjs-pro/exchange-node` 在多档云服务器规格与多种文档规模下的实测基准数据，提供生产环境的容量规划、并发控制、分池隔离、进程超时治理与防 OOM 实践方案。
+
+## 测试环境与样章设计
+
+### 硬件与运行时环境
+
+为保证跨规格与跨版本对比的确定性，测试在独占云服务器节点上运行，固定同代 CPU 架构与运行时版本：
+
+| 项目 | 配置 |
+| --- | --- |
+| 测试 SDK 版本 | `@univerjs-pro/exchange-node` `1.6.3`（原生绑定 `1.3.3`）与 `1.7.0-alpha.1`（原生绑定 `1.4.0-alpha.1`） |
+| 运行时 | Ubuntu Linux，Node.js 24 |
+| 第 7 代计算型规格（`ecs.c7a`，对标 AWS `c6a`） | `ecs.c7a.large`（2 vCPU / 4 GiB）、`ecs.c7a.xlarge`（4 vCPU / 8 GiB）、`ecs.c7a.2xlarge`（8 vCPU / 16 GiB），AMD EPYC 7T83 |
+| 第 9 代计算型规格（`ecs.c9i`） | `ecs.c9i.large`（2 vCPU / 4 GiB）、`ecs.c9i.xlarge`（4 vCPU / 8 GiB）、`ecs.c9i.2xlarge`（8 vCPU / 16 GiB），Intel Xeon 6982P-C |
+| 内存采样方式 | 每个样章在独立子进程中运行（消除同进程峰值 RSS 高水位残留），记录端到端导入/导出耗时（`p95`）与进程峰值 RSS |
+
+### 测试样章矩阵
+
+| 样章 ID | 文件大小 | 有效单元格 | 纯格式空白格 | 典型业务场景 |
+| --- | ---: | ---: | ---: | --- |
+| `small-10k` | 66.3 KB | 10,000（500×20，含公式） | 0 | 高频中小业务表 |
+| `medium-100k` | 655.1 KB | 100,000（5,000×20，含公式） | 0 | 中型财务 / ERP 报表 |
+| `large-500k` | 3.29 MB | 500,000（25,000×20，含公式） | 0 | 重型明细大表 |
+| `empty-styled-10k-plus-100k` | 311.8 KB | 10,000 | 100,000 | 纯格式空白格内存斜率对照 A |
+| `empty-styled-10k-plus-300k` | 802.2 KB | 10,000 | 300,000 | 纯格式空白格内存斜率对照 B |
+
+## 基准测试结果
+
+### 版本演进对比（同硬件 `ecs.c7a.2xlarge` 8c16g：`1.6.3` vs `1.7.0-alpha.1`）
+
+在完全相同的 `ecs.c7a.2xlarge`（8 vCPU / 16 GiB）硬件上，`1.7.0-alpha.1`（原生绑定 `1.4.0-alpha.1`）相较 `1.6.3` 在大表与并发场景下延迟降低 **38%–50%**，峰值 RSS 降低 **16%–28%**：
+
+| 场景 | `1.6.3`（往返 p95 / 峰值 RSS） | `1.7.0-alpha.1`（往返 p95 / 峰值 RSS） | 变化 |
+| --- | --- | --- | --- |
+| `small-10k`（单并发 `c=1`） | 97.8 ms / 311.5 MB | **60.8 ms / 267.0 MB** | p95 **-37.8%**，RSS **-14.3%** |
+| `medium-100k`（单并发 `c=1`） | 833.1 ms / 569.8 MB | **454.0 ms / 505.0 MB** | p95 **-45.5%**，RSS **-11.4%** |
+| `large-500k`（单并发 `c=1`） | 2,908.1 ms / 1,251.9 MB | **1,554.9 ms / 907.6 MB** | p95 **-46.5%**，RSS **-27.5%** |
+| `medium-100k`（4 并发 `c=4`） | 1,117.6 ms / 889.9 MB | **694.2 ms / 749.0 MB** | p95 **-37.9%**，RSS **-15.8%** |
+| `medium-100k`（8 并发 `c=8`） | 2,276.6 ms / 1,056.1 MB | **1,146.5 ms / 851.8 MB** | p95 **-49.6%**，RSS **-19.3%** |
+
+### 不同机器规格与代际对比（`1.7.0-alpha.1`：第 7 代 `ecs.c7a` vs 第 9 代 `ecs.c9i`）
+
+升级至最新第 9 代计算型机型（`ecs.c9i`）后，相同规格下单次大表与高并发延迟可再降 **30%–40%**，50 万单元格大表往返进入 **1 秒级**：
+
+| 场景 | 规格 | 第 7 代 `ecs.c7a`（p95 / 峰值 RSS） | 第 9 代 `ecs.c9i`（p95 / 峰值 RSS） | 加速比 |
+| --- | --- | --- | --- | --- |
+| `medium-100k @ c=1` | 8c16g | 454.0 ms / 505.0 MB | **304.3 ms / 452.3 MB** | p95 **-33.0%** |
+| `large-500k @ c=1` | 2c4g | 2,762.4 ms / 845.8 MB | **1,661.3 ms / 761.5 MB** | p95 **-39.9%** |
+| `large-500k @ c=1` | 4c8g | 1,879.7 ms / 833.9 MB | **1,252.5 ms / 891.3 MB** | p95 **-33.4%** |
+| `large-500k @ c=1` | 8c16g | 1,554.9 ms / 907.6 MB | **1,068.8 ms / 990.7 MB** | p95 **-31.3%** |
+| `medium-100k @ c=4` | 4c8g | 1,051.3 ms / 709.6 MB | **747.7 ms / 701.6 MB** | p95 **-28.9%** |
+| `medium-100k @ c=4` | 8c16g | 694.2 ms / 749.0 MB | **479.7 ms / 762.1 MB** | p95 **-30.9%** |
+
+### 纯格式空白格开销实测（子进程隔离干净基线）
+
+部分业务模板会在空区域预先填充数十万个仅带边框/背景色的空白单元格。实测表明导入引擎会保留这些样式记录，其内存随纯格式空白格数量线性增长：
+
+| 样章 | 有效格 / 纯格式空白格 | `1.7.0-alpha.1 @ ecs.c9i.2xlarge`（p95 / 峰值 RSS） | 增量斜率 |
+| --- | ---: | --- | --- |
+| `small-10k` | 10k / 0 | 42.1 ms / **316.8 MB** | 基线 |
+| `empty-styled-10k-plus-100k` | 10k / 100k | 198.7 ms / **457.3 MB** | +140.5 MB |
+| `empty-styled-10k-plus-300k` | 10k / 300k | 467.3 ms / **716.4 MB** | +399.6 MB（约 **+133 MB / 10 万空白样式格**） |
+
+> 建议对含大量纯格式空白格的模板文件提前归类至大表隔离池处理，或在入口层限制单文件存储单元格上限。
+
+## 生产部署配置建议
+
+导入导出属于 **CPU 密集（XML 解析/压缩）+ 峰值内存密集（完整快照物化）** 混合负载，建议结合并发控制、大小分池与扩缩容边界规划部署架构。
+
+### 推荐分池与单 Pod 规格
+
+| 业务分池 | 推荐单 Pod 规格 | 单 Pod 并发上限 | 建议超时 | 扩缩容策略 | 适用范围 |
+| --- | --- | ---: | ---: | --- | --- |
+| **中小文档快速池（`small-fast-pool`）** | `4c8g`（性价比首选）或 `8c16g` | `4`（`2c4g` 严控 `<= 2`，`8c16g` 可至 `6–8`） | `15s` | 优先**水平扩展**副本数 | `< 2 MB` 或 `< 100k` 单元格 |
+| **重型大表隔离池（`large-isolated-pool`）** | `8c16g` 或更高内存规格 | `2`（超 500k 格或高密度样式表降至 `1`） | `90s` | 单请求吃内存时**垂直扩展** | `>= 2 MB`、500k+ 格或含大量纯格式空白格 |
+
+### 并发上限估算公式
+
+为防止单 Pod 并发突发导致内存雪崩，必须按以下公式估算单实例安全并发度（预留至少 30% 给 OS、分配器与内存碎片）：
+
+```text
+SafeConcurrency = min(
+  vCPU,
+  floor((MemoryLimit * 0.70 - BaselineRSS) / PeakRssDeltaPerRequest)
+)
+```
+
+严禁无上限并发直接调用 `importFile` / `importBuffer` / `exportToBuffer`。入口层应配置有界信号量与有界排队队列；队列满时立即返回 `429 Too Many Requests`，避免排队积压引发级联超时或 OOM Kill。
+
+### 水平扩展与垂直扩展边界
+
+- **优先水平扩展（增加 Pod 副本数）**：当瓶颈来自高并发中小文档吞吐时，增加 `4c8g` 副本数可获得近似线性吞吐提升，且单点故障爆炸半径最小。
+- **必须垂直扩展（升级单 Pod 内存与单核性能）**：当单个超大工作簿的峰值 RSS 超过单 Pod 可用内存的 70% 时，水平增加副本无法解决单请求 OOM，必须提升大表隔离池的单 Pod 内存规格。
+
+## 进程级超时管理方案
+
+在 Node.js 主进程内直接调用原生 NAPI 绑定时，单纯使用 `Promise.race([importFile(...), timeout])` **只能让调用方提前返回超时错误，无法中止底层仍在运行的 Rust 解析与内存分配**，会留下“僵尸任务”持续耗尽 CPU 和内存。
+
+**推荐方案：独立 Worker 子进程池 + 硬超时强杀（`SIGTERM` → `SIGKILL`）**
+
+1. 将所有文件转换任务放入独立的子进程（`child_process.fork`）中执行，API 网关主进程不直接加载原生转换负载。
+2. 网关按分池设定任务超时（例如快速池 `15s`、大表池 `90s`）。
+3. 触发超时后，主进程先向调用方返回 `504 Gateway Timeout`，同时向对应 Worker 子进程发送 `SIGTERM`，宽限 `2s` 后发送 `SIGKILL` 强制回收全部 CPU 与原生堆内存，并自动拉起干净的新 Worker 补位。
+
+```ts
+import { fork } from "node:child_process";
+
+export async function runExchangeWithHardTimeout<T>(
+  workerScript: string,
+  payload: unknown,
+  timeoutMs: number,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const child = fork(workerScript, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGTERM");
+      setTimeout(() => {
+        if (!child.killed) child.kill("SIGKILL");
+      }, 2000).unref();
+      reject(new Error(`Exchange worker timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.once("message", (msg: { ok: boolean; data?: T; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (msg.ok) resolve(msg.data as T);
+      else reject(new Error(msg.error ?? "Exchange worker failed"));
+    });
+
+    child.once("exit", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`Exchange worker exited abnormally (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+## 避免 OOM 影响的工程方案
+
+1. **进程级故障隔离**：绝不在主 API 进程或协同房间进程内直接执行不可信的大文件导入。即使某次畸形文件触发了内核 OOM Kill，也仅终止对应的单个 Worker 子进程，主服务与其他在线请求不受影响。
+2. **定期回收 Worker 释放原生高水位内存**：Rust/原生分配器在经历一次超大表格峰值后，操作系统 RSS 可能不会立即回落。建议为 Worker 设置 `maxJobsPerWorker`（例如每处理 50–100 次任务或单次任务后 `process.memoryUsage().rss` 超过阈值即优雅退出并由池管理器重建）。
+3. **合理划分 V8 堆与原生堆内存配额**：容器 `memory.limit` 需要同时容纳 Node.js V8 堆与原生 Rust 堆。请勿将 `--max-old-space-size` 设置为容器总内存的 80% 以上；通常为 V8 分配总内存的 `35%–45%`，预留充足原生内存空间给 XLSX 解压与快照构建。
+4. **入口前置校验与背压**：结合文件大小上限、单元格/图片规模预检（或按池分流）以及有界并发队列，在进入完整工作簿模型构建前拦截明显超限的上传。
+
+## 官方完整实现示例
+
+可以直接参考以下官方示例仓库中的可运行导入导出实现代码：
+
+- **Node.js CLI 文件导入导出示例**：[`dream-num/univer-cli-examples` — `examples/02-file-exchange`](https://github.com/dream-num/univer-cli-examples/tree/main/examples/02-file-exchange)
+- **协同服务端集成导入导出示例**：[`dream-num/univer-collaboration-examples` — `examples/exchange`](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)
