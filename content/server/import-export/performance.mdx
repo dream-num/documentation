@@ -1,161 +1,83 @@
 ---
 icon: Gauge
-title: Import & Export Performance Benchmark & Sizing Guide
-description: Benchmark results for @univerjs-pro/exchange-node across workbook sizes, instance specs, and concurrency levels, with production sizing, pool isolation, process timeout, and OOM prevention guidance.
+title: Import & Export Performance Benchmark & Deployment Guide
+description: Benchmark results for @univerjs-pro/exchange-node across workbook sizes up to 1 million cells, server specs, and concurrency levels, with sizing, pool isolation, timeout, and OOM isolation guidance.
 ---
 
-This guide summarizes benchmark results for `@univerjs-pro/exchange-node` across multiple cloud instance sizes and workbook scales, and provides production deployment recommendations for concurrency control, pool isolation, horizontal/vertical scaling, worker-process timeouts, and OOM isolation.
+This report evaluates the latency and memory characteristics of `@univerjs-pro/exchange-node` for server-side `.xlsx` import and export across workbooks ranging from 10,000 to 1,000,000 cells, and provides production deployment recommendations.
 
-## Benchmark Setup & Fixtures
+## Test Environment
 
-### Hardware & Runtime Environment
-
-All measurements were collected on dedicated cloud instances with pinned CPU generations and runtime versions:
+Benchmarks ran on dedicated 9th-generation cloud compute instances with fixed OS and runtime versions. Each fixture ran in an isolated process to prevent Peak RSS carry-over between runs.
 
 | Item | Configuration |
 | --- | --- |
-| SDK Versions | `@univerjs-pro/exchange-node` `1.6.3` (native binding `1.3.3`) and `1.7.0-alpha.1` (native binding `1.4.0-alpha.1`) |
+| Univer Exchange SDK Version | `@univerjs-pro/exchange-node` `1.7.0-alpha.1` (native binding `1.4.0-alpha.1`) |
 | OS & Runtime | Ubuntu Linux, Node.js 24 |
-| 7th-Gen Compute (`ecs.c7a`, AWS `c6a` equiv.) | `ecs.c7a.large` (2 vCPU / 4 GiB), `ecs.c7a.xlarge` (4 vCPU / 8 GiB), `ecs.c7a.2xlarge` (8 vCPU / 16 GiB), AMD EPYC 7T83 |
-| 9th-Gen Compute (`ecs.c9i`) | `ecs.c9i.large` (2 vCPU / 4 GiB), `ecs.c9i.xlarge` (4 vCPU / 8 GiB), `ecs.c9i.2xlarge` (8 vCPU / 16 GiB), Intel Xeon 6982P-C |
-| Memory Isolation | Subprocess-isolated execution per fixture to eliminate cross-fixture Peak RSS high-water mark carry-over |
+| Instance Specs | Alibaba Cloud ECS `ecs.c9i.large` (2 vCPU, 4 GiB), `ecs.c9i.xlarge` (4 vCPU, 8 GiB), `ecs.c9i.2xlarge` (8 vCPU, 16 GiB), Intel Xeon 6982P-C |
+| Measurement | Warmed-up `importBuffer` + `exportToBuffer` rounds per fixture, recording import/export latency, end-to-end P95 round-trip latency, and process Peak RSS |
 
-### Fixture Matrix
+## Test Fixtures
 
-| Fixture ID | File Size | Content Cells | Empty-Styled Cells | Typical Workload |
-| --- | ---: | ---: | ---: | --- |
-| `small-10k` | 66.3 KB | 10,000 (500×20, w/ formulas) | 0 | High-frequency operational sheets |
-| `medium-100k` | 655.1 KB | 100,000 (5,000×20, w/ formulas) | 0 | Financial / ERP reports |
-| `large-500k` | 3.29 MB | 500,000 (25,000×20, w/ formulas) | 0 | Heavy detail workbooks |
-| `empty-styled-10k-plus-100k` | 311.8 KB | 10,000 | 100,000 | Style-only blank cell overhead control A |
-| `empty-styled-10k-plus-300k` | 802.2 KB | 10,000 | 300,000 | Style-only blank cell overhead control B |
+Each fixture contains numbers, text, and row-level formulas (20 columns per row, including 3 formula columns):
+
+| Fixture | File Size | Cells | Typical Workload |
+| --- | ---: | ---: | --- |
+| `small-10k` | 66.3 KB | 10,000 (500×20) | High-frequency operational sheets |
+| `medium-100k` | 655.1 KB | 100,000 (5,000×20) | Financial / ERP reports |
+| `large-500k` | 3.29 MB | 500,000 (25,000×20) | Heavy detail workbooks |
+| `xlarge-1m` | 6.60 MB | 1,000,000 (50,000×20) | Extra-large detail workbooks |
 
 ## Benchmark Results
 
-### Version Comparison (Same `ecs.c7a.2xlarge` 8c16g Hardware: `1.6.3` vs `1.7.0-alpha.1`)
+### Single-Concurrency Scaling (`concurrency = 1`)
 
-On identical `ecs.c7a.2xlarge` (8 vCPU / 16 GiB) hardware, `1.7.0-alpha.1` (native binding `1.4.0-alpha.1`) reduces round-trip p95 latency by **38%–50%** and Peak RSS by **16%–28%** on large and concurrent workloads:
+Values show Import / Export / End-to-End P95 / Process Peak RSS:
 
-| Scenario | `1.6.3` (Round-Trip p95 / Peak RSS) | `1.7.0-alpha.1` (Round-Trip p95 / Peak RSS) | Delta |
+| Fixture | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
 | --- | --- | --- | --- |
-| `small-10k` (`c=1`) | 97.8 ms / 311.5 MB | **60.8 ms / 267.0 MB** | p95 **-37.8%**, RSS **-14.3%** |
-| `medium-100k` (`c=1`) | 833.1 ms / 569.8 MB | **454.0 ms / 505.0 MB** | p95 **-45.5%**, RSS **-11.4%** |
-| `large-500k` (`c=1`) | 2,908.1 ms / 1,251.9 MB | **1,554.9 ms / 907.6 MB** | p95 **-46.5%**, RSS **-27.5%** |
-| `medium-100k` (`c=4`) | 1,117.6 ms / 889.9 MB | **694.2 ms / 749.0 MB** | p95 **-37.9%**, RSS **-15.8%** |
-| `medium-100k` (`c=8`) | 2,276.6 ms / 1,056.1 MB | **1,146.5 ms / 851.8 MB** | p95 **-49.6%**, RSS **-19.3%** |
+| `small-10k` (10k cells) | 22.0 ms / 25.3 ms / **49.4 ms** / 309.4 MB | 21.5 ms / 23.5 ms / **46.8 ms** / 328.0 MB | 21.6 ms / 22.6 ms / **46.2 ms** / 316.3 MB |
+| `medium-100k` (100k cells) | 188.4 ms / 176.5 ms / **390.9 ms** / 457.4 MB | 178.0 ms / 142.2 ms / **321.8 ms** / 465.5 MB | 182.3 ms / 129.5 ms / **318.7 ms** / 508.9 MB |
+| `large-500k` (500k cells) | 759.1 ms / 866.0 ms / **1,665.2 ms** / 764.7 MB | 570.3 ms / 678.9 ms / **1,265.4 ms** / 897.4 MB | 480.9 ms / 591.3 ms / **1,093.9 ms** / 923.8 MB |
+| `xlarge-1m` (1M cells) | 1,523.3 ms / 1,809.8 ms / **3,378.7 ms** / 1,045.0 MB | 1,123.0 ms / 1,510.9 ms / **2,811.8 ms** / 1,205.3 MB | 966.4 ms / 1,222.2 ms / **2,226.3 ms** / 1,216.2 MB |
 
-### Instance Size & CPU Generation Comparison (`1.7.0-alpha.1`: 7th-Gen `ecs.c7a` vs 9th-Gen `ecs.c9i`)
+### Concurrent Throughput (`concurrency = 4` and `concurrency = 8`)
 
-Moving from 7th-gen (`ecs.c7a`) to 9th-gen (`ecs.c9i`) reduces p95 latency by an additional **30%–40%**, bringing a 500k-cell round-trip down to **~1 second**:
+| Scenario | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
+| --- | --- | --- | --- |
+| `small-10k` (`c=8`) | P95 **315.3 ms** / Peak RSS 376.8 MB | P95 **151.8 ms** / Peak RSS 380.9 MB | P95 **113.9 ms** / Peak RSS 385.7 MB |
+| `medium-100k` (`c=4`) | — | P95 **747.7 ms** / Peak RSS 701.6 MB | P95 **479.7 ms** / Peak RSS 762.1 MB |
+| `medium-100k` (`c=8`) | P95 **2,487.6 ms** / Peak RSS 805.1 MB | P95 **1,239.5 ms** / Peak RSS 852.6 MB | P95 **754.2 ms** / Peak RSS 842.7 MB |
 
-| Scenario | Spec | 7th-Gen `ecs.c7a` (p95 / Peak RSS) | 9th-Gen `ecs.c9i` (p95 / Peak RSS) | Improvement |
-| --- | --- | --- | --- | --- |
-| `medium-100k @ c=1` | 8c16g | 454.0 ms / 505.0 MB | **304.3 ms / 452.3 MB** | p95 **-33.0%** |
-| `large-500k @ c=1` | 2c4g | 2,762.4 ms / 845.8 MB | **1,661.3 ms / 761.5 MB** | p95 **-39.9%** |
-| `large-500k @ c=1` | 4c8g | 1,879.7 ms / 833.9 MB | **1,252.5 ms / 891.3 MB** | p95 **-33.4%** |
-| `large-500k @ c=1` | 8c16g | 1,554.9 ms / 907.6 MB | **1,068.8 ms / 990.7 MB** | p95 **-31.3%** |
-| `medium-100k @ c=4` | 4c8g | 1,051.3 ms / 709.6 MB | **747.7 ms / 701.6 MB** | p95 **-28.9%** |
-| `medium-100k @ c=4` | 8c16g | 694.2 ms / 749.0 MB | **479.7 ms / 762.1 MB** | p95 **-30.9%** |
-
-### Style-Only Blank Cell Overhead (Subprocess-Isolated Baseline)
-
-Templates formatted across hundreds of thousands of empty cells retain explicit style records during import, causing linear RSS growth:
-
-| Fixture | Content / Empty-Styled Cells | `1.7.0-alpha.1 @ ecs.c9i.2xlarge` (p95 / Peak RSS) | Incremental Slope |
-| --- | ---: | --- | --- |
-| `small-10k` | 10k / 0 | 42.1 ms / **316.8 MB** | Baseline |
-| `empty-styled-10k-plus-100k` | 10k / 100k | 198.7 ms / **457.3 MB** | +140.5 MB |
-| `empty-styled-10k-plus-300k` | 10k / 300k | 467.3 ms / **716.4 MB** | +399.6 MB (**~+133 MB per 100k empty-styled cells**) |
-
-> Route style-heavy templates to the isolated large-workbook pool or enforce stored-cell limits at ingestion.
+> These figures are measured on representative numeric, text, and formula fixtures for capacity planning reference. Actual latency and memory usage vary with styling complexity, embedded media size, and formula calculation mode; validate against your own representative workbooks before production rollout.
 
 ## Production Sizing & Deployment Recommendations
 
-Import and export workloads are both **CPU-bound** (XML parsing/compression) and **peak-memory-bound** (full snapshot materialization).
+File import/export is both **CPU-bound** (XML parsing and compression) and **peak-memory-bound** (snapshot assembly).
 
-### Recommended Pools & Pod Specs
+### Concurrency Control & Pool Isolation
 
-| Pool | Recommended Pod Spec | Max Concurrency / Pod | Timeout | Scaling Strategy | Workload Scope |
+Enforce a **bounded concurrency semaphore and bounded queue** at the ingress layer (returning `429 Too Many Requests` when saturated), and separate workloads into two dedicated pools so oversized workbooks never stall high-frequency small requests:
+
+| Pool | Recommended Node Spec | Recommended Max Concurrency / Node | Timeout | Scaling Strategy | Workload Scope |
 | --- | --- | ---: | ---: | --- | --- |
-| **Small/Medium Fast Pool (`small-fast-pool`)** | `4c8g` (best price/perf) or `8c16g` | `4` (`<= 2` on `2c4g`; `6–8` on `8c16g`) | `15s` | **Horizontal scaling** (add replicas) | `< 2 MB` or `< 100k` cells |
-| **Large Isolated Pool (`large-isolated-pool`)** | `8c16g` or higher memory | `2` (`1` for 500k+ cells or heavy style-only templates) | `90s` | **Vertical scaling** when single-request RSS dominates | `>= 2 MB`, 500k+ cells, or dense empty-styled sheets |
-
-### Concurrency Formula
-
-Leave at least 30% headroom for OS page cache and native allocator fragmentation:
-
-```text
-SafeConcurrency = min(
-  vCPU,
-  floor((MemoryLimit * 0.70 - BaselineRSS) / PeakRssDeltaPerRequest)
-)
-```
-
-Never allow unbounded concurrent calls to `importFile` / `importBuffer` / `exportToBuffer`. Enforce a bounded semaphore and bounded queue at the gateway, returning `429 Too Many Requests` when full.
+| **Small/Medium Fast Pool** | `4c8g` or `8c16g` | `4` on `4c8g`; `6–8` on `8c16g` | `15s` | **Horizontal scaling** (add replicas) | `< 2 MB` or `< 100k` cells |
+| **Large Isolated Pool** | `8c16g` or larger | `1–2` | `60s–90s` | **Vertical scaling** when single-file memory dominates | `>= 2 MB` or `500k–1M+` cells |
 
 ### Horizontal vs. Vertical Scaling
 
-- **Scale horizontally first** when throughput is limited by concurrent small-to-medium files: adding `4c8g` replicas scales nearly linearly with minimal blast radius.
-- **Scale vertically** when a single oversized workbook approaches 70% of pod memory: adding replicas cannot prevent single-request OOMs.
+- **Scale horizontally first** when throughput is constrained by concurrent small-to-medium files: adding `4c8g` / `8c16g` replicas scales throughput cleanly while minimizing blast radius.
+- **Scale vertically** when a single oversized workbook approaches node memory capacity: adding replicas cannot prevent single-request OOMs.
 
-## Process-Level Timeout Management
+## Process Timeout & OOM Blast-Radius Isolation
 
-Using `Promise.race([importFile(...), timeout])` inside the main Node.js process **does not stop underlying native Rust conversion work**, leaving zombie tasks consuming CPU and memory.
+Using `Promise.race` inside the main Node.js process returns a timeout error to the caller but **does not stop underlying native conversion work**. In production, run file conversions inside a **dedicated warm Worker child process pool**:
 
-**Recommended pattern: dedicated Worker child process pool with hard kill (`SIGTERM` → `SIGKILL`)**
-
-1. Run exchange conversions inside isolated child processes (`child_process.fork`) rather than the API gateway process.
-2. Enforce pool-specific deadlines (e.g., `15s` for `small-fast-pool`, `90s` for `large-isolated-pool`).
-3. On timeout, return `504 Gateway Timeout` to the caller, send `SIGTERM` to the worker, escalate to `SIGKILL` after a `2s` grace period to reclaim all CPU and native memory, and spawn a fresh replacement worker.
-
-```ts
-import { fork } from "node:child_process";
-
-export async function runExchangeWithHardTimeout<T>(
-  workerScript: string,
-  payload: unknown,
-  timeoutMs: number,
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const child = fork(workerScript, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill("SIGTERM");
-      setTimeout(() => {
-        if (!child.killed) child.kill("SIGKILL");
-      }, 2000).unref();
-      reject(new Error(`Exchange worker timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-
-    child.once("message", (msg: { ok: boolean; data?: T; error?: string }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (msg.ok) resolve(msg.data as T);
-      else reject(new Error(msg.error ?? "Exchange worker failed"));
-    });
-
-    child.once("exit", (code, signal) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(new Error(`Exchange worker exited abnormally (code=${code}, signal=${signal})`));
-    });
-
-    child.send(payload);
-  });
-}
-```
-
-## OOM Prevention & Blast-Radius Isolation
-
-1. **Process isolation**: Never execute untrusted large workbook imports inside the main API or collaboration room process. If an anomalous workbook triggers an OS OOM Kill, only the single worker child exits.
-2. **Worker recycling (`maxJobsPerWorker` / RSS threshold)**: Native allocators may retain high-water RSS after a peak conversion. Recycle workers gracefully after 50–100 jobs or whenever `process.memoryUsage().rss` exceeds a configured threshold.
-3. **Balance V8 heap vs. native heap**: Container memory limits cover both V8 and Rust native allocations. Keep `--max-old-space-size` around `35%–45%` of total container memory so native XLSX decompression and snapshot assembly have ample headroom.
-4. **Pre-ingestion validation & backpressure**: Combine file-size caps, workbook preflight checks / limits, and bounded concurrency queues to reject oversized uploads before workbook model allocation.
+1. **Warm Worker pool + file-path handoff**: Keep a fixed pool of pre-warmed Worker child processes (avoiding cold `fork` startup per request) and pass temporary file paths over IPC rather than serializing multi-MB `Buffer` payloads over Node IPC.
+2. **Hard timeout reclamation**: When a job exceeds its pool deadline, send `SIGTERM` to the Worker, escalate to `SIGKILL` after a `2s` grace period to immediately reclaim all CPU and native memory, and let the pool spawn a fresh replacement Worker.
+3. **Process-level OOM containment**: Even if an anomalous or oversized file triggers an OS OOM Kill, only that single Worker child exits while the API gateway and collaboration server remain unaffected.
+4. **Periodic Worker recycling**: Recycle Workers gracefully when idle after a configured job count or when `process.memoryUsage().rss` exceeds your threshold so native allocator high-water marks return to baseline.
+5. **Balance V8 heap and native memory**: Container memory limits cover both Node.js V8 heap and native Rust allocations. Leave ample container headroom outside `--max-old-space-size` for native XLSX parsing and snapshot assembly.
 
 ## Official Example Implementations
 
