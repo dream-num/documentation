@@ -4,6 +4,7 @@ import { LanguagesIcon } from 'lucide-react'
 import type { Locale } from '@/i18n/routing'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { getErrorLocale } from '@/i18n/error-locales'
 import { Link, usePathname } from '@/i18n/navigation'
 
 interface ILocaleOption {
@@ -23,6 +24,10 @@ export function SiteLanguageSwitcher({
   locales: ILocaleOption[]
 }) {
   const pathname = usePathname()
+  const options =
+    pathname === '/errors' || pathname.startsWith('/errors/')
+      ? locales.filter(({ locale }) => getErrorLocale(locale) === locale)
+      : locales
 
   return (
     <DropdownMenu>
@@ -40,7 +45,7 @@ export function SiteLanguageSwitcher({
         <LanguagesIcon className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {locales.map(({ displayName, locale }) => (
+        {options.map(({ displayName, locale }) => (
           <DropdownMenuItem key={locale} render={<Link className="justify-between" href={pathname} locale={locale} />}>
             <span>{displayName}</span>
             {locale === lang ? <span className="text-xs text-muted-foreground">{currentLabel}</span> : null}

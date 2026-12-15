@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next'
+import { errorLocales } from '@/i18n/error-locales'
 import { getContentLocale, stripLocalePrefix, withLocale } from '@/lib/locale-path'
-import { getActiveBlogPage, getActiveBlogParams, reference, sdkSources } from '@/lib/source'
+import { errors, getActiveBlogPage, getActiveBlogParams, reference, sdkSources } from '@/lib/source'
 
 interface IListedSource {
   getLanguages(): { language: string; pages: { path: string; url: string }[] }[]
@@ -13,6 +14,7 @@ const docsSources: readonly IListedSource[] = [
   sdkSources.server,
   sdkSources.ai,
   reference,
+  errors,
 ]
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -33,5 +35,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       ? [{ url: `${DOCS_ORIGIN}${withLocale(lang, stripLocalePrefix(page.url))}` }]
       : []
   })
-  return [{ url: `${DOCS_ORIGIN}/` }, ...docs, ...blog]
+  const errorIndexes = errorLocales.map((lang) => ({ url: `${DOCS_ORIGIN}${withLocale(lang, '/errors')}` }))
+  return [{ url: `${DOCS_ORIGIN}/` }, ...docs, ...errorIndexes, ...blog]
 }

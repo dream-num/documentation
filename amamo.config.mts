@@ -1,4 +1,5 @@
 import { defineConfig, z } from '@amamo/mdx'
+import { errorLocales } from './i18n/error-locales.ts'
 
 const locales = {
   default: 'en-US',
@@ -30,6 +31,11 @@ export default defineConfig({
     },
     server: { directory: 'content/server', locales, schema: documentSchema },
     ai: { directory: 'content/ai', locales, schema: documentSchema },
+    errors: {
+      directory: 'content/errors',
+      locales: { default: locales.default, names: [...errorLocales] },
+      schema: documentSchema.required({ description: true }),
+    },
     reference: {
       directory: 'content/reference',
       locales,

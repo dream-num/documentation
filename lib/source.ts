@@ -6,6 +6,7 @@ import { createElement } from 'react'
 import type { IAmamoDocument } from '@/lib/amamo-source'
 import { collections } from '@/.amamo-mdx/collections.mjs'
 import { IconWrapper } from '@/components/icon-wrapper'
+import { errorLocales } from '@/i18n/error-locales'
 import { fumadocsI18n } from '@/i18n/fumadocs'
 import { createAmamoSource } from '@/lib/amamo-source'
 import { createGuidesLoader } from '@/lib/guides/loader'
@@ -27,19 +28,34 @@ interface IBlogFrontmatter extends IDocumentFrontmatter {
 const guidesPosts = collections.guides as readonly IAmamoDocument<IDocumentFrontmatter>[]
 const referencePosts = collections.reference as readonly IAmamoDocument<IDocumentFrontmatter>[]
 const blogPosts = collections.blog as readonly IAmamoDocument<IBlogFrontmatter>[]
-const [guidesSource, serverSource, aiSource, referenceSource, blogSource, overviewSource] = await Promise.all([
-  createAmamoSource('guides', 'content/guides', guidesPosts),
-  createAmamoSource('server', 'content/server', collections.server as readonly IAmamoDocument<IDocumentFrontmatter>[]),
-  createAmamoSource('ai', 'content/ai', collections.ai as readonly IAmamoDocument<IDocumentFrontmatter>[]),
-  createAmamoSource('reference', 'content/reference', referencePosts),
-  createAmamoSource('blog', 'content/blog', blogPosts),
-  createAmamoSource(
-    'overview',
-    'content/docs',
-    collections.overview as readonly IAmamoDocument<IDocumentFrontmatter>[],
-  ),
-])
+const [guidesSource, serverSource, aiSource, referenceSource, blogSource, overviewSource, errorsSource] =
+  await Promise.all([
+    createAmamoSource('guides', 'content/guides', guidesPosts),
+    createAmamoSource(
+      'server',
+      'content/server',
+      collections.server as readonly IAmamoDocument<IDocumentFrontmatter>[],
+    ),
+    createAmamoSource('ai', 'content/ai', collections.ai as readonly IAmamoDocument<IDocumentFrontmatter>[]),
+    createAmamoSource('reference', 'content/reference', referencePosts),
+    createAmamoSource('blog', 'content/blog', blogPosts),
+    createAmamoSource(
+      'overview',
+      'content/docs',
+      collections.overview as readonly IAmamoDocument<IDocumentFrontmatter>[],
+    ),
+    createAmamoSource(
+      'errors',
+      'content/errors',
+      collections.errors as readonly IAmamoDocument<IDocumentFrontmatter>[],
+    ),
+  ])
 
+export const errors = loader({
+  baseUrl: '/errors',
+  source: errorsSource,
+  i18n: { ...fumadocsI18n, languages: [...errorLocales] },
+})
 export const guides = createGuidesLoader(guidesSource)
 export const server = createGuidesLoader(serverSource, '/server')
 export const ai = createGuidesLoader(aiSource, '/ai')
