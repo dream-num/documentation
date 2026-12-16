@@ -1,0 +1,87 @@
+---
+icon: Gauge
+title: Import & Export Performance Benchmark & Deployment Guide
+description: Benchmark results for @univerjs-pro/exchange-node across workbook sizes up to 1 million cells, server specs, and concurrency levels, with sizing, pool isolation, timeout, and OOM isolation guidance.
+---
+
+This report evaluates the latency and memory characteristics of `@univerjs-pro/exchange-node` for server-side `.xlsx` import and export across workbooks ranging from 10,000 to 1,000,000 cells, and provides production deployment recommendations.
+
+## Test Environment
+
+Benchmarks ran on dedicated 9th-generation cloud compute instances with fixed OS and runtime versions. Each fixture ran in an isolated process to prevent Peak RSS carry-over between runs.
+
+| Item | Configuration |
+| --- | --- |
+| Univer Exchange SDK Version | `@univerjs-pro/exchange-node` `1.7.0-alpha.1` (native binding `1.4.0-alpha.1`) |
+| OS & Runtime | Ubuntu Linux, Node.js 24 |
+| Instance Specs | Alibaba Cloud ECS `ecs.c9i.large` (2 vCPU, 4 GiB), `ecs.c9i.xlarge` (4 vCPU, 8 GiB), `ecs.c9i.2xlarge` (8 vCPU, 16 GiB), Intel Xeon 6982P-C |
+| Measurement | Warmed-up `importBuffer` + `exportToBuffer` rounds per fixture, recording import/export latency, end-to-end P95 round-trip latency, and process Peak RSS |
+
+## Test Fixtures
+
+Each fixture contains numbers, text, and row-level formulas (20 columns per row, including 3 formula columns):
+
+| Fixture | File Size | Cells | Typical Workload |
+| --- | ---: | ---: | --- |
+| `small-10k` | 66.3 KB | 10,000 (500×20) | High-frequency operational sheets |
+| `medium-100k` | 655.1 KB | 100,000 (5,000×20) | Financial / ERP reports |
+| `large-500k` | 3.29 MB | 500,000 (25,000×20) | Heavy detail workbooks |
+| `xlarge-1m` | 6.60 MB | 1,000,000 (50,000×20) | Extra-large detail workbooks |
+
+## Benchmark Results
+
+### Single-Concurrency Scaling (`concurrency = 1`)
+
+Values show Import / Export / End-to-End P95 / Process Peak RSS:
+
+| Fixture | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
+| --- | --- | --- | --- |
+| `small-10k` (10k cells) | 22.0 ms / 25.3 ms / **49.4 ms** / 309.4 MB | 21.5 ms / 23.5 ms / **46.8 ms** / 328.0 MB | 21.6 ms / 22.6 ms / **46.2 ms** / 316.3 MB |
+| `medium-100k` (100k cells) | 188.4 ms / 176.5 ms / **390.9 ms** / 457.4 MB | 178.0 ms / 142.2 ms / **321.8 ms** / 465.5 MB | 182.3 ms / 129.5 ms / **318.7 ms** / 508.9 MB |
+| `large-500k` (500k cells) | 759.1 ms / 866.0 ms / **1,665.2 ms** / 764.7 MB | 570.3 ms / 678.9 ms / **1,265.4 ms** / 897.4 MB | 480.9 ms / 591.3 ms / **1,093.9 ms** / 923.8 MB |
+| `xlarge-1m` (1M cells) | 1,523.3 ms / 1,809.8 ms / **3,378.7 ms** / 1,045.0 MB | 1,123.0 ms / 1,510.9 ms / **2,811.8 ms** / 1,205.3 MB | 966.4 ms / 1,222.2 ms / **2,226.3 ms** / 1,216.2 MB |
+
+### Concurrent Throughput (`concurrency = 4` and `concurrency = 8`)
+
+| Scenario | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
+| --- | --- | --- | --- |
+| `small-10k` (`c=8`) | P95 **315.3 ms** / Peak RSS 376.8 MB | P95 **151.8 ms** / Peak RSS 380.9 MB | P95 **113.9 ms** / Peak RSS 385.7 MB |
+| `medium-100k` (`c=4`) | — | P95 **747.7 ms** / Peak RSS 701.6 MB | P95 **479.7 ms** / Peak RSS 762.1 MB |
+| `medium-100k` (`c=8`) | P95 **2,487.6 ms** / Peak RSS 805.1 MB | P95 **1,239.5 ms** / Peak RSS 852.6 MB | P95 **754.2 ms** / Peak RSS 842.7 MB |
+
+> These figures are measured on representative numeric, text, and formula fixtures for capacity planning reference. Actual latency and memory usage vary with styling complexity, embedded media size, and formula calculation mode; validate against your own representative workbooks before production rollout.
+
+## Production Sizing & Deployment Recommendations
+
+File import/export is both **CPU-bound** (XML parsing and compression) and **peak-memory-bound** (snapshot assembly).
+
+### Concurrency Control & Pool Isolation
+
+Enforce a **bounded concurrency semaphore and bounded queue** at the ingress layer (returning `429 Too Many Requests` when saturated), and separate workloads into two dedicated pools so oversized workbooks never stall high-frequency small requests:
+
+| Pool | Recommended Node Spec | Recommended Max Concurrency / Node | Timeout | Scaling Strategy | Workload Scope |
+| --- | --- | ---: | ---: | --- | --- |
+| **Small/Medium Fast Pool** | `4c8g` or `8c16g` | `4` on `4c8g`; `6–8` on `8c16g` | `15s` | **Horizontal scaling** (add replicas) | `< 2 MB` or `< 100k` cells |
+| **Large Isolated Pool** | `8c16g` or larger | `1–2` | `60s–90s` | **Vertical scaling** when single-file memory dominates | `>= 2 MB` or `500k–1M+` cells |
+
+### Horizontal vs. Vertical Scaling
+
+- **Scale horizontally first** when throughput is constrained by concurrent small-to-medium files: adding `4c8g` / `8c16g` replicas scales throughput cleanly while minimizing blast radius.
+- **Scale vertically** when a single oversized workbook approaches node memory capacity: adding replicas cannot prevent single-request OOMs.
+
+## Process Timeout & OOM Blast-Radius Isolation
+
+Using `Promise.race` inside the main Node.js process returns a timeout error to the caller but **does not stop underlying native conversion work**. In production, run file conversions inside a **dedicated warm Worker child process pool**:
+
+1. **Warm Worker pool + file-path handoff**: Keep a fixed pool of pre-warmed Worker child processes (avoiding cold `fork` startup per request) and pass temporary file paths over IPC rather than serializing multi-MB `Buffer` payloads over Node IPC.
+2. **Hard timeout reclamation**: When a job exceeds its pool deadline, send `SIGTERM` to the Worker, escalate to `SIGKILL` after a `2s` grace period to immediately reclaim all CPU and native memory, and let the pool spawn a fresh replacement Worker.
+3. **Process-level OOM containment**: Even if an anomalous or oversized file triggers an OS OOM Kill, only that single Worker child exits while the API gateway and collaboration server remain unaffected.
+4. **Periodic Worker recycling**: Recycle Workers gracefully when idle after a configured job count or when `process.memoryUsage().rss` exceeds your threshold so native allocator high-water marks return to baseline.
+5. **Balance V8 heap and native memory**: Container memory limits cover both Node.js V8 heap and native Rust allocations. Leave ample container headroom outside `--max-old-space-size` for native XLSX parsing and snapshot assembly.
+
+## Official Example Implementations
+
+Explore complete, runnable import/export implementations in the official example repositories:
+
+- **Node.js CLI file exchange example**: [`dream-num/univer-cli-examples` — `examples/02-file-exchange`](https://github.com/dream-num/univer-cli-examples/tree/main/examples/02-file-exchange)
+- **Collaboration server exchange integration example**: [`dream-num/univer-collaboration-examples` — `examples/exchange`](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)
