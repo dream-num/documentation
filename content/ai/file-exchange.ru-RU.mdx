@@ -1,0 +1,103 @@
+---
+icon: Files
+title: Импорт и экспорт файлов Office
+description: Комбинируйте @univerjs-pro/exchange-node и Collaboration Runtime в прикладных CLI и рабочих процессах Agent для импорта и экспорта файлов Office.
+---
+
+За конвертацию форматов файлов Office отвечает пакет `@univerjs-pro/exchange-node` из Server SDK; в прикладных CLI и сценариях Agent приложение читает и записывает локальные файлы Office через `importFile()` и `exportToFile()`, а анализ, редактирование и проверку содержимого делегирует AI SDK и Collaboration SDK.
+
+Подробные инструкции по установке, полному API и внешнему хранилищу `@univerjs-pro/exchange-node` см. в разделе [Библиотека конвертации Node.js](/server/import-export/node); поддерживаемые форматы — в разделе [Обзор и архитектура](/server/import-export#supported-formats); квоты экспорта и ошибки лицензирования — в разделе [Лицензирование и квоты экспорта](/server/import-export/license).
+
+## Разделение ответственности [#boundaries]
+
+| Возможность | Ответственная сторона |
+| --- | --- |
+| Конвертация Office / PDF / Mermaid ↔ UnitData | Server SDK (`@univerjs-pro/exchange-node`) |
+| Headless Runtime, Inspection, API Reference и выполнение Facade | AI SDK |
+| Snapshot, changeset, revision и постоянное хранение | Collaboration SDK |
+| Имена команд, проверка путей, прикладной API и политики прав доступа | Прикладное приложение |
+
+## Два пути интеграции [#paths]
+
+### 1. Интеграция с совместными документами
+
+Прикладной CLI преобразует локальный файл в UnitData и создаёт совместную Unit через собственный Server API приложения; при экспорте Collaboration Runtime сначала синхронизирует последнюю подтверждённую ревизию, а затем записывает файл Office:
+
+1. **Импорт**: `importFile()` считывает локальный файл и возвращает UnitData, после чего вызывается прикладной Server API (на сервере сохранение выполняется через `UniverCollabService.createUnitFromData()`) для создания совместной Unit; начальная ревизия, расположение в каталоге, бизнес-метаданные и права доступа определяются прикладным интерфейсом.
+2. **Экспорт**: `runtime.pull()` синхронизирует подтверждённые удалённые изменения, `runtime.exportUnitData()` получает актуальные данные, после чего вызывается `exportToFile()` с явно переданными `type` и `format` (перед записью проверяйте соответствие выходного расширения типу Unit).
+
+### 2. Локальная обработка (без сервера совместной работы)
+
+Разовые скрипты или автономные задачи Agent могут обходиться без Collaboration Server: передавать UnitData, полученный от `importFile()`, напрямую в локальный Headless Runtime (сборку локальной среды выполнения см. в [Использование в Node.js](/guides/sheets/getting-started/node)), а после завершения вызывать `exportToFile()`. В таком режиме недоступны общие ревизии, веб-предпросмотр в реальном времени, History и Worktree.
+
+## Комбинирование `import` и `export` в Commander [#commander-example]
+
+Импорт и экспорт файлов относятся к граничным командам уровня приложения: зарегистрируйте их в том же экземпляре `program`, созданном в разделе [Загрузка документов и операции с содержимым](/ai/content-operations), объединив `@univerjs-pro/exchange-node`, прикладной API создания и `CollaborationRuntime` (ниже приведён пример для Sheet):
+
+```ts
+import { randomUUID } from "node:crypto";
+import { basename, extname } from "node:path";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToFile, importFile } from "@univerjs-pro/exchange-node";
+import { Command } from "commander";
+
+// Импортирует локальный .xlsx и создаёт совместную Unit через прикладной API
+const importCommand = new Command("import")
+  .argument("<file>", "Путь к локальному файлу .xlsx")
+  .option("--name <name>", "Название документа")
+  .action(async (file: string, options: { name?: string }) => {
+    const unitId = randomUUID();
+    const data = await importFile(file, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      unitId,
+    });
+
+    const created = await createCollaborativeUnit({
+      unitId,
+      name: options.name ?? basename(file, extname(file)),
+      data,
+    });
+    process.stdout.write(`${JSON.stringify(created)}\n`);
+  });
+
+// Получает последнее подтверждённое состояние и экспортирует его в .xlsx
+const exportCommand = new Command("export")
+  .argument("<file>", "Путь к выходному файлу .xlsx")
+  .requiredOption("--unit <id>", "Unit ID")
+  .action(async (file: string, options: { unit: string }) => {
+    if (extname(file).toLowerCase() !== ".xlsx") {
+      throw new Error("Целевой файл экспорта Sheet должен иметь расширение .xlsx");
+    }
+
+    const runtime = await factory.load(options.unit, UniverInstanceType.UNIVER_SHEET);
+    try {
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") {
+        throw new Error(pulled.conflict.message);
+      }
+
+      const data = (await runtime.exportUnitData()) as IWorkbookData;
+      // В продакшене перехватывайте здесь ExchangeError и возвращайте агенту структурированную ошибку по error.code
+      await exportToFile(data, file, {
+        type: UniverInstanceType.UNIVER_SHEET,
+        format: ExchangeFormat.XLSX,
+      });
+      process.stdout.write(`${file}\n`);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+program.addCommand(importCommand);
+program.addCommand(exportCommand);
+```
+
+- Функции `createCollaborativeUnit` и `factory` внедряются приложением и отвечают за передачу прикладных учётных данных, проверку прав и определение адреса сервиса совместной работы.
+- При поддержке нескольких продуктов (Doc, Slide и др.) сопоставляйте расширение файла или явный параметр с нужными `UniverInstanceType` и `ExchangeFormat`; полную многотиповую реализацию можно посмотреть в [исходном коде CLI `02-file-exchange`](https://github.com/dream-num/univer-cli-examples/blob/main/examples/02-file-exchange/src/cli/features/file.ts).
+- На этапе конвертации экспорт ограничен лицензионной квотой, поэтому реализация команды должна перехватывать `ExchangeError` и возвращать агенту структурированную ошибку на основе `error.code`.
+
+## Проверка и следующий шаг [#verify-and-next]
+
+Подготовьте реальный файл `.xlsx`, последовательно выполните `import → inspect → execute --mode write → export`, затем откройте экспортированный результат в настольном Excel и убедитесь, что правки, результаты формул и исходное содержимое сохранены корректно; если одновременно открыт веб-редактор, проверьте, что импортированная Unit нормально загружается и синхронизируется в браузере.
+
+Когда импорт и экспорт файлов настроены, переходите к разделу [Визуальная проверка](/ai/visual-inspection), чтобы добавить агенту возможности рендеринга скриншотов и диагностики вёрстки.

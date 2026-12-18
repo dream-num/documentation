@@ -1,0 +1,103 @@
+---
+icon: Files
+title: Office 파일 가져오기 및 내보내기
+description: 비즈니스 CLI와 Agent 워크플로에서 @univerjs-pro/exchange-node와 Collaboration Runtime을 조합해 Office 파일을 가져오고 내보냅니다.
+---
+
+Office 파일 형식 변환은 Server SDK의 `@univerjs-pro/exchange-node`가 담당합니다. 비즈니스 CLI와 Agent 흐름에서 애플리케이션은 `importFile()`과 `exportToFile()`로 로컬 Office 파일을 읽고 쓰며, 나머지 콘텐츠 이해·수정·검사는 AI SDK와 Collaboration SDK에 맡깁니다.
+
+`@univerjs-pro/exchange-node`의 설치 방법, 전체 API 및 외부 스토리지 연동은 [Node.js 변환 라이브러리](/server/import-export/node)를, 지원 형식은 [개요 및 아키텍처](/server/import-export#supported-formats)를, 내보내기 할당량 및 라이선스 오류 처리는 [내보내기 라이선스 및 할당량](/server/import-export/license)을 참고하세요.
+
+## 책임 경계 [#boundaries]
+
+| 기능 | 담당 |
+| --- | --- |
+| Office / PDF / Mermaid와 UnitData 간 변환 | Server SDK(`@univerjs-pro/exchange-node`) |
+| Headless Runtime, Inspection, API Reference 및 Facade 실행 | AI SDK |
+| Snapshot, changeset, revision 및 영속화 | Collaboration SDK |
+| 명령 이름, 경로 검증, 비즈니스 API 및 권한 정책 | 비즈니스 애플리케이션 |
+
+## 두 가지 통합 경로 [#paths]
+
+### 1. 협업 문서 연동
+
+비즈니스 CLI가 로컬 파일을 UnitData로 변환한 뒤 애플리케이션 자체 Server API를 통해 협업 Unit을 생성합니다. 내보낼 때는 Collaboration Runtime으로 최신 확정 revision을 먼저 동기화한 다음 Office 파일로 기록합니다.
+
+1. **가져오기**: `importFile()`로 로컬 파일을 읽어 UnitData를 얻은 뒤 비즈니스 Server API(서버에서 `UniverCollabService.createUnitFromData()`로 저장)를 호출해 협업 Unit을 생성합니다. 초기 revision, 디렉터리 소속, 비즈니스 메타데이터 및 권한은 비즈니스 API에서 결정합니다.
+2. **내보내기**: `runtime.pull()`로 원격의 확정된 변경 사항을 동기화하고 `runtime.exportUnitData()`로 최신 데이터를 가져온 뒤, `type`과 `format`을 명시해 `exportToFile()`을 호출합니다(기록 전 출력 확장자와 Unit 유형이 일치하는지 검증).
+
+### 2. 순수 로컬 처리(협업 서버 없음)
+
+일회성 스크립트나 오프라인 Agent 작업에서는 Collaboration Server를 생략하고 `importFile()`로 생성한 UnitData를 로컬 Headless Runtime에 바로 전달해 처리한 뒤(로컬 런타임 구성은 [Node.js 사용법](/guides/sheets/getting-started/node) 참고), 완료 후 `exportToFile()`을 호출할 수 있습니다. 이 형태에서는 공유 revision, 웹 실시간 미리보기, History 및 Worktree가 제공되지 않습니다.
+
+## Commander에서 `import`와 `export` 조합 [#commander-example]
+
+파일 가져오기와 내보내기는 애플리케이션 수준의 경계 명령에 해당합니다. [문서 로드와 콘텐츠 작업](/ai/content-operations)에서 만든 동일한 `program`에 `@univerjs-pro/exchange-node`, 비즈니스 생성 API, `CollaborationRuntime`을 조합해 등록합니다(아래는 Sheet 기준 예시).
+
+```ts
+import { randomUUID } from "node:crypto";
+import { basename, extname } from "node:path";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToFile, importFile } from "@univerjs-pro/exchange-node";
+import { Command } from "commander";
+
+// 로컬 .xlsx 파일을 가져와 비즈니스 API로 협업 Unit 생성
+const importCommand = new Command("import")
+  .argument("<file>", "로컬 .xlsx 파일 경로")
+  .option("--name <name>", "문서 이름")
+  .action(async (file: string, options: { name?: string }) => {
+    const unitId = randomUUID();
+    const data = await importFile(file, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      unitId,
+    });
+
+    const created = await createCollaborativeUnit({
+      unitId,
+      name: options.name ?? basename(file, extname(file)),
+      data,
+    });
+    process.stdout.write(`${JSON.stringify(created)}\n`);
+  });
+
+// 최신 확정 상태를 가져온 뒤 .xlsx로 내보내기
+const exportCommand = new Command("export")
+  .argument("<file>", "출력 .xlsx 파일 경로")
+  .requiredOption("--unit <id>", "Unit ID")
+  .action(async (file: string, options: { unit: string }) => {
+    if (extname(file).toLowerCase() !== ".xlsx") {
+      throw new Error("Sheet 내보내기 대상 파일은 .xlsx로 끝나야 합니다");
+    }
+
+    const runtime = await factory.load(options.unit, UniverInstanceType.UNIVER_SHEET);
+    try {
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") {
+        throw new Error(pulled.conflict.message);
+      }
+
+      const data = (await runtime.exportUnitData()) as IWorkbookData;
+      // 운영 환경에서는 여기서 ExchangeError를 포착해 error.code 기반의 구조화된 오류를 Agent에 반환하세요
+      await exportToFile(data, file, {
+        type: UniverInstanceType.UNIVER_SHEET,
+        format: ExchangeFormat.XLSX,
+      });
+      process.stdout.write(`${file}\n`);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+program.addCommand(importCommand);
+program.addCommand(exportCommand);
+```
+
+- `createCollaborativeUnit`과 `factory`는 애플리케이션이 주입하며, 비즈니스 인증 자격 증명을 전달하고 권한을 검증하며 협업 서비스 주소를 지정하는 역할을 담당합니다.
+- Doc, Slide 등 여러 제품을 함께 지원할 때는 파일 확장자나 명시적 옵션에 따라 해당하는 `UniverInstanceType`과 `ExchangeFormat`으로 매핑합니다. 다중 유형 전체 구현은 [`02-file-exchange` CLI 소스 코드](https://github.com/dream-num/univer-cli-examples/blob/main/examples/02-file-exchange/src/cli/features/file.ts)에서 직접 확인할 수 있습니다.
+- 내보내기는 변환 단계에서 라이선스 할당량의 제약을 받으므로, 명령 구현 시 `ExchangeError`를 포착해 `error.code`에 따라 구조화된 오류를 Agent에 반환해야 합니다.
+
+## 검증 및 다음 단계 [#verify-and-next]
+
+실제 `.xlsx` 파일을 준비해 `import → inspect → execute --mode write → export` 순서로 실행한 뒤, 데스크톱 Excel로 내보낸 결과를 열어 수정 사항, 수식 계산 결과, 원본 유지 내용이 모두 정상인지 확인하세요. 웹 편집기도 함께 열어 두었다면 가져온 Unit이 브라우저에서 정상적으로 로드되고 동기화되는지 점검합니다.
+
+파일 가져오기·내보내기가 준비되었다면 이어서 [시각적 검사](/ai/visual-inspection)를 읽고 Agent에 렌더링 스크린샷과 레이아웃 진단 기능을 추가하세요.

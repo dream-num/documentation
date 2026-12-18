@@ -1,51 +1,51 @@
 ---
 icon: ArrowRightLeft
-title: Descripción general de la importación y exportación de archivos
-description: Añade importación y exportación a Univer, con o sin edición colaborativa.
+title: Resumen y arquitectura
+description: Conoce la arquitectura en tres capas de importación y exportación de archivos de Univer, los paquetes de servicios HTTP de código abierto y la biblioteca de conversión Node.js subyacente para elegir la ruta de integración adecuada.
 ---
 
-El editor no puede abrir un archivo Excel directamente. El servidor primero convierte el archivo en datos de documentos Univer, y en la exportación convierte los datos editados de nuevo en un archivo Excel. Ambas direcciones utilizan el módulo `@univerjs-pro/exchange-node` lado servidor. El navegador carga el archivo, abre el documento y descarga el resultado.
+El editor en el navegador no puede abrir directamente archivos de Excel, Word o PowerPoint. El servidor convierte el archivo a datos de documento de Univer al importar y vuelve a convertirlo al formato de destino al exportar.
 
-<Mermaid chart={'flowchart LR; A["Archivo Excel"] -->|Importación del servidor| B["Documento Univer<br/>Edición en navegador"]; B -->|Exportación del servidor| C["Archivo Excel"];'} />
+## Arquitectura principal [#architecture]
 
-## Sin edición colaborativa
+<Mermaid chart={"flowchart LR\n    Browser[\"<b>Plugins del navegador</b><br/>exchange-client\"]\n    Http[\"<b>Capa de servicio HTTP · Código abierto</b><br/>file / exchange service\"]\n    Core[\"<b>Biblioteca de conversión Node.js</b><br/>@univerjs-pro/exchange-node\"]\n    Storage[(\"Almacenamiento de archivos y colaboración\")]\n    Browser -->|\"Subida · Tareas · Descarga\"| Http\n    Http -->|\"Conversión de formatos\"| Core\n    Http <--> Storage\n    classDef default rx:8,ry:8,stroke-width:1px"} />
 
-En el escenario típico, un usuario carga un archivo Excel, lo edita en la página y descarga el resultado como un archivo Excel.
+- **Biblioteca de conversión Node.js (`@univerjs-pro/exchange-node`)**: ejecuta la conversión bidireccional entre archivos y datos de Univer, sin acoplarse a ningún framework HTTP ni almacenamiento.
+- **Capa de servicio HTTP (código abierto Apache-2.0)**: encapsula sobre la biblioteca de conversión la subida, el almacenamiento, las tareas asíncronas y la lectura/escritura colaborativa (`collaboration-file-*`, `collaboration-exchange-*`, código fuente en [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)); puede ensamblarse directamente o usarse como referencia para construir tu propia implementación.
+- **Plugins del navegador**: `@univerjs-pro/exchange-client` y los plugins de cada producto se conectan a este protocolo HTTP y activan la importación y exportación mediante Facade.
 
-1. El navegador carga el archivo. El servidor convierte el archivo en datos de documentos Univer y devuelve los datos.
-2. El navegador abre una hoja de cálculo de esos datos, listo para la edición.
-3. En exportación, el navegador envía los datos editados al servidor, y el servidor genera un archivo Excel para su descarga.
+## Elegir la ruta de integración según tu escenario [#choose-path]
 
-Este camino no implica un servicio de colaboración. Un *snapshot* en el navegador APIs es los datos de documentos utilizados aquí. Importar o exportar una instantánea todavía requiere conversión del lado del servidor; dejar que los usuarios guarden su trabajo y vuelvan a él más tarde, la aplicación debe almacenar esos datos.
+| Tu escenario | Enfoque de integración recomendado | Por dónde empezar |
+| --- | --- | --- |
+| **Aplicación colaborativa multiusuario** | Ensambla los paquetes de servicios de código abierto File + Exchange e integra los plugins de Exchange en el frontend | [Integración en aplicaciones colaborativas](/server/import-export/collaboration) |
+| **Aplicación web no colaborativa o backend personalizado** | Llama directamente a las funciones de conversión de `@univerjs-pro/exchange-node`, o toma los paquetes de código abierto como referencia para implementar tus propios endpoints HTTP | [Biblioteca de conversión Node.js](/server/import-export/node) |
+| **Node.js Headless (procesamiento por lotes / CLI)** | Omite la capa HTTP y llama directamente a `importFile()` y `exportToFile()` dentro del proceso de Node.js | [Biblioteca de conversión Node.js](/server/import-export/node) (para integración en CLI, consulta [Importación y exportación de archivos Office](/ai/file-exchange)) |
 
-La instalación y el uso del módulo de conversión está cubierto en [Importación y exportación de archivos de oficinas](/server/import-export/node). Esa página es también el punto de partida si una aplicación sólo necesita procesamiento de archivos en Node.js .
+## Productos y formatos compatibles [#supported-formats]
 
-## Con edición colaborativa
+La siguiente tabla enumera los formatos de conversión compatibles actualmente con `@univerjs-pro/exchange-node` (la capa de servicio Exchange de código abierto también utiliza internamente este paquete):
 
-En este escenario, el usuario importa un archivo Excel, comparte el documento con sus colegas, lo edita con ellos y lo exporta más tarde.
+<div className="[&_code]:whitespace-nowrap">
 
-1. El servidor convierte el archivo subido y guarda el resultado como documento colaborativo.
-2. El servidor devuelve un documento ID. El navegador abre el documento por ese ID, y otros usuarios se unen al documento con el mismo ID.
-3. En exportación, el servidor lee el último contenido del documento y genera un archivo Excel para su descarga.
+| Producto | Formatos de importación | Formatos de exportación | Notas |
+| --- | --- | --- | --- |
+| Sheet | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV corresponden a una sola hoja de cálculo |
+| Doc | `.doc`, `.docx` | `.docx` | — |
+| Slide | `.ppt`, `.pptx` | `.pptx` | — |
+| Base | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV corresponden a una sola tabla de datos |
+| Board | `.mmd`, `.mermaid` | `.pptx` | La importación requiere habilitar el punto de entrada [`/mermaid`](/server/import-export/node#advanced) |
+| PDF | `.pdf` | `.pdf` | Requiere instalar el binding de PDF y habilitar el punto de entrada [`/pdf`](/server/import-export/node#advanced) |
 
-Ese documento ID es el `unitId` en las APIs del navegador. Configurar [Integración de la colaboración](/server/collaboration/browser-integration) primero, luego ejecutar el [Ejemplo de cambio](/server/collaboration/examples#exchange). El ejemplo presenta el navegador, el servidor y el código de conversión lado a lado.
+</div>
 
-Las ediciones pendientes deben sincronizarse antes de una exportación; de lo contrario, el archivo exportado puede perder los últimos cambios. Para leer y convertir documentos de colaboración, consulte la sección de Intercambio de Office del lado del servidor en [módulos de extensión](/server/collaboration/extensions).
+Para los detalles de integración en el navegador de cada producto, consulta [Sheets](/guides/sheets/features/import-export), [Docs](/guides/docs/features/import-export), [Slides](/guides/slides/features/import-export), [Boards](/guides/boards/features/import-export), [Bases](/guides/bases/features/import-export) y [PDFs](/guides/pdfs/features/import-export).
 
-## Conectar los botones de importación y exportación
+## Licencia y preparación para producción [#production]
 
-Una vez que la conversión del lado del servidor funciona, el siguiente paso es conectarlo a la página.
+La licencia de exportación y la cuota mensual se validan de forma unificada en `@univerjs-pro/exchange-node`, de modo que todas las rutas de integración siguen exactamente las mismas reglas de licencia y cuota (la biblioteca de conversión Node.js devuelve la cadena `ExchangeError.code`, mientras que la interfaz HTTP colaborativa la asigna al `ErrorCode` numérico de `@univerjs/protocol`).
 
-- Las aplicaciones que utilizan los menús de Univer o las API de Facade registran el File Endpoint y Exchange Endpoint de la misma manera que el [Ejemplo de cambio](/server/collaboration/examples#exchange), luego configuran los plugins del navegador.
-- Las aplicaciones que proporcionan sus propios botones llaman a las APIs de aplicación: abren los datos de documentos o ID de documento devueltos por una importación, y descargan el archivo generado después de una exportación.
-
-La configuración del navegador para cada producto está en [Hojas](/guides/sheets/features/import-export), [Docs](/guides/docs/features/import-export), [Diapositivas](/guides/slides/features/import-export), [Juntas](/guides/boards/features/import-export), [Bases](/guides/bases/features/import-export), y [PDF](/guides/pdfs/features/import-export). El ejemplo de colaboración muestra las hojas. Para los demás productos, vea [Importación y exportación de archivos de oficinas](/server/import-export/node) y compruebe qué formatos soporta la versión instalada.
-
-## Comprobar la integración
-
-Tome un archivo real de la aplicación a través de importación, edición y exportación. Abra el resultado en una aplicación de Office y compruebe las ediciones, fórmulas, imágenes y diseño. Con la colaboración, también confirme que otros usuarios pueden abrir el mismo documento y que el contenido sobrevive a un servidor reiniciar.
-
-Antes del despliegue, limitar los tamaños de carga y manejar los fallos de conversión y los plazos. Subidas, consultas de tareas y descargas todos requieren cheques de acceso. [identidad y autorización](/server/collaboration/identity-and-authorization).
-
-- [Configuración del navegador y adjuntos OLE](/server/import-export/browser)
-- [Errores de exportación y límites de licencia](/server/import-export/license#export-errors)
+- Conectar la ruta principal colaborativa entre frontend y backend: [Integración en aplicaciones colaborativas](/server/import-export/collaboration)
+- Usar directamente las funciones de conversión subyacentes: [Biblioteca de conversión Node.js](/server/import-export/node)
+- Personalizar el prefijo de API en el frontend y los adjuntos incrustados: [Configuración del navegador y adjuntos OLE](/server/import-export/browser)
+- Configurar la licencia, consultar la cuota restante y gestionar errores: [Licencia y cuotas de exportación](/server/import-export/license)

@@ -1,51 +1,51 @@
 ---
 icon: ArrowRightLeft
-title: File import and export overview
-description: Add file import and export to your Univer application, with or without collaborative editing.
+title: Overview and architecture
+description: Understand Univer's three-layer file import and export architecture, open-source HTTP service packages, and the underlying Node.js conversion library, and choose an integration path for your scenario.
 ---
 
-The editor cannot open an Excel file directly. The server first converts the file into Univer document data, and on export it converts the edited data back into an Excel file. Both directions use the server-side `@univerjs-pro/exchange-node` module. The browser uploads the file, opens the document, and downloads the result.
+Browser editors cannot open Excel, Word, or PowerPoint files directly. The server converts files into Univer document data on import, and converts them back to the target format on export.
 
-<Mermaid chart={'flowchart LR; A["Excel file"] -->|Server imports| B["Univer document<br/>Edit in the browser"]; B -->|Server exports| C["Excel file"];'} />
+## Core architecture [#architecture]
 
-## Without collaborative editing
+<Mermaid chart={"flowchart LR\n    Browser[\"<b>Browser plugins</b><br/>exchange-client\"]\n    Http[\"<b>HTTP service layer · Open source</b><br/>file / exchange service\"]\n    Core[\"<b>Node.js conversion library</b><br/>@univerjs-pro/exchange-node\"]\n    Storage[(\"File & collaboration storage\")]\n    Browser -->|\"Upload · Task · Download\"| Http\n    Http -->|\"Format conversion\"| Core\n    Http <--> Storage\n    classDef default rx:8,ry:8,stroke-width:1px"} />
 
-In the typical scenario, a user uploads an Excel file, edits it on the page, and downloads the result as an Excel file.
+- **Node.js conversion library (`@univerjs-pro/exchange-node`)**: Converts between files and Univer data without binding to any HTTP framework or storage backend.
+- **HTTP service layer (Apache-2.0 open source)**: Wraps uploads, storage, async tasks, and collaborative reads/writes on top of the conversion library (`collaboration-file-*`, `collaboration-exchange-*`; source at [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)). Assemble these packages directly or use them as a reference to build your own.
+- **Browser plugins**: `@univerjs-pro/exchange-client` and product plugins connect to this HTTP protocol and trigger import and export through the Facade API.
 
-1. The browser uploads the file. The server converts the file into Univer document data and returns the data.
-2. The browser opens a spreadsheet from that data, ready for editing.
-3. On export, the browser sends the edited data to the server, and the server generates an Excel file for download.
+## Choose an integration path [#choose-path]
 
-This path does not involve a collaboration service. A *snapshot* in the browser APIs is the document data used here. Importing or exporting a snapshot still requires server-side conversion; to let users save their work and return to it later, the application must store that data itself.
+| Your scenario | Recommended approach | Start here |
+| --- | --- | --- |
+| **Collaborative application** | Assemble the open-source File + Exchange service packages and connect the Exchange plugins in the browser | [Collaborative app integration](/server/import-export/collaboration) |
+| **Non-collaborative web app or custom backend** | Call the `@univerjs-pro/exchange-node` conversion functions directly, or implement your own HTTP endpoints using the open-source service packages as a reference | [Node.js conversion library](/server/import-export/node) |
+| **Headless Node.js (batch processing / CLI)** | Skip the HTTP layer and call `importFile()` and `exportToFile()` directly in a Node.js process | [Node.js conversion library](/server/import-export/node) (for CLI composition, see [Import and export Office files](/ai/file-exchange)) |
 
-Installing and using the conversion module is covered in [Office file import and export](/server/import-export/node). That page is also the starting point if an application only needs file processing in Node.js.
+## Supported products and formats [#supported-formats]
 
-## With collaborative editing
+The table below lists the conversion formats currently supported by `@univerjs-pro/exchange-node` (the open-source Exchange service layer calls the same package under the hood):
 
-In this scenario, the user imports an Excel file, shares the document with colleagues, edits it with them, and exports it later.
+<div className="[&_code]:whitespace-nowrap">
 
-1. The server converts the uploaded file and saves the result as a collaborative document.
-2. The server returns a document ID. The browser opens the document by that ID, and other users join the document with the same ID.
-3. On export, the server reads the latest content of the document and generates an Excel file for download.
+| Product | Import formats | Export formats | Notes |
+| --- | --- | --- | --- |
+| Sheet | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV maps to a single worksheet |
+| Doc | `.doc`, `.docx` | `.docx` | — |
+| Slide | `.ppt`, `.pptx` | `.pptx` | — |
+| Base | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV maps to a single table |
+| Board | `.mmd`, `.mermaid` | `.pptx` | Import requires enabling the [`/mermaid`](/server/import-export/node#advanced) entry point |
+| PDF | `.pdf` | `.pdf` | Requires installing the PDF binding and enabling the [`/pdf`](/server/import-export/node#advanced) entry point |
 
-That document ID is the `unitId` in the browser APIs. Set up [Collaboration integration](/server/collaboration/browser-integration) first, then run the [Exchange example](/server/collaboration/examples#exchange). The example presents browser, server, and conversion code side by side.
+</div>
 
-Pending edits must synchronize before an export; otherwise the exported file can miss the latest changes. To read and convert collaborative documents, see the server-side Office Exchange section in [extension modules](/server/collaboration/extensions).
+For product-specific browser integration details, see [Sheets](/guides/sheets/features/import-export), [Docs](/guides/docs/features/import-export), [Slides](/guides/slides/features/import-export), [Boards](/guides/boards/features/import-export), [Bases](/guides/bases/features/import-export), and [PDFs](/guides/pdfs/features/import-export).
 
-## Connect the import and export buttons
+## Licensing and production readiness [#production]
 
-Once server-side conversion works, the next step is to connect it to the page.
+Export licensing and monthly quotas are enforced uniformly by `@univerjs-pro/exchange-node`, so all integration paths follow the same licensing and quota rules (the Node.js conversion library returns string `ExchangeError.code` values, while the collaborative HTTP endpoints map them to numeric `ErrorCode` values from `@univerjs/protocol`).
 
-- Applications that use Univer's menus or Facade APIs register the File Endpoint and Exchange Endpoint in the same way as the [Exchange example](/server/collaboration/examples#exchange), then configure the browser plugins.
-- Applications that provide their own buttons call the application APIs: they open the document data or document ID returned by an import, and download the generated file after an export.
-
-Browser configuration for each product is in [Sheets](/guides/sheets/features/import-export), [Docs](/guides/docs/features/import-export), [Slides](/guides/slides/features/import-export), [Boards](/guides/boards/features/import-export), [Bases](/guides/bases/features/import-export), and [PDFs](/guides/pdfs/features/import-export). The collaboration example demonstrates Sheets. For the other products, see [Office file import and export](/server/import-export/node) and check which formats the installed release supports.
-
-## Check the integration
-
-Take a real file from the application through import, edit, and export. Open the result in an Office application and check the edits, formulas, images, and layout. With collaboration, also confirm that other users can open the same document and that the content survives a server restart.
-
-Before deployment, limit upload sizes and handle conversion failures and timeouts. Uploads, task queries, and downloads all require access checks. See [identity and authorization](/server/collaboration/identity-and-authorization).
-
-- [Browser configuration and OLE attachments](/server/import-export/browser)
-- [Export failures and license limits](/server/import-export/license#export-errors)
+- Connect the collaborative frontend and backend path: [Collaborative app integration](/server/import-export/collaboration)
+- Use the underlying conversion functions directly: [Node.js conversion library](/server/import-export/node)
+- Customize frontend endpoint prefixes and embedded attachments: [Browser configuration and OLE attachments](/server/import-export/browser)
+- Configure licenses, check quotas, and handle errors: [Export licensing and quotas](/server/import-export/license)

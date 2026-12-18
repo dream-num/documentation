@@ -3,6 +3,8 @@ title: 浏览器配置与 OLE 附件
 icon: PanelsTopLeft
 ---
 
+接入 `UniverExchangeClientPlugin` 后（协同接入见[协同应用接入](/server/import-export/collaboration)），如果后端使用自定义接口前缀、需要调整任务轮询超时，或需要在编辑器中处理嵌入式 OLE 附件，请按本页配置浏览器端插件。
+
 ## 插件配置 [#exchange-client-configuration]
 
 `UniverExchangeClientPlugin`
@@ -17,15 +19,29 @@ icon: PanelsTopLeft
 | `signUrlServerUrl` | `string` | `'/universer-api/file/{fileID}/sign-url'` | 为文件 URL 签名的接口。保留 `{fileID}` 占位符。 |
 | `maxTimeoutTime` | `number` | `120000` | 轮询转换任务的最长时间，单位为毫秒。 |
 
+当后端使用自定义路由前缀或需要延长大文件轮询超时时，在注册插件时覆盖对应地址：
+
+```ts
+import { UniverExchangeClientPlugin } from '@univerjs-pro/exchange-client'
+
+const prefix = '/api/univer'
+
+univer.registerPlugin(UniverExchangeClientPlugin, {
+  uploadFileServerUrl: `${prefix}/stream/file/upload`,
+  importServerUrl: `${prefix}/exchange/{type}/import`,
+  exportServerUrl: `${prefix}/exchange/{type}/export`,
+  getTaskServerUrl: `${prefix}/exchange/task/{taskID}`,
+  signUrlServerUrl: `${prefix}/file/{fileID}/sign-url`,
+  maxTimeoutTime: 300_000,
+})
+```
+
 ## OLE 附件 [#ole-attachments]
 
-Sheets、Docs 和 Slides 会将导入的 OLE 原文件与预览图分开保存。原文件可用时，用户可以下载，也可以重命名某个附件实例；拥有权限时还可以删除附件。图片和 PDF 附件可以预览。Office 预览通过 Exchange 的 JSON 转换，在临时的只读编辑器中打开，不会生成持久化的子文档。原生 Office 应用和宏不会被执行。
-
-将 Office 附件转换为在线文档，需要宿主支持协同、具备编辑权限、支持转换，并且已配置 `getLink`。转换会新建一份独立文档，将其标识记录在附件上，之后打开时复用这份文档。编辑该在线文档不会覆盖附件的原始字节。缺失、外部引用或不支持的附件会保留原状态，不会变成可编辑的 Office 对象。
-
-导出默认使用 `oleAttachmentSource: 'original'`。设为 `'online'` 时，只在这一个导出文件中嵌入各在线文档当前已确认的版本，存储的原件不会被改写。导出前必须等待同步完成，后端应校验被引用文档的访问权限。Docs 和 Slides 的导出 API 将该选项作为第二个参数，Sheets 作为第四个参数；snapshot 变体的参数位置相同。参见[导出 API](/reference/facade/univer#exportsheetbyunitidasync)。
-
-对于已持久化的附件，Exchange 会提交 `fileID` 和拥有该附件的 `sourceUnitID`。导入后端在按引用转换之前，必须先校验两者的归属关系以及调用者的权限。轮询任务时可能返回 `progress.stage`，其值为 `reading`、`converting`、`creating` 或 `done`。自定义转换界面见[附件导入与进度 API](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress)。
+- **存储、预览与下载**：Sheets、Docs 和 Slides 将导入的 OLE 原文件与预览图分开保存。原文件可用时，用户可下载、重命名或（拥有权限时）删除附件。图片与 PDF 附件支持预览；Office 预览通过 Exchange 的 JSON 转换在临时只读编辑器中打开，不生成持久化子文档，也不会执行原生 Office 应用或宏。
+- **转为在线文档**：需要宿主支持协同、具备编辑权限、支持转换且已配置 `getLink`。转换会新建独立文档并记录其标识，后续打开直接复用，编辑该在线文档不会覆盖附件原始字节；缺失、外部引用或不支持的附件保持原状态。
+- **导出与后端校验**：导出默认使用 `oleAttachmentSource: 'original'`；设为 `'online'` 时只在该导出文件中嵌入各在线文档当前已确认的版本（原件保持不变），导出前需等待同步完成，后端应校验被引用文档的访问权限。Docs 和 Slides 的导出 API 将该选项作为第二个参数，Sheets 作为第四个参数（snapshot 变体位置相同），参见[导出 API](/reference/facade/univer#exportsheetbyunitidasync)。
+- **按引用转换与任务进度**：已持久化附件会提交 `fileID` 与所属 `sourceUnitID`，后端在转换前需校验两者归属关系及调用者权限。任务轮询可能返回 `progress.stage`（`reading`、`converting`、`creating` 或 `done`），自定义进度界面见[附件导入与进度 API](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress)。
 
 ## 配置 OLE 附件 [#ole-configuration]
 
@@ -36,7 +52,7 @@ Sheets、Docs 和 Slides 会将导入的 OLE 原文件与预览图分开保存�
 | <ConfigKey depth={0}>ole</ConfigKey> | `object` |  | OLE 附件的配置项。 |
 | <ConfigKey depth={1}>getLink</ConfigKey> | `IOleConfig["getLink"]` |  | 生成打开在线附件的应用链接。 |
 | <ConfigKey depth={1}>attachmentIo</ConfigKey> | `object` |  | 在应用自己的存储里读写附件原文件。 |
-| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | 把附件写入应用存储，并关联到当前单元。 |
+| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | 把附件写入应用存储，并关联到当前 Unit。 |
 | <ConfigKey depth={2}>read</ConfigKey> | `(attachment: IBaseAttachment, signal?: AbortSignal) => Promise<Uint8Array>` |  | 从应用存储读取附件字节。 |
 | <ConfigKey depth={1}>previewOffice</ConfigKey> | `IOleConfig["previewOffice"]` |  | 接管 Office 附件的预览流程。 |
 | <ConfigKey depth={1}>createOfficePreview</ConfigKey> | `IOleConfig["createOfficePreview"]` |  | 用应用提供的回调创建 Office 预览。 |
