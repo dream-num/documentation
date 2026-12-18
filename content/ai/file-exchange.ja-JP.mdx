@@ -1,0 +1,103 @@
+---
+icon: Files
+title: Office ファイルのインポートとエクスポート
+description: 業務 CLI および Agent ワークフローで @univerjs-pro/exchange-node と Collaboration Runtime を組み合わせ、Office ファイルをインポートおよびエクスポートします。
+---
+
+Office ファイルの形式変換は Server SDK の `@univerjs-pro/exchange-node` が担います。業務 CLI や Agent のワークフローでは、アプリケーションが `importFile()` と `exportToFile()` を使ってローカルの Office ファイルを読み書きし、それ以外の内容把握・編集・検査は AI SDK と Collaboration SDK に任せます。
+
+`@univerjs-pro/exchange-node` のインストール方法、全 API、外部ストレージ連携は [Node.js 変換ライブラリ](/server/import-export/node)、対応形式は[概要とアーキテクチャ](/server/import-export#supported-formats)、エクスポートの利用枠とライセンスエラーは[エクスポートのライセンスと利用枠](/server/import-export/license)を参照してください。
+
+## 責務の境界 [#boundaries]
+
+| 機能 | 担当 |
+| --- | --- |
+| Office / PDF / Mermaid と UnitData の相互変換 | Server SDK（`@univerjs-pro/exchange-node`） |
+| Headless Runtime、Inspection、API Reference、Facade 実行 | AI SDK |
+| Snapshot、changeset、revision、永続化 | Collaboration SDK |
+| コマンド名、パス検証、業務 API、認可ポリシー | 業務アプリケーション |
+
+## 2 つの導入パス [#paths]
+
+### 1. 共同編集ドキュメントへ接続する
+
+業務 CLI がローカルファイルを UnitData に変換した後、アプリケーション独自の Server API を経由して共同編集 Unit を作成します。エクスポート時は、まず Collaboration Runtime で最新の確定済み revision を同期してから Office ファイルに書き出します。
+
+1. **インポート**：`importFile()` でローカルファイルを読み込んで UnitData を取得し、業務 Server API（サーバー側で `UniverCollabService.createUnitFromData()` を実行して永続化）を呼び出して共同編集 Unit を作成します。初期 revision、ディレクトリの帰属、業務メタデータ、権限は業務 API 側で決定します。
+2. **エクスポート**：`runtime.pull()` でリモートの確定済み変更を同期し、`runtime.exportUnitData()` で最新データを取得した後、`type` と `format` を明示して `exportToFile()` を呼び出します（書き出し前に出力拡張子と Unit タイプの整合性を検証します）。
+
+### 2. ローカル完結処理（共同編集サーバーなし）
+
+単発スクリプトやオフラインの Agent タスクでは Collaboration Server を省略し、`importFile()` で生成した UnitData をローカルの Headless Runtime に直接渡して処理し（ローカルランタイムの構成は [Node.js での利用](/guides/sheets/getting-started/node)を参照）、完了後に `exportToFile()` を呼び出せます。この構成では共有 revision、Web リアルタイムプレビュー、History、Worktree は提供されません。
+
+## Commander で `import` と `export` を組み合わせる [#commander-example]
+
+ファイルのインポート・エクスポートはアプリケーション層の境界コマンドです。[ドキュメントの読み込みと内容操作](/ai/content-operations)で作成した同じ `program` に対して、`@univerjs-pro/exchange-node`、業務用の作成 API、`CollaborationRuntime` を組み合わせて登録します（以下は Sheet の例です）。
+
+```ts
+import { randomUUID } from "node:crypto";
+import { basename, extname } from "node:path";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToFile, importFile } from "@univerjs-pro/exchange-node";
+import { Command } from "commander";
+
+// ローカルの .xlsx をインポートし、業務 API 経由で共同編集 Unit を作成
+const importCommand = new Command("import")
+  .argument("<file>", "ローカルの .xlsx ファイルパス")
+  .option("--name <name>", "ドキュメント名")
+  .action(async (file: string, options: { name?: string }) => {
+    const unitId = randomUUID();
+    const data = await importFile(file, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      unitId,
+    });
+
+    const created = await createCollaborativeUnit({
+      unitId,
+      name: options.name ?? basename(file, extname(file)),
+      data,
+    });
+    process.stdout.write(`${JSON.stringify(created)}\n`);
+  });
+
+// 最新の確定済み状態を取得して .xlsx にエクスポート
+const exportCommand = new Command("export")
+  .argument("<file>", "出力先の .xlsx ファイルパス")
+  .requiredOption("--unit <id>", "Unit ID")
+  .action(async (file: string, options: { unit: string }) => {
+    if (extname(file).toLowerCase() !== ".xlsx") {
+      throw new Error("Sheet のエクスポート先ファイルは .xlsx で終わる必要があります");
+    }
+
+    const runtime = await factory.load(options.unit, UniverInstanceType.UNIVER_SHEET);
+    try {
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") {
+        throw new Error(pulled.conflict.message);
+      }
+
+      const data = (await runtime.exportUnitData()) as IWorkbookData;
+      // 本番環境ではここで ExchangeError を捕捉し、error.code に基づく構造化エラーを Agent に返す
+      await exportToFile(data, file, {
+        type: UniverInstanceType.UNIVER_SHEET,
+        format: ExchangeFormat.XLSX,
+      });
+      process.stdout.write(`${file}\n`);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+program.addCommand(importCommand);
+program.addCommand(exportCommand);
+```
+
+- `createCollaborativeUnit` と `factory` はアプリケーションから注入し、業務認証情報の付与、認可検証、共同編集サービスの接続先解決を担います。
+- Doc や Slide など複数製品に対応する場合は、拡張子または明示的なオプションから対応する `UniverInstanceType` と `ExchangeFormat` にマッピングします。複数タイプ対応の完全な実装例は [`02-file-exchange` CLI ソースコード](https://github.com/dream-num/univer-cli-examples/blob/main/examples/02-file-exchange/src/cli/features/file.ts)を参照してください。
+- エクスポートは変換時にライセンス利用枠の制約を受けます。コマンド実装では `ExchangeError` を捕捉し、`error.code` に応じた構造化エラーを Agent へ返すようにしてください。
+
+## 検証と次のステップ [#verify-and-next]
+
+実物の `.xlsx` ファイルを用意し、`import → inspect → execute --mode write → export` の順に実行したうえで、デスクトップ版 Excel で出力ファイルを開き、編集内容・数式の計算結果・元から保持されるべき要素が正常であることを確認します。Web エディターも併用している場合は、インポート後の Unit がブラウザー上で正常に読み込まれ同期されることも確認してください。
+
+ファイルのインポート・エクスポートが整ったら、続けて[視覚的検査](/ai/visual-inspection)を読み、Agent にレンダリングスクリーンショットとレイアウト診断機能を追加してください。

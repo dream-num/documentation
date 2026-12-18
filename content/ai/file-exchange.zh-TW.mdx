@@ -1,0 +1,103 @@
+---
+icon: Files
+title: 匯入與匯出 Office 檔案
+description: 在業務 CLI 與 Agent 工作流程中組合 @univerjs-pro/exchange-node 與 Collaboration Runtime，匯入與匯出 Office 檔案。
+---
+
+Office 檔案格式轉換由 Server SDK 的 `@univerjs-pro/exchange-node` 負責；在業務 CLI 與 Agent 流程中，應用透過 `importFile()` 與 `exportToFile()` 讀寫本機 Office 檔案，其餘內容理解、修改與檢查交由 AI SDK 與 Collaboration SDK 處理。
+
+`@univerjs-pro/exchange-node` 的安裝方式、完整 API 與外置儲存詳見 [Node.js 轉換函式庫](/server/import-export/node)；支援格式見[概覽與架構](/server/import-export#supported-formats)；匯出配額與授權錯誤見[匯出授權與配額](/server/import-export/license)。
+
+## 職責邊界 [#boundaries]
+
+| 能力 | 歸屬 |
+| --- | --- |
+| Office / PDF / Mermaid 與 UnitData 轉換 | Server SDK（`@univerjs-pro/exchange-node`） |
+| Headless Runtime、Inspection、API Reference 與 Facade 執行 | AI SDK |
+| Snapshot、changeset、revision 與持久化 | Collaboration SDK |
+| 命令名稱、路徑校驗、業務 API 與權限策略 | 業務應用 |
+
+## 兩條接入路徑 [#paths]
+
+### 1. 接入協同文件
+
+業務 CLI 把本機檔案轉為 UnitData 後，透過應用自己的 Server API 建立協同 Unit；匯出時先透過 Collaboration Runtime 同步最新已確認的 revision，再寫入 Office 檔案：
+
+1. **匯入**：`importFile()` 讀取本機檔案得到 UnitData，再呼叫業務 Server API（伺服器端透過 `UniverCollabService.createUnitFromData()` 落庫）建立協同 Unit；初始 revision、目錄歸屬、業務中繼資料與權限由業務介面決定。
+2. **匯出**：透過 `runtime.pull()` 同步遠端已確認修改，呼叫 `runtime.exportUnitData()` 取得最新資料，再顯式傳入 `type` 與 `format` 呼叫 `exportToFile()`（寫入前校驗輸出副檔名與 Unit 類型一致）。
+
+### 2. 純本機處理（無協同伺服器端）
+
+一次性腳本或離線 Agent 任務可以跳過 Collaboration Server，直接把 `importFile()` 產出的 UnitData 交給本機 Headless Runtime 處理（本機執行階段裝配見 [Node.js 用法](/guides/sheets/getting-started/node)），完成後再呼叫 `exportToFile()`。這種形態不提供共享 revision、Web 即時預覽、History 與 Worktree。
+
+## 在 Commander 中組合 `import` 與 `export` [#commander-example]
+
+檔案匯入匯出屬於應用級邊界命令，在[文件載入與內容操作](/ai/content-operations)建立的同一個 `program` 上組合 `@univerjs-pro/exchange-node`、業務建立介面與 `CollaborationRuntime` 註冊（以下以 Sheet 為例）：
+
+```ts
+import { randomUUID } from "node:crypto";
+import { basename, extname } from "node:path";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToFile, importFile } from "@univerjs-pro/exchange-node";
+import { Command } from "commander";
+
+// 匯入本機 .xlsx 並透過業務介面建立協同 Unit
+const importCommand = new Command("import")
+  .argument("<file>", "本機 .xlsx 檔案路徑")
+  .option("--name <name>", "文件名稱")
+  .action(async (file: string, options: { name?: string }) => {
+    const unitId = randomUUID();
+    const data = await importFile(file, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      unitId,
+    });
+
+    const created = await createCollaborativeUnit({
+      unitId,
+      name: options.name ?? basename(file, extname(file)),
+      data,
+    });
+    process.stdout.write(`${JSON.stringify(created)}\n`);
+  });
+
+// 拉取最新已確認狀態並匯出為 .xlsx
+const exportCommand = new Command("export")
+  .argument("<file>", "輸出 .xlsx 檔案路徑")
+  .requiredOption("--unit <id>", "Unit ID")
+  .action(async (file: string, options: { unit: string }) => {
+    if (extname(file).toLowerCase() !== ".xlsx") {
+      throw new Error("Sheet 匯出目標檔案必須以 .xlsx 結尾");
+    }
+
+    const runtime = await factory.load(options.unit, UniverInstanceType.UNIVER_SHEET);
+    try {
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") {
+        throw new Error(pulled.conflict.message);
+      }
+
+      const data = (await runtime.exportUnitData()) as IWorkbookData;
+      // 生產環境在此捕獲 ExchangeError，依 error.code 回傳結構化錯誤給 Agent
+      await exportToFile(data, file, {
+        type: UniverInstanceType.UNIVER_SHEET,
+        format: ExchangeFormat.XLSX,
+      });
+      process.stdout.write(`${file}\n`);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+program.addCommand(importCommand);
+program.addCommand(exportCommand);
+```
+
+- `createCollaborativeUnit` 與 `factory` 由應用注入，負責攜帶業務認證憑據、校驗權限並定位協同服務位址。
+- 支援 Doc、Slide 等多種產品時，根據副檔名或顯式參數映射到對應的 `UniverInstanceType` 與 `ExchangeFormat`；完整多類型實作可直接查看 [`02-file-exchange` CLI 原始碼](https://github.com/dream-num/univer-cli-examples/blob/main/examples/02-file-exchange/src/cli/features/file.ts)。
+- 匯出在轉換階段受許可證配額約束，命令實作應捕獲 `ExchangeError` 並依據 `error.code` 回傳結構化錯誤給 Agent。
+
+## 驗證與下一步 [#verify-and-next]
+
+準備一份真實的 `.xlsx` 檔案，依序執行 `import → inspect → execute --mode write → export`，再用桌面端 Excel 開啟匯出結果，確認修改、公式結果與原樣保留內容均正常；如同時開啟了 Web 編輯器，核對匯入後的 Unit 在瀏覽器中可正常載入與同步。
+
+檔案匯入匯出就緒後，繼續閱讀[視覺檢查](/ai/visual-inspection)，為 Agent 增加渲染截圖與版面診斷能力。

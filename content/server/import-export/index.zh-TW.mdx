@@ -1,51 +1,51 @@
 ---
 icon: ArrowRightLeft
-title: 檔案匯入與匯出概覽
-description: 為 Univer 應用程式加入檔案匯入匯出，可搭配或不搭配協同編輯。
+title: 概覽與架構
+description: 了解 Univer 檔案匯入匯出的三層架構、開源 HTTP 服務套件與底層 Node.js 轉換函式，並依場景選擇接入路徑。
 ---
 
-編輯器不能直接開啟 Excel 檔案。檔案先由伺服器端轉換為 Univer 文件資料，匯出時再把編輯後的資料轉換回 Excel 檔案。兩個方向都由伺服器端的 `@univerjs-pro/exchange-node` 模組完成。瀏覽器負責上傳檔案、開啟文件和下載結果。
+瀏覽器編輯器無法直接開啟 Excel、Word 或 PowerPoint 檔案。檔案需要由伺服器端轉換為 Univer 文件資料，匯出時再由伺服器端轉回目標格式。
 
-<Mermaid chart={'flowchart LR; A["Excel 檔案"] -->|伺服器匯入| B["Univer 文件<br/>在瀏覽器編輯"]; B -->|伺服器匯出| C["Excel 檔案"];'} />
+## 核心架構 [#architecture]
 
-## 不使用協同編輯
+<Mermaid chart={"flowchart LR\n    Browser[\"<b>瀏覽器外掛</b><br/>exchange-client\"]\n    Http[\"<b>HTTP 服務層 · 開源</b><br/>file / exchange service\"]\n    Core[\"<b>Node.js 轉換函式庫</b><br/>@univerjs-pro/exchange-node\"]\n    Storage[(\"檔案與協同儲存\")]\n    Browser -->|\"上傳 · 任務 · 下載\"| Http\n    Http -->|\"格式轉換\"| Core\n    Http <--> Storage\n    classDef default rx:8,ry:8,stroke-width:1px"} />
 
-最常見的場景是使用者上傳一份 Excel 檔案，在頁面上完成編輯，再下載為 Excel 檔案。
+- **Node.js 轉換函式庫（`@univerjs-pro/exchange-node`）**：執行檔案與 Univer 資料互轉，不綁定 HTTP 框架或儲存。
+- **HTTP 服務層（Apache-2.0 開源）**：基於轉換函式庫封裝上傳、儲存、非同步任務與協同讀寫（`collaboration-file-*`、`collaboration-exchange-*`，原始碼見 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)），可直接組裝，也可參考自建。
+- **瀏覽器外掛**：`@univerjs-pro/exchange-client` 與產品外掛對接該 HTTP 協定，透過 Facade 觸發匯入匯出。
 
-1. 瀏覽器上傳檔案，伺服器端將檔案轉換為 Univer 文件資料並返回。
-2. 瀏覽器用這份資料開啟表格，即可開始編輯。
-3. 匯出時，瀏覽器把編輯後的資料傳送給伺服器端，由伺服器端生成 Excel 檔案供下載。
+## 依場景選擇接入路徑 [#choose-path]
 
-這個過程不需要協同服務。瀏覽器 API 中的快照就是此處使用的文件資料。匯入和匯出快照同樣需要經過伺服器端轉換；如果使用者需要儲存資料並在之後繼續編輯，應用必須自行儲存這份資料。
+| 你的場景 | 推薦接入方式 | 從這裡開始 |
+| --- | --- | --- |
+| **多人協同應用** | 組裝開源 File + Exchange 服務套件，前端接入 Exchange 外掛 | [協同應用接入](/server/import-export/collaboration) |
+| **非協同 Web 應用或自訂後端** | 直接呼叫 `@univerjs-pro/exchange-node` 轉換函式，或參考開源服務套件實作自己的 HTTP 介面 | [Node.js 轉換函式庫](/server/import-export/node) |
+| **Headless Node.js（批次處理 / CLI）** | 跳過 HTTP 層，在 Node.js 程序中直接呼叫 `importFile()` 與 `exportToFile()` | [Node.js 轉換函式庫](/server/import-export/node)（CLI 組合見[匯入與匯出 Office 檔案](/ai/file-exchange)） |
 
-轉換模組的安裝和使用方法見 [Office 檔案匯入匯出](/server/import-export/node)。如果只需要在 Node.js 中處理檔案，也可以從該頁開始閱讀。
+## 支援的產品與格式 [#supported-formats]
 
-## 使用協同編輯
+下表列出 `@univerjs-pro/exchange-node` 目前支援的轉換格式（開源 Exchange 服務層底層同樣呼叫該套件）：
 
-在這種場景下，使用者匯入一份 Excel 檔案，把文件分享給同事，與同事共同編輯，之後再匯出。
+<div className="[&_code]:whitespace-nowrap">
 
-1. 伺服器端轉換上傳的檔案，並把結果儲存為一份協同文件。
-2. 伺服器端返回文件 ID。瀏覽器用這個 ID 開啟文件，其他使用者也透過同一個 ID 加入該文件。
-3. 匯出時，伺服器端讀取文件的最新內容，生成 Excel 檔案供下載。
+| 產品 | 可匯入格式 | 可匯出格式 | 說明 |
+| --- | --- | --- | --- |
+| Sheet | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV 對應單一工作表 |
+| Doc | `.doc`, `.docx` | `.docx` | — |
+| Slide | `.ppt`, `.pptx` | `.pptx` | — |
+| Base | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV 對應單一資料表 |
+| Board | `.mmd`, `.mermaid` | `.pptx` | 匯入需啟用 [`/mermaid`](/server/import-export/node#advanced) 入口 |
+| PDF | `.pdf` | `.pdf` | 需安裝 PDF 繫結並啟用 [`/pdf`](/server/import-export/node#advanced) 入口 |
 
-這個文件 ID 就是瀏覽器 API 中的 `unitId`。請先完成[協同整合](/server/collaboration/browser-integration)，再執行 [Exchange 範例](/server/collaboration/examples#exchange)。範例包含瀏覽器、伺服器端和轉換程式碼，可以對照閱讀。
+</div>
 
-匯出前必須等待當前編輯完成同步，否則匯出的檔案可能缺少剛修改的內容。協同文件的讀取和轉換方式見[擴充套件模組](/server/collaboration/extensions)中伺服器端 Office Exchange 一節。
+各產品的瀏覽器端整合與細節見 [Sheets](/guides/sheets/features/import-export)、[Docs](/guides/docs/features/import-export)、[Slides](/guides/slides/features/import-export)、[Boards](/guides/boards/features/import-export)、[Bases](/guides/bases/features/import-export)、[PDFs](/guides/pdfs/features/import-export)。
 
-## 接入匯入匯出按鈕
+## 授權與上線準備 [#production]
 
-伺服器端轉換正常工作後，下一步是把頁面接入。
+匯出授權與月度配額由 `@univerjs-pro/exchange-node` 統一校驗，不同接入方式遵循同一套授權與配額規則（Node.js 轉換函式庫回傳字串 `ExchangeError.code`，協同 HTTP 介面映射為 `@univerjs/protocol` 的數字 `ErrorCode`）。
 
-- 使用 Univer 自帶選單或 Facade API 時，按 [Exchange 範例](/server/collaboration/examples#exchange)的方式註冊 File Endpoint 和 Exchange Endpoint，再配置瀏覽器外掛。
-- 自行實現按鈕時，呼叫業務介面：匯入完成後開啟介面返回的文件資料或文件 ID，匯出完成後下載生成的檔案。
-
-各產品的瀏覽器配置分別見 [Sheets](/guides/sheets/features/import-export)、[Docs](/guides/docs/features/import-export)、[Slides](/guides/slides/features/import-export)、[Boards](/guides/boards/features/import-export)、[Bases](/guides/bases/features/import-export)、[PDFs](/guides/pdfs/features/import-export)。協同範例演示的是 Sheets。其他產品請先參閱 [Office 檔案匯入匯出](/server/import-export/node)，再核對所用版本支援的格式。
-
-## 驗證整合
-
-用一份真實的業務檔案完整執行匯入、修改和匯出流程，再用 Office 軟體開啟結果，檢查修改、公式、圖片和版面配置。涉及協同的場景還需確認其他使用者能開啟同一份文件，以及服務重啟後內容仍然存在。
-
-上線前應限制上傳大小，並處理轉換失敗和超時。上傳、任務查詢和下載都需要權限檢查，具體見[身分與權限](/server/collaboration/identity-and-authorization)。
-
-- [瀏覽器設定與 OLE 附件](/server/import-export/browser)
-- [匯出失敗與授權限制](/server/import-export/license#export-errors)
+- 接通協同前後端主路徑：[協同應用接入](/server/import-export/collaboration)
+- 直接使用底層轉換函式：[Node.js 轉換函式庫](/server/import-export/node)
+- 自訂前端介面字首與嵌入式附件：[瀏覽器設定與 OLE 附件](/server/import-export/browser)
+- 設定許可證、查詢額度與處理錯誤：[匯出授權與配額](/server/import-export/license)

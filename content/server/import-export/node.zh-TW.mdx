@@ -1,101 +1,220 @@
 ---
 icon: Files
-title: Office 檔案匯入匯出
-description: 使用 Exchange 在 Office 檔案與協同 Unit 之間匯入匯出內容。
+title: Node.js 轉換函式庫
+description: 在 Node.js 中直接呼叫 @univerjs-pro/exchange-node 完成檔案與 Univer 資料互轉，適用於非協同 Web 後端、批次處理腳本與自訂轉換服務。
 ---
 
-Office 檔案轉換由 `@univerjs-pro/exchange-node` 完成，不屬於 AI SDK 的職責。CLI 應用在檔案邊界呼叫 `importFile()` 和 `exportToFile()`，隨後的 Unit 操作交由 AI SDK 和 Collaboration SDK 處理。
+`@univerjs-pro/exchange-node` 在 Node.js 中執行檔案與 Univer 資料的雙向轉換，基於原生繫結執行，獨立於瀏覽器、HTTP 框架與協同服務。
 
-## 保持 SDK 職責邊界
+如果應用已接入協同編輯，優先閱讀[協同應用接入](/server/import-export/collaboration)直接組裝開源的 File 與 Exchange 服務套件。需要建置**非協同 Web 匯入匯出**、**Headless 批次處理腳本**，或**參考開源服務套件自建後端轉換介面**時，從本頁開始。全產品支援格式見[概覽與架構](/server/import-export#supported-formats)。
 
-```ts
-import { exportToFile, importFile } from "@univerjs-pro/exchange-node";
+## 安裝與執行平台 [#install]
+
+安裝 `@univerjs-pro/exchange-node`，並保持它與應用中所有 `@univerjs/*`、協同與客戶端 `@univerjs-pro/*` 套件處於同一發布版本（原生繫結套件按 `@univerjs-pro/exchange-node` 宣告的相容版本自動匹配）：
+
+```bash
+pnpm add @univerjs-pro/exchange-node
 ```
 
-| 能力 | 歸屬 |
+需要轉換 PDF 時，額外安裝 PDF 原生繫結套件：
+
+```bash
+pnpm add @univerjs-pro/exchange-node @univerjs-pro/exchange-pdf-node-binding
+```
+
+預編譯原生套件支援 **Linux（x64 / arm64，含 GNU 與 musl）**、**Windows（x64）** 與 **macOS（x64 / arm64）**。
+
+## 最小用法 [#quick-usage]
+
+直接按 `Buffer` 或檔案路徑讀寫記憶體中的文件資料（`IWorkbookData`、`IDocumentData`、`ISlideData` 等）：
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  exportToFile,
+  importBuffer,
+  importFile,
+} from "@univerjs-pro/exchange-node";
+
+// 從上傳的 Buffer 匯入（fileName 為必填項）
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "report.xlsx",
+});
+
+// 匯出為 Buffer，用於 HTTP 回應或寫入物件儲存
+const outputBuffer = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+
+// 本機腳本直接依路徑讀寫
+const localWorkbook = await importFile("./report.xlsx", {
+  type: UniverInstanceType.UNIVER_SHEET,
+});
+await exportToFile(localWorkbook, "./output.xlsx", {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+## 兩套 API [#api-families]
+
+| API 族 | 方法 | 資料形態 | 適用場景 |
+| --- | --- | --- | --- |
+| **UnitData API** | `importFile`、`importBuffer`、`exportToFile`、`exportToBuffer` | 記憶體文件資料（`IWorkbookData`、`IDocumentData` 等） | 非協同 Web 後端、Headless 腳本、`UniverCollabService.createUnitFromData()` |
+| **Snapshot API** | `importFileToSnapshot`、`importBufferToSnapshot`、`exportSnapshotToFile`、`exportSnapshotToBuffer` | 快照與資料區塊 `ISnapshotWithBlocks`（`{ snapshot, sheetBlocks }`） | 自建協同匯入匯出服務、直接對接 `UniverCollabService.createUnitFromSnapshot()` |
+
+### 直接讀寫快照（Snapshot API）
+
+自建服務對接協同儲存時，使用 Snapshot API 可省去記憶體 UnitData 與 Snapshot 之間的額外轉換：
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportSnapshotToBuffer,
+  importBufferToSnapshot,
+} from "@univerjs-pro/exchange-node";
+
+const snapshotWithBlocks = await importBufferToSnapshot(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  fileName: "budget.xlsx",
+  unitId: "unit-budget-2026",
+});
+
+const exported = await exportSnapshotToBuffer(snapshotWithBlocks, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+Sheet 與 Base 的 `ISnapshotWithBlocks` 必須包含快照引用的全部 `sheetBlocks`；Doc、Slide 與 Board 通常為空陣列。
+
+## 非協同 Web 後端最小閉環 [#non-collab-web]
+
+僅需在瀏覽器中開啟並編輯檔案、不需要多人協同的應用，可用兩條介面完成匯入匯出閉環：
+
+```ts
+import express from "express";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToBuffer, importBuffer } from "@univerjs-pro/exchange-node";
+
+const app = express();
+
+// 生產環境在此掛載鑑權中介軟體、檔案類型白名單與逾時控制
+app.post("/api/sheets/import", express.raw({ type: "*/*", limit: "20mb" }), async (req, res, next) => {
+  try {
+    // 非 ASCII 檔名需在客戶端 encodeURIComponent 後再放入請求標頭
+    const fileName = decodeURIComponent(String(req.headers["x-file-name"] ?? "upload.xlsx"));
+    const workbook = await importBuffer(req.body as Buffer, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      fileName,
+    });
+    res.json(workbook);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/sheets/export", express.json({ limit: "20mb" }), async (req, res, next) => {
+  try {
+    const output = await exportToBuffer(req.body as IWorkbookData, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      format: ExchangeFormat.XLSX,
+    });
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader("Content-Disposition", 'attachment; filename="export.xlsx"');
+    res.send(output);
+  } catch (error) {
+    next(error);
+  }
+});
+```
+
+使用上述自訂同步介面時，瀏覽器端直接透過 `fetch` 搭配 `univerAPI.createWorkbook()` 與 `fWorkbook.save()` 即可，無需註冊 `@univerjs-pro/exchange-client`。如需非同步大檔案任務或對接 `UniverExchangeClientPlugin` 的快照 API，可直接參考 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 中開源的 `collaboration-exchange-service` 與 `collaboration-file-service`。
+
+## 選用入口與進階設定 [#advanced]
+
+### CSV / TSV、Mermaid 與 PDF
+
+- **CSV / TSV 匯出**：每次匯出單一工作表或資料表，透過 `csv` 選項指定目標（如 `csv: { worksheetName: "Sheet1" }` 或 `csv: { tableName: "Tasks" }`）。
+- **Mermaid 與 PDF**：在首次轉換或呼叫 `configureExchange()` 前載入對應子路徑入口，再依常規 API 呼叫：
+
+```ts
+// 啟用 Board 的 Mermaid 匯入（或直接呼叫 compileMermaid() 取得中間草稿）
+import "@univerjs-pro/exchange-node/mermaid";
+// 啟用 PDF 匯入匯出（需已安裝 @univerjs-pro/exchange-pdf-node-binding）
+import "@univerjs-pro/exchange-node/pdf";
+```
+
+### 外置圖片與附件儲存（`files`）
+
+預設情況下，圖片與附件內聯儲存在文件資料或快照中。傳入 `files` 後，匯入回呼回傳 `{ mode: "reference", source }` 時轉為 `UUID` 引用（回傳 `{ mode: "inline" }` 則繼續內聯）；匯入支援 Sheet、Doc、Slide、Board 與 PDF，匯出支援 Sheet XLSX、Doc、Slide、Board 與 PDF（Base 與 CSV/TSV 不支援）：
+
+```ts
+// 匯入時按需將圖片與附件寫入物件儲存；回呼拋出的例外會原樣傳播並中止匯入
+const imported = await importBufferToSnapshot(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  fileName: "report.xlsx",
+  files: {
+    store: async (file) => {
+      const saved = await storage.save(file.bytes, { name: file.name, mimeType: file.mimeType });
+      return { mode: "reference", source: saved.fileID };
+    },
+  },
+});
+
+// 匯出時依引用回讀位元組，校驗來源類型及呼叫方對目標 unitId 的讀取權限
+const exported = await exportSnapshotToBuffer(imported, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  files: {
+    load: async (ref) => {
+      if (ref.sourceType !== "UUID") throw new Error(`Unsupported file source: ${ref.sourceType}`);
+      await authorize(ref.unitId, ref.source);
+      return { bytes: await storage.read(ref.source) };
+    },
+  },
+});
+```
+
+### 嵌入式 OLE 附件（`ole`）
+
+匯出預設回寫 OLE 附件原件（`attachmentSource: "original"`）。需要嵌入已轉換線上文件的最新確認版本時，傳入 `ole`（巢狀匯出整體計一次額度；任一子文件讀取失敗直接報錯，保持嚴格一致）：
+
+```ts
+const exported = await exportSnapshotToBuffer(hostSnapshot, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  ole: {
+    attachmentSource: "online",
+    loadOnlineUnit: (ref) => readConfirmedSnapshot(ref.unitId, ref.type),
+  },
+});
+```
+
+各格式專屬的細粒度參數（CSV 編碼與分隔符、Base 欄位映射、Docx 相容模式、診斷回呼 `onDiagnostics` 等），直接查閱 `@univerjs-pro/exchange-node` 的 TypeScript 型別定義與套件 README。
+
+## 驗證與排查 [#verify-and-troubleshoot]
+
+選取一份包含公式、樣式與圖片的真實檔案跑通「匯入 → 編輯 → 匯出」，並用桌面端 Office 開啟核對結果。
+
+| 現象或錯誤碼 | 排查方向 |
 | --- | --- |
-| Office 檔案與 UnitData 互轉 | Exchange |
-| Headless Runtime、內容檢查與 Facade 執行 | AI SDK |
-| 快照、變更集、修訂版本與持久化 | Collaboration SDK |
-| 路徑、格式策略、業務 API 與錯誤對映 | 業務應用程式 |
+| `NATIVE_LOAD_FAILED` | 確認平台在預編譯支援範圍內，且套件與相容原生繫結安裝完整；PDF 場景檢查是否安裝了 `@univerjs-pro/exchange-pdf-node-binding` |
+| `INVALID_ARGUMENT` | 檢查 `importBuffer()` 是否傳入非空 `fileName`、匯出 UnitData `id` 是否非空、`type` 與 `format` 是否匹配、CSV/TSV 匯出是否傳入 `csv` 選擇器，或 Mermaid 匯入前是否已匯入 `/mermaid` |
+| `UNSUPPORTED_FORMAT` | 檢查副檔名是否受支援（見[支援格式表](/server/import-export#supported-formats)），或 PDF 轉換前是否已匯入 `@univerjs-pro/exchange-node/pdf` |
+| 匯出被配額或授權拒絕 | 依據 `ExchangeError.code` 處理，見[匯出授權與配額](/server/import-export/license#errors) |
 
-## 匯入協同 Unit
+## 下一步
 
-業務應用透過 Exchange 讀取 Office 檔案，再將得到的 UnitData 交給 Collaboration Server 建立 Unit：
-
-```text
-Office 檔案
-→ importFile()
-→ UnitData
-→ 業務 Server API
-→ 協同 Unit
-```
-
-初始 revision、業務後設資料和返回結果均由應用決定。Unit 建立之後，CLI 和 Web 都透過 Server 操作它。
-
-## 匯出最新修訂版本
-
-匯出時，CLI 透過 Collaboration Runtime 取得最新的 confirmed revision，再將完整的 UnitData 交給 Exchange：
-
-```text
-協同 Unit
-→ 最新 UnitData
-→ exportToFile()
-→ Office 檔案
-```
-
-匯出格式由輸出檔案的副檔名決定。
-
-## 透過 Commander 提供檔案操作入口
-
-AI SDK 沒有為 Office 檔案匯入匯出提供預設命令包。業務應用使用 Commander 將 Exchange、Collaboration Runtime 與自己的 Server API 組合起來：
-
-```ts
-import { Command } from "commander";
-
-interface IFileExchangeDependencies {
-  importFile(path: string): Promise<unknown>;
-  createUnit(unitData: unknown): Promise<unknown>;
-  loadLatestUnitData(unitId: string): Promise<unknown>;
-  exportFile(unitData: unknown, path: string): Promise<void>;
-  writeResult(result: unknown): void;
-}
-
-function addFileExchangeCommands(program: Command, dependencies: IFileExchangeDependencies): void {
-  program.addCommand(
-    new Command("import").argument("<office-file>").action(async (sourcePath) => {
-      const unitData = await dependencies.importFile(sourcePath);
-      const created = await dependencies.createUnit(unitData);
-      dependencies.writeResult(created);
-    }),
-  );
-
-  program.addCommand(
-    new Command("export")
-      .argument("<office-file>")
-      .requiredOption("--unit <id>")
-      .action(async (outputPath, { unit }) => {
-        const unitData = await dependencies.loadLatestUnitData(unit);
-        await dependencies.exportFile(unitData, outputPath);
-      }),
-  );
-}
-```
-
-所有不屬於 Commander 的能力都顯式宣告在 `IFileExchangeDependencies` 中，命令不依賴隱藏的 helper。檔案轉換由應用呼叫 Exchange 的 `importFile()` 和 `exportToFile()` 完成，`loadLatestUnitData()` 基於 Collaboration Runtime 實現，Server API 和結果輸出也由應用注入。
-
-## 支援格式
-
-| Unit | 匯入 | 匯出 |
-| --- | --- | --- |
-| Sheet | `.xls`, `.xlsx`, `.xlsm`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` |
-| Doc | `.doc`, `.docx` | `.docx` |
-| Slide | `.ppt`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx` | `.pptx` |
-
-副檔名與 Unit 型別不匹配時，應用應在生成檔案之前拒絕。
-
-## 只使用本機 CLI
-
-應用也可以不使用 Collaboration Server，將匯入的內容直接交給本地 Headless Runtime，再匯出 Office 檔案。這種形態適合一次性處理，但不提供共享 revision、即時 Web 預覽、History 和 Worktree。
-
-命令名稱、路徑參數和結果展示由業務應用自行決定。協同 Unit 的完整路徑見[文件內容載入與讀寫](/ai/content-operations)。檔案邊界建立之後，可繼續閱讀[視覺檢查](/ai/visual-inspection)，由 Agent 檢查 UnitData 實際渲染出來的結果。
+- 設定商業許可證、查詢剩餘額度與處理錯誤碼：[匯出授權與配額](/server/import-export/license)
+- 協同應用組裝開源 File 與 Exchange 服務：[協同應用接入](/server/import-export/collaboration)
+- 在 AI Agent / CLI 工作流程中組合檔案轉換與內容操作：[匯入與匯出 Office 檔案](/ai/file-exchange)

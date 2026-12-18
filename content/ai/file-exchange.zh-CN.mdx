@@ -1,0 +1,103 @@
+---
+icon: Files
+title: 导入与导出 Office 文件
+description: 在业务 CLI 与 Agent 工作流中组合 @univerjs-pro/exchange-node 与 Collaboration Runtime，导入和导出 Office 文件。
+---
+
+Office 文件格式转换由 Server SDK 的 `@univerjs-pro/exchange-node` 负责；在业务 CLI 与 Agent 流程中，应用通过 `importFile()` 与 `exportToFile()` 读写本地 Office 文件，其余内容理解、修改与检查交由 AI SDK 和 Collaboration SDK 处理。
+
+`@univerjs-pro/exchange-node` 的安装方式、完整 API 与外置存储详见 [Node.js 转换库](/server/import-export/node)；支持格式见[概览与架构](/server/import-export#supported-formats)；导出配额与授权错误见[导出授权与配额](/server/import-export/license)。
+
+## 职责边界 [#boundaries]
+
+| 能力 | 归属 |
+| --- | --- |
+| Office / PDF / Mermaid 与 UnitData 转换 | Server SDK（`@univerjs-pro/exchange-node`） |
+| Headless Runtime、Inspection、API Reference 与 Facade 执行 | AI SDK |
+| Snapshot、changeset、revision 与持久化 | Collaboration SDK |
+| 命令名称、路径校验、业务 API 与权限策略 | 业务应用 |
+
+## 两条接入路径 [#paths]
+
+### 1. 接入协同文档
+
+业务 CLI 把本地文件转为 UnitData 后，通过应用自己的 Server API 创建协同 Unit；导出时先通过 Collaboration Runtime 同步最新已确认的 revision，再写入 Office 文件：
+
+1. **导入**：`importFile()` 读取本地文件得到 UnitData，再调用业务 Server API（服务端通过 `UniverCollabService.createUnitFromData()` 落库）创建协同 Unit；初始 revision、目录归属、业务元数据与权限由业务接口决定。
+2. **导出**：通过 `runtime.pull()` 同步远端已确认修改，调用 `runtime.exportUnitData()` 取得最新数据，再显式传入 `type` 与 `format` 调用 `exportToFile()`（写入前校验输出扩展名与 Unit 类型一致）。
+
+### 2. 纯本地处理（无协同服务端）
+
+一次性脚本或离线 Agent 任务可以跳过 Collaboration Server，直接把 `importFile()` 产出的 UnitData 交给本地 Headless Runtime 处理（本地运行时装配见 [Node.js 用法](/guides/sheets/getting-started/node)），完成后再调用 `exportToFile()`。这种形态不提供共享 revision、Web 实时预览、History 与 Worktree。
+
+## 在 Commander 中组合 `import` 与 `export` [#commander-example]
+
+文件导入导出属于应用级边界命令，在[文档内容加载与读写](/ai/content-operations)创建的同一个 `program` 上组合 `@univerjs-pro/exchange-node`、业务创建接口与 `CollaborationRuntime` 注册（以下以 Sheet 为例）：
+
+```ts
+import { randomUUID } from "node:crypto";
+import { basename, extname } from "node:path";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToFile, importFile } from "@univerjs-pro/exchange-node";
+import { Command } from "commander";
+
+// 导入本地 .xlsx 并通过业务接口创建协同 Unit
+const importCommand = new Command("import")
+  .argument("<file>", "本地 .xlsx 文件路径")
+  .option("--name <name>", "文档名称")
+  .action(async (file: string, options: { name?: string }) => {
+    const unitId = randomUUID();
+    const data = await importFile(file, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      unitId,
+    });
+
+    const created = await createCollaborativeUnit({
+      unitId,
+      name: options.name ?? basename(file, extname(file)),
+      data,
+    });
+    process.stdout.write(`${JSON.stringify(created)}\n`);
+  });
+
+// 拉取最新已确认状态并导出为 .xlsx
+const exportCommand = new Command("export")
+  .argument("<file>", "输出 .xlsx 文件路径")
+  .requiredOption("--unit <id>", "Unit ID")
+  .action(async (file: string, options: { unit: string }) => {
+    if (extname(file).toLowerCase() !== ".xlsx") {
+      throw new Error("Sheet 导出目标文件必须以 .xlsx 结尾");
+    }
+
+    const runtime = await factory.load(options.unit, UniverInstanceType.UNIVER_SHEET);
+    try {
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") {
+        throw new Error(pulled.conflict.message);
+      }
+
+      const data = (await runtime.exportUnitData()) as IWorkbookData;
+      // 生产环境在此捕获 ExchangeError，按 error.code 返回结构化错误给 Agent
+      await exportToFile(data, file, {
+        type: UniverInstanceType.UNIVER_SHEET,
+        format: ExchangeFormat.XLSX,
+      });
+      process.stdout.write(`${file}\n`);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+program.addCommand(importCommand);
+program.addCommand(exportCommand);
+```
+
+- `createCollaborativeUnit` 与 `factory` 由应用注入，负责携带业务认证凭据、校验权限并定位协同服务地址。
+- 支持 Doc、Slide 等多种产品时，根据扩展名或显式参数映射到对应的 `UniverInstanceType` 与 `ExchangeFormat`；完整多类型实现可直接查看 [`02-file-exchange` CLI 源码](https://github.com/dream-num/univer-cli-examples/blob/main/examples/02-file-exchange/src/cli/features/file.ts)。
+- 导出在转换阶段受许可证配额约束，命令实现应捕获 `ExchangeError` 并依据 `error.code` 返回结构化错误给 Agent。
+
+## 验证与下一步 [#verify-and-next]
+
+准备一份真实的 `.xlsx` 文件，按顺序执行 `import → inspect → execute --mode write → export`，再用桌面端 Excel 打开导出结果，确认修改、公式结果与原样保留内容均正常；如同时打开了 Web 编辑器，核对导入后的 Unit 在浏览器中可正常加载与同步。
+
+文件导入导出就绪后，继续阅读[视觉检查](/ai/visual-inspection)，为 Agent 增加渲染截图与布局诊断能力。

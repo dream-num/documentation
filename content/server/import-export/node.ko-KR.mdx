@@ -1,101 +1,220 @@
 ---
 icon: Files
-title: Office 파일 가져오기 및 내보내기
-description: Exchange로 Office 파일과 공동 편집 Unit 간 콘텐츠를 가져오고 내보냅니다.
+title: Node.js 변환 라이브러리
+description: Node.js에서 @univerjs-pro/exchange-node를 직접 호출해 파일과 Univer 데이터를 상호 변환합니다. 비협업 웹 백엔드, 배치 처리 스크립트, 사용자 정의 변환 서비스에 적합합니다.
 ---
 
-사무실 파일 변환은 AI SDK에 의해 `@univerjs-pro/exchange-node`로 처리됩니다. 파일 경계에서 CLI 응용 프로그램은 `importFile()`와 `exportToFile()`를 호출하고 AI SDK 및 Collaboration SDK을 사용하여 단위로 작동합니다.
+`@univerjs-pro/exchange-node`는 Node.js에서 파일과 Univer 데이터 간의 양방향 변환을 수행합니다. 네이티브 바인딩 기반으로 동작하며 브라우저, HTTP 프레임워크, 협업 서비스와 독립적입니다.
 
-## SDK 역할 경계 유지
+애플리케이션에 이미 협업 편집이 통합되어 있다면 먼저 [협업 앱 통합](/server/import-export/collaboration)을 참고해 오픈 소스 File 및 Exchange 서비스 패키지를 바로 조립하세요. **비협업 웹 가져오기·내보내기**, **Headless 배치 처리 스크립트**, 또는 **오픈 소스 서비스 패키지를 참고한 자체 백엔드 변환 API**를 구축해야 할 때 이 페이지에서 시작합니다. 전체 제품별 지원 형식은 [개요 및 아키텍처](/server/import-export#supported-formats)를 참고하세요.
 
-```ts
-import { exportToFile, importFile } from "@univerjs-pro/exchange-node";
+## 설치 및 실행 플랫폼 [#install]
+
+`@univerjs-pro/exchange-node`를 설치하고, 애플리케이션 내 모든 `@univerjs/*` 및 협업·클라이언트 `@univerjs-pro/*` 패키지와 동일한 릴리스 버전으로 유지하세요(네이티브 바인딩 패키지는 `@univerjs-pro/exchange-node`에 선언된 호환 버전에 따라 자동으로 맞춰집니다).
+
+```bash
+pnpm add @univerjs-pro/exchange-node
 ```
 
-| 기능 | 담당 |
+PDF 변환이 필요하면 PDF 네이티브 바인딩 패키지를 추가로 설치합니다.
+
+```bash
+pnpm add @univerjs-pro/exchange-node @univerjs-pro/exchange-pdf-node-binding
+```
+
+사전 빌드된 네이티브 패키지는 **Linux(x64 / arm64, GNU 및 musl 포함)**, **Windows(x64)**, **macOS(x64 / arm64)**를 지원합니다.
+
+## 최소 사용법 [#quick-usage]
+
+`Buffer` 또는 파일 경로를 통해 메모리 내 문서 데이터(`IWorkbookData`, `IDocumentData`, `ISlideData` 등)를 직접 읽고 쓸 수 있습니다.
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  exportToFile,
+  importBuffer,
+  importFile,
+} from "@univerjs-pro/exchange-node";
+
+// 업로드된 Buffer에서 가져오기(fileName은 필수)
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "report.xlsx",
+});
+
+// HTTP 응답이나 오브젝트 스토리지 저장을 위해 Buffer로 내보내기
+const outputBuffer = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+
+// 로컬 스크립트에서 파일 경로로 직접 읽기 및 쓰기
+const localWorkbook = await importFile("./report.xlsx", {
+  type: UniverInstanceType.UNIVER_SHEET,
+});
+await exportToFile(localWorkbook, "./output.xlsx", {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+## 두 가지 API 계열 [#api-families]
+
+| API 계열 | 메서드 | 데이터 형태 | 적용 시나리오 |
+| --- | --- | --- | --- |
+| **UnitData API** | `importFile`, `importBuffer`, `exportToFile`, `exportToBuffer` | 메모리 내 문서 데이터(`IWorkbookData`, `IDocumentData` 등) | 비협업 웹 백엔드, Headless 스크립트, `UniverCollabService.createUnitFromData()` |
+| **Snapshot API** | `importFileToSnapshot`, `importBufferToSnapshot`, `exportSnapshotToFile`, `exportSnapshotToBuffer` | 스냅샷과 데이터 블록 `ISnapshotWithBlocks` (`{ snapshot, sheetBlocks }`) | 자체 협업 가져오기·내보내기 서비스, `UniverCollabService.createUnitFromSnapshot()` 직접 연동 |
+
+### 스냅샷 직접 읽기 및 쓰기(Snapshot API)
+
+자체 서비스에서 협업 스토리지와 직접 연동할 때 Snapshot API를 사용하면 메모리 내 UnitData와 Snapshot 간의 추가 변환을 생략할 수 있습니다.
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportSnapshotToBuffer,
+  importBufferToSnapshot,
+} from "@univerjs-pro/exchange-node";
+
+const snapshotWithBlocks = await importBufferToSnapshot(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  fileName: "budget.xlsx",
+  unitId: "unit-budget-2026",
+});
+
+const exported = await exportSnapshotToBuffer(snapshotWithBlocks, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+Sheet와 Base의 `ISnapshotWithBlocks`에는 스냅샷이 참조하는 모든 `sheetBlocks`가 반드시 포함되어야 하며, Doc, Slide, Board는 일반적으로 빈 배열입니다.
+
+## 비협업 웹 백엔드 최소 루프 [#non-collab-web]
+
+다중 사용자 협업 없이 브라우저에서 파일을 열고 편집하기만 하면 되는 앱이라면 두 개의 엔드포인트로 가져오기·내보내기 루프를 구성할 수 있습니다.
+
+```ts
+import express from "express";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToBuffer, importBuffer } from "@univerjs-pro/exchange-node";
+
+const app = express();
+
+// 운영 환경에서는 여기에 인증 미들웨어, 파일 형식 화이트리스트, 타임아웃 제어를 추가하세요
+app.post("/api/sheets/import", express.raw({ type: "*/*", limit: "20mb" }), async (req, res, next) => {
+  try {
+    // 비-ASCII 파일명은 클라이언트에서 encodeURIComponent로 인코딩해 헤더에 담아야 합니다
+    const fileName = decodeURIComponent(String(req.headers["x-file-name"] ?? "upload.xlsx"));
+    const workbook = await importBuffer(req.body as Buffer, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      fileName,
+    });
+    res.json(workbook);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/sheets/export", express.json({ limit: "20mb" }), async (req, res, next) => {
+  try {
+    const output = await exportToBuffer(req.body as IWorkbookData, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      format: ExchangeFormat.XLSX,
+    });
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader("Content-Disposition", 'attachment; filename="export.xlsx"');
+    res.send(output);
+  } catch (error) {
+    next(error);
+  }
+});
+```
+
+위와 같은 사용자 정의 동기 엔드포인트를 사용할 때는 브라우저 측에서 `fetch`와 함께 `univerAPI.createWorkbook()` 및 `fWorkbook.save()`를 직접 사용하면 되며, `@univerjs-pro/exchange-client`를 등록할 필요가 없습니다. 대용량 파일의 비동기 작업 처리나 `UniverExchangeClientPlugin`의 스냅샷 API 연동이 필요하다면 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)에 오픈 소스로 공개된 `collaboration-exchange-service`와 `collaboration-file-service`를 참고하세요.
+
+## 선택적 진입점 및 고급 설정 [#advanced]
+
+### CSV / TSV, Mermaid 및 PDF
+
+- **CSV / TSV 내보내기**: 한 번에 단일 워크시트 또는 데이터 테이블을 내보내며, `csv` 옵션으로 대상을 지정합니다(예: `csv: { worksheetName: "Sheet1" }` 또는 `csv: { tableName: "Tasks" }`).
+- **Mermaid 및 PDF**: 첫 변환이나 `configureExchange()` 호출 전에 해당 서브패스 진입점을 먼저 가져온 뒤 일반 API를 호출합니다.
+
+```ts
+// Board의 Mermaid 가져오기 활성화(또는 compileMermaid()를 직접 호출해 중간 초안 획득)
+import "@univerjs-pro/exchange-node/mermaid";
+// PDF 가져오기·내보내기 활성화(@univerjs-pro/exchange-pdf-node-binding 설치 필요)
+import "@univerjs-pro/exchange-node/pdf";
+```
+
+### 외부 이미지 및 첨부 파일 스토리지(`files`)
+
+기본적으로 이미지와 첨부 파일은 문서 데이터나 스냅샷 내부에 인라인으로 저장됩니다. `files`를 전달하면 가져오기 콜백이 `{ mode: "reference", source }`를 반환할 때 `UUID` 참조로 변환됩니다(`{ mode: "inline" }`을 반환하면 인라인 유지). 가져오기는 Sheet, Doc, Slide, Board, PDF를 지원하며 내보내기는 Sheet XLSX, Doc, Slide, Board, PDF를 지원합니다(Base 및 CSV/TSV는 미지원).
+
+```ts
+// 가져오기 시 이미지와 첨부 파일을 필요에 따라 오브젝트 스토리지에 저장; 콜백에서 발생한 예외는 그대로 전파되어 가져오기를 중단함
+const imported = await importBufferToSnapshot(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  fileName: "report.xlsx",
+  files: {
+    store: async (file) => {
+      const saved = await storage.save(file.bytes, { name: file.name, mimeType: file.mimeType });
+      return { mode: "reference", source: saved.fileID };
+    },
+  },
+});
+
+// 내보내기 시 참조로 바이트를 다시 읽어오며, 소스 유형과 호출자의 대상 unitId 읽기 권한을 검증
+const exported = await exportSnapshotToBuffer(imported, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  files: {
+    load: async (ref) => {
+      if (ref.sourceType !== "UUID") throw new Error(`Unsupported file source: ${ref.sourceType}`);
+      await authorize(ref.unitId, ref.source);
+      return { bytes: await storage.read(ref.source) };
+    },
+  },
+});
+```
+
+### 임베디드 OLE 첨부 파일(`ole`)
+
+내보내기는 기본적으로 OLE 첨부 파일 원본을 그대로 기록합니다(`attachmentSource: "original"`). 온라인 문서로 변환된 하위 문서의 최신 확정 버전을 임베드하려면 `ole` 옵션을 전달하세요(중첩 내보내기는 전체가 1회 할당량으로 계산되며, 하위 문서 중 하나라도 읽기에 실패하면 엄격한 일관성을 유지하기 위해 즉시 오류를 반환합니다).
+
+```ts
+const exported = await exportSnapshotToBuffer(hostSnapshot, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  ole: {
+    attachmentSource: "online",
+    loadOnlineUnit: (ref) => readConfirmedSnapshot(ref.unitId, ref.type),
+  },
+});
+```
+
+형식별 세부 옵션(CSV 인코딩 및 구분자, Base 필드 매핑, Docx 호환 모드, 진단 콜백 `onDiagnostics` 등)은 `@univerjs-pro/exchange-node`의 TypeScript 타입 정의와 패키지 README를 직접 참고하세요.
+
+## 검증 및 문제 해결 [#verify-and-troubleshoot]
+
+수식, 스타일, 이미지가 포함된 실제 파일을 선택해 "가져오기 → 편집 → 내보내기" 전체 과정을 실행하고 데스크톱 Office로 열어 결과를 확인하세요.
+
+| 증상 또는 오류 코드 | 점검 방향 |
 | --- | --- |
-| 사무실 파일을 UnitData로 변환 | Exchange |
-| 헤드리스 런타임, 콘텐츠 검사, Facade 실행 | AI SDK |
-| 스냅샷, 변경 집합, 리비전, 영구 저장 | Collaboration SDK |
-| 경로, 형식 정책, 업무 API, 오류 매핑 | 업무 애플리케이션 |
+| `NATIVE_LOAD_FAILED` | 실행 플랫폼이 사전 빌드 지원 범위에 속하는지, 패키지와 호환 네이티브 바인딩이 완전하게 설치되었는지 확인. PDF 시나리오에서는 `@univerjs-pro/exchange-pdf-node-binding` 설치 여부를 점검 |
+| `INVALID_ARGUMENT` | `importBuffer()`에 비어 있지 않은 `fileName`을 전달했는지, 내보낼 UnitData의 `id`가 비어 있지 않은지, `type`과 `format`이 일치하는지, CSV/TSV 내보내기에 `csv` 선택자를 전달했는지, Mermaid 가져오기 전에 `/mermaid`를 가져왔는지 확인 |
+| `UNSUPPORTED_FORMAT` | 파일 확장자가 지원 목록에 있는지([지원 형식 표](/server/import-export#supported-formats) 참고), PDF 변환 전에 `@univerjs-pro/exchange-node/pdf`를 가져왔는지 확인 |
+| 할당량 또는 라이선스로 내보내기 거부됨 | `ExchangeError.code`에 따라 처리([내보내기 라이선스 및 할당량](/server/import-export/license#errors) 참고) |
 
-## 공동 편집 Unit 가져오기
+## 다음 단계
 
-비즈니스 응용 프로그램은 Exchange를 통해 Office 파일을 읽고 UnitData를 협업 서버로 전달합니다. 이는 Unit을 만듭니다.
-
-```text
-Office 파일
-→ importFile()
-→ UnitData
-→ 업무 Server API
-→ 공동 편집 Unit
-```
-
-이 응용 프로그램은 초기 개정, 비즈니스 메타 데이터 및 반환 된 결과 결정합니다. 단위가 존재하면 CLI와 웹이 서버를 통해 작동됩니다.
-
-## 최신 리비전 내보내기
-
-수출을 위해, CLI는 Collaboration Runtime를 통해 최신 확인된 개정을 적재하고, 그 후에 완전한 UnitData에 교환합니다:
-
-```text
-공동 편집 Unit
-→ 최신 UnitData
-→ exportToFile()
-→ Office 파일
-```
-
-출력 파일의 확장은 형식을 결정합니다.
-
-## Commander로 파일 작업 노출
-
-AI SDK는 사무실 파일 수입품과 수출을 위한 미리 설치 명령 포장을 제공하지 않습니다. 사업 신청은 교환, Collaboration Runtime 및 그것의 자신의 서버 API를 결합하는 Commander를 이용합니다:
-
-```ts
-import { Command } from "commander";
-
-interface IFileExchangeDependencies {
-  importFile(path: string): Promise<unknown>;
-  createUnit(unitData: unknown): Promise<unknown>;
-  loadLatestUnitData(unitId: string): Promise<unknown>;
-  exportFile(unitData: unknown, path: string): Promise<void>;
-  writeResult(result: unknown): void;
-}
-
-function addFileExchangeCommands(program: Command, dependencies: IFileExchangeDependencies): void {
-  program.addCommand(
-    new Command("import").argument("<office-file>").action(async (sourcePath) => {
-      const unitData = await dependencies.importFile(sourcePath);
-      const created = await dependencies.createUnit(unitData);
-      dependencies.writeResult(created);
-    }),
-  );
-
-  program.addCommand(
-    new Command("export")
-      .argument("<office-file>")
-      .requiredOption("--unit <id>")
-      .action(async (outputPath, { unit }) => {
-        const unitData = await dependencies.loadLatestUnitData(unit);
-        await dependencies.exportFile(unitData, outputPath);
-      }),
-  );
-}
-```
-
-Commander 이외의 모든 기능은 `IFileExchangeDependencies`에서 명시적으로 선언되어 있으므로, 숨겨지은 헬퍼에 의존합니다. 이 응용 프로그램은 Exchange의 `importFile()` 및 `exportToFile()`를 호출하여 파일 변환을 수행하며 Collaboration Runtime에 `loadLatestUnitData()`을 구현하고 자체 서버 API 및 결과 출력을 주입합니다.
-
-## 지원 형식
-
-| Unit | 가져오기 | 내보내기 |
-| --- | --- | --- |
-| Sheet | `.xls`, `.xlsx`, `.xlsm`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` |
-| Doc | `.doc`, `.docx` | `.docx` |
-| Slide | `.ppt`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx` | `.pptx` |
-
-이 응용 프로그램은 파일을 생성하기 전에 단위 유형과 일치하지 않는 확장을 거부해야합니다.
-
-## 로컬 CLI만 사용
-
-애플리케이션은 로컬 헤드리스 런타임에 직접 수입된 콘텐츠를 전달하여 협업 서버를 우회할 수 있으며, Office 파일을 내보내기 할 수 있습니다. 이 접근법은 하나의 오프 처리에 적합하지만, 공유된 개정, 라이브 웹 미리보기, 역사 또는 Worktree를 제공하지 않습니다.
-
-명령 이름, 경로 인수 및 결과 발표는 비즈니스 응용 프로그램의 책임에 남아. 협업 단위 경로에 대 한, [문서 로딩 및 콘텐츠 작업](/ai/content-operations)를 참조하십시오. 일단 파일 경계가 장소에 있을 때, [비주얼 검사](/ai/visual-inspection)와 함께 계속, 에이전트가 렌더링 된 UnitData을 확인할 수 있습니다.
+- 상용 라이선스 설정, 잔여 할당량 조회 및 오류 코드 처리: [내보내기 라이선스 및 할당량](/server/import-export/license)
+- 협업 앱에서 오픈 소스 File 및 Exchange 서비스 조립: [협업 앱 통합](/server/import-export/collaboration)
+- AI Agent / CLI 워크플로에서 파일 변환과 콘텐츠 작업 조합: [Office 파일 가져오기 및 내보내기](/ai/file-exchange)
