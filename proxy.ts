@@ -1,12 +1,20 @@
 import type { NextRequest } from 'next/server'
 import createMiddleware from 'next-intl/middleware'
 import { NextResponse } from 'next/server'
+import { errorLocales, getErrorLocale } from '@/i18n/error-locales'
 import { routing } from '@/i18n/routing'
 import { withHttpsAlternateLinks } from '@/lib/docs/alternate-links'
 import { resolveLegacyDocsPath } from '@/lib/docs/legacy-redirects'
 import { withLocale } from '@/lib/locale-path'
 
 const intlMiddleware = createMiddleware(routing)
+const errorMiddleware = createMiddleware({
+  locales: errorLocales,
+  defaultLocale: 'en-US',
+  localePrefix: 'as-needed',
+  localeCookie: false,
+})
+const errorPath = new RegExp(`^/(?:(${routing.locales.join('|')})/)?(errors(?:/.*)?)$`)
 const defaultLocalePath = new RegExp(`^/${routing.defaultLocale}(/.*)?$`)
 const guidesRootPath = new RegExp(`^/(?:(${routing.locales.join('|')})/)?guides/?$`)
 const showcasePath = new RegExp(`^/(?:(${routing.locales.join('|')})/)?((?:showcase|playground)(?:/.*)?)$`)
@@ -51,7 +59,25 @@ export default function proxy(request: NextRequest) {
 
   const match = request.nextUrl.pathname.match(agentDocsPath)
   if (!match) {
-    const response = intlMiddleware(request)
+    const errorMatch = request.nextUrl.pathname.match(errorPath)
+    if (errorMatch) {
+      const [, locale, path] = errorMatch
+      if (locale && getErrorLocale(locale) !== locale) {
+        const destination = request.nextUrl.clone()
+        destination.pathname = withLocale(getErrorLocale(locale), path)
+        return NextResponse.redirect(destination)
+      }
+
+      // Map each language before negotiation, preserving browser priorities and the site's saved locale.
+      const preferences = request.cookies.get('FD_LOCALE')?.value || request.headers.get('accept-language')
+      if (preferences) {
+        request.headers.set(
+          'accept-language',
+          preferences.replace(/(^|,\s*)([a-z-]+)/gi, (_, separator, locale) => separator + getErrorLocale(locale)),
+        )
+      }
+    }
+    const response = errorMatch ? errorMiddleware(request) : intlMiddleware(request)
     const link = response.headers.get('link')
     if (link) response.headers.set('link', withHttpsAlternateLinks(link))
     return response

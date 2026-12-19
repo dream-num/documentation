@@ -39,7 +39,7 @@ export function normalizeDocsHref(href: string) {
   if (!/^(?:https?:)?\/\/docs\.univer\.ai(?:[/?#]|$)/i.test(href)) return href
   const url = new URL(href.startsWith('//') ? `https:${href}` : href)
   const path = stripLocalePrefix(url.pathname)
-  if (path !== '/' && !/^\/(?:overview|guides|reference|server|ai|blog|tools|showcase|icons)(?:\/|$)/.test(path))
+  if (path !== '/' && !/^\/(?:overview|guides|reference|server|ai|blog|errors|tools|showcase|icons)(?:\/|$)/.test(path))
     return href
   return `${url.pathname}${url.search}${url.hash}`
 }
