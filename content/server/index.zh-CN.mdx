@@ -1,50 +1,48 @@
 ---
 icon: Server
-title: Server SDK 简介
-description: 为应用准备文档服务、数据存储和访问权限。
+title: 概览与架构
+description: 了解 Univer Server SDK 的整体架构、模块职责与业务边界，并选择按示例上手或系统阅读概念。
 ---
 
-**Univer Server SDK 是一组需要应用自行组装的模块。** 按应用需要选出用得到的模块，接入自己的后端，再部署该应用。身份认证、权限、文档归属、文件存储和运维都由应用负责。
+Univer Server SDK 是一组嵌入应用 Node.js 后端的可组合模块，为 Univer 应用提供多人实时协同与 Office 文件导入导出能力。浏览器编辑器（[Web SDK](/guides/sheets)）与业务 CLI（[AI SDK](/ai)）均通过应用自身的后端访问这些能力。
 
-本页介绍服务端的搭建、存储和权限。[协同集成](/server/collaboration/browser-integration)介绍编辑器如何连接共享文档，[文件导入与导出概览](/server/import-export)介绍文件上传、转换和下载。请阅读所需功能对应的文档。功能涉及许可证时，先完成[许可证配置](/server/license)。仅在浏览器中编辑时，不需要接入协同服务。
+## 整体架构 [#architecture]
 
-## 按步骤完成集成
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 20, \"rankSpacing\": 32, \"padding\": 12, \"wrappingWidth\": 260, \"curve\": \"monotoneX\"}}}%%\nflowchart LR\n    Human([\"人类用户\"]) --> Web[\"<b>Web SDK</b><br/>浏览器编辑器\"]\n    Agent([\"AI Agent\"]) --> CLI[\"<b>AI SDK</b><br/>业务 CLI\"]\n    Web --> App\n    CLI --> App\n    subgraph App[\"应用 Node.js 后端\"]\n        direction TB\n        Collab[\"<b>Collaboration SDK</b><br/>实时协同与扩展\"]\n        Exchange[\"<b>Exchange</b><br/>文件导入导出\"]\n        Collab ~~~ Exchange\n    end\n    App --> Storage[(\"自有存储<br/>数据库 · 对象存储<br/>Redis\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Human,Agent actor"} />
 
-1. [运行 Quick Start](/server/collaboration/quick-start)：在两个浏览器窗口中打开同一份文档，确认修改可以双向同步。
-2. [接入持久化](/server/collaboration/database-adapters#runnable-example)：重启 SQLite 示例，确认数据仍然存在。
-3. [接入身份与权限](/server/collaboration/identity-and-authorization#runnable-example)：分别以 editor 和 viewer 身份登录，比较两者允许执行的操作。
-4. [连接业务前端](/server/collaboration/browser-integration)：将演示身份、文档创建逻辑和协议地址替换为自己的实现。
-5. [按需增加扩展](/server/collaboration/examples)：核心链路完成后，再增加历史记录、评论、Worktree 或 Exchange。仅需文件转换时，直接从 [Exchange](/server/import-export/node) 开始。
+- **应用 Node.js 后端**：由应用自身托管与运行，负责登录认证、文档目录、分享关系与业务 API，并在进程内按需组装 Server SDK 模块。
+- **Collaboration SDK**：提供多人实时协同（并发同步、在线成员与光标）及历史记录、评论、Worktree 等协同扩展，通过存储适配器读写应用数据库，多节点扩展时配合 Redis。
+- **Exchange**：提供 Office、PDF 与 Mermaid 文件导入导出及附件存储；在协同应用中与 Collaboration SDK 配合使用，也可在非协同场景单独调用 [Node.js 转换库](/server/import-export/node)。
+- **自有存储**：文档状态、上传文件与业务元信息全部保存在应用自己的数据库、对象存储与 Redis 中，不依赖外部托管服务。
 
-## 选择需要的服务
+## 与业务系统的职责分工 [#boundaries]
 
-| 需求 | 服务端需要准备 | 实现文档 |
+<div className="[&_td:first-child]:whitespace-nowrap">
+
+| 维度 | 业务应用负责 | Server SDK 负责 |
 | --- | --- | --- |
-| 多人编辑同一份文档 | Collaboration SDK、文档存储和用户权限 | [协同快速开始](/server/collaboration/quick-start) |
-| 导入或导出 Office 文件 | 文件转换、上传、任务查询和下载接口 | [文件转换](/server/import-export/node)与 [Exchange 示例](/server/collaboration/examples#exchange) |
-| 历史记录或共享评论 | 对应的服务、存储和权限 | [协同扩展模块](/server/collaboration/extensions) |
+| **数据与存储** | 维护用户、目录、分享等业务表，记录 `unitId` 与文档关联，并运维数据库与对象存储 | 按 `unitId` 管理文档状态与变更，通过存储适配器读写应用指定的数据库与对象存储 |
+| **认证与权限** | 校验用户登录身份、定义文档访问权限策略 | 在文档读写、文件上传下载与导入导出边界提供 Middleware 校验权限（前端只读不替代服务端校验） |
+| **运行与扩展** | 提供域名与 HTTP / WebSocket 反向代理，规划节点部署 | 在后端进程内运行协同与转换模块，支持多协同节点（Redis）与独立导入导出节点拆分（见[部署指引](/server/deployment)） |
 
-只接入实际用得到的服务。仅做文件转换时，不需要协同编辑。先按 [SDK 环境与版本要求](/server/requirements)准备运行环境，并保持 Univer 各包版本兼容。
+</div>
 
-## 连接业务系统和存储
+## 下一步 [#next-steps]
 
-先运行所选服务的示例，再将其接入自己的后端。协同文档由业务后端创建、记录归属，并将文档 ID 返回给浏览器；创建接口的用法见[模块边界与关系](/server/collaboration/modules)。用户、项目和目录仍由业务系统管理。
+### 按示例快速上手
 
-Quick Start 示例将修改保存在内存中，服务停止后修改就会丢失。按 [Database Adapter 文档](/server/collaboration/database-adapters)接入数据库，再确认重启后仍能读出已保存的文档。
+希望先跑通可运行代码、再按需查阅概念的开发者，可以沿着示例主线逐步推进：
 
-文件转换还需要为上传文件、转换任务和下载文件提供存储空间，并安排清理。具体做法见 [Exchange 示例](/server/collaboration/examples#exchange)。
+1. 核对 Node.js、数据库、操作系统与资源基线：[环境与版本要求](/server/requirements)
+2. 跑通双浏览器实时协同，并将最小模块迁入应用：[快速开始](/server/collaboration/quick-start)
+3. 依次叠加数据持久化、权限、导入导出、扩展能力与多节点：[协同示例](/server/collaboration/examples)
 
-## 接入登录和权限
+> 仅需在 Node.js 中转换 Office 文件、无需协同服务时，直接使用 [Node.js 转换库](/server/import-export/node)；仅需浏览器本地编辑时，使用 [Web SDK](/guides/sheets)。
 
-按[身份与权限](/server/collaboration/identity-and-authorization)校验应用现有的登录凭证，并判断当前用户是否可以读取或修改某份文档。示例中的固定用户和默认放行规则需要替换。
+### 系统了解概念与接入
 
-权限检查须覆盖文档读取、协同连接、修改提交，以及已启用的历史记录、评论和文件下载。将前端设为只读并不能代替服务端的权限检查。
+需要评估架构边界、规划与业务系统的集成或准备生产上线时，可按主题阅读：
 
-## 部署并连接前端
-
-将接口部署在应用自己的域名下。接入协同服务后，反向代理须同时转发 HTTP 和 WebSocket 流量，HTTPS 页面应使用 WSS。限制上传文件大小，并处理转换失败和超时。单台机器容量不足时，按[部署指引](/server/deployment)拆分服务并运行多个协同节点。
-
-后端就绪后，完成所需的功能集成：
-
-- [协同集成](/server/collaboration/browser-integration)：连接编辑器，创建并打开共享文档，确认两边的修改都能呈现。
-- [文件导入与导出概览](/server/import-export)：接通上传、转换和下载，并用真实文件验证结果。
+- **协同核心与业务集成**：先看 [Collaboration SDK 概览](/server/collaboration/overview)与[模块边界与协作关系](/server/collaboration/modules)建立模型，再按需阅读 [Database Adapter](/server/collaboration/database-adapters)、[身份与权限](/server/collaboration/identity-and-authorization)、[浏览器端集成](/server/collaboration/browser-integration)与[协同扩展模块](/server/collaboration/extensions)。
+- **文件导入与导出**：先看[概览与架构](/server/import-export)了解三层架构与支持格式，再按场景进入[协同应用接入](/server/import-export/collaboration)或 [Node.js 转换库](/server/import-export/node)。
+- **上线与运维**：查看[许可证配置](/server/license)、[部署指引](/server/deployment)与[协同性能测试报告](/server/collaboration/performance)。

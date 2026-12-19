@@ -1,50 +1,48 @@
 ---
 icon: Server
-title: Server SDK 簡介
-description: 為應用程式準備文件服務、儲存與存取權限。
+title: 概覽與架構
+description: 了解 Univer Server SDK 的整體架構、模組職責與業務邊界，並選擇按範例上手或系統閱讀概念。
 ---
 
-**Univer Server SDK 是一組需要應用自行組裝的模組。** 按應用需要選出用得到的模組，接入自己的後端，再部署該應用。身分認證、權限、文件歸屬、檔案儲存和運維都由應用負責。
+Univer Server SDK 是一組嵌入應用 Node.js 後端的可組合模組，為 Univer 應用提供多人即時協同與 Office 檔案匯入匯出能力。瀏覽器編輯器（[Web SDK](/guides/sheets)）與業務 CLI（[AI SDK](/ai)）均透過應用自身的後端存取這些能力。
 
-本頁介紹伺服器端的搭建、儲存和權限。[協同整合](/server/collaboration/browser-integration)介紹編輯器如何連線共享文件，[檔案匯入與匯出概覽](/server/import-export)介紹檔案上傳、轉換和下載。請閱讀所需功能對應的文件。功能涉及許可證時，先完成[許可證配置](/server/license)。僅在瀏覽器中編輯時，不需要接入協同服務。
+## 整體架構 [#architecture]
 
-## 逐步完成整合
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 20, \"rankSpacing\": 32, \"padding\": 12, \"wrappingWidth\": 260, \"curve\": \"monotoneX\"}}}%%\nflowchart LR\n    Human([\"人類使用者\"]) --> Web[\"<b>Web SDK</b><br/>瀏覽器編輯器\"]\n    Agent([\"AI Agent\"]) --> CLI[\"<b>AI SDK</b><br/>業務 CLI\"]\n    Web --> App\n    CLI --> App\n    subgraph App[\"應用 Node.js 後端\"]\n        direction TB\n        Collab[\"<b>Collaboration SDK</b><br/>即時協同與擴充\"]\n        Exchange[\"<b>Exchange</b><br/>檔案匯入匯出\"]\n        Collab ~~~ Exchange\n    end\n    App --> Storage[(\"自有儲存<br/>資料庫 · 物件儲存<br/>Redis\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Human,Agent actor"} />
 
-1. [執行 Quick Start](/server/collaboration/quick-start)。在兩個瀏覽器視窗中開啟同一份文件，確認修改可以雙向同步。
-2. [接入持久化](/server/collaboration/database-adapters#runnable-example)：重啟 SQLite 範例，確認資料仍然存在。
-3. [接入身分與權限](/server/collaboration/identity-and-authorization#runnable-example)：分別以 editor 和 viewer 身分登入，比較兩者允許執行的操作。
-4. [連線業務前端](/server/collaboration/browser-integration)：將演示身分、文件建立邏輯和協議地址替換為自己的實現。
-5. [按需增加擴充套件](/server/collaboration/examples)：核心鏈路完成後，再增加歷史記錄、評論、Worktree 或 Exchange。僅需檔案轉換時，直接從 [Exchange](/server/import-export/node) 開始。
+- **應用 Node.js 後端**：由應用自身託管與執行，負責登入認證、文件目錄、分享關係與業務 API，並在程序內按需組裝 Server SDK 模組。
+- **Collaboration SDK**：提供多人即時協同（並行同步、線上成員與游標）及歷史記錄、評論、Worktree 等協同擴充，透過儲存配接器讀寫應用資料庫，多節點擴展時配合 Redis。
+- **Exchange**：提供 Office、PDF 與 Mermaid 檔案匯入匯出及附件儲存；在協同應用中與 Collaboration SDK 配合使用，也可在非協同場景單獨呼叫 [Node.js 轉換函式庫](/server/import-export/node)。
+- **自有儲存**：文件狀態、上傳檔案與業務中繼資訊全部保存在應用自己的資料庫、物件儲存與 Redis 中，不依賴外部託管服務。
 
-## 選擇所需服務
+## 與業務系統的職責分工 [#boundaries]
 
-| 需求 | 後端準備 | 實作指南 |
+<div className="[&_td:first-child]:whitespace-nowrap">
+
+| 維度 | 業務應用負責 | Server SDK 負責 |
 | --- | --- | --- |
-| 共用文件編輯 | Collaboration SDK、文件儲存與權限 | [協同快速開始](/server/collaboration/quick-start) |
-| Office 檔案匯入匯出 | 轉換、上傳、任務查詢與下載 | [檔案轉換](/server/import-export/node)與 [Exchange 範例](/server/collaboration/examples#exchange) |
-| 歷史記錄或共用留言 | 各自的服務、儲存與權限 | [擴充模組](/server/collaboration/extensions) |
+| **資料與儲存** | 維護使用者、目錄、分享等業務表，記錄 `unitId` 與文件關聯，並維運資料庫與物件儲存 | 按 `unitId` 管理文件狀態與變更，透過儲存配接器讀寫應用指定的資料庫與物件儲存 |
+| **認證與權限** | 校驗使用者登入身分、定義文件存取權限策略 | 在文件讀寫、檔案上傳下載與匯入匯出邊界提供 Middleware 校驗權限（前端唯讀不替代服務端校驗） |
+| **執行與擴展** | 提供網域與 HTTP / WebSocket 反向代理，規劃節點部署 | 在後端程序內執行協同與轉換模組，支援多協同節點（Redis）與獨立匯入匯出節點拆分（見[部署指引](/server/deployment)） |
 
-只接入實際用得到的服務。僅做檔案轉換時，不需要協同編輯。先按 [SDK 環境與版本要求](/server/requirements)準備執行環境，並保持 Univer 各包版本相容。
+</div>
 
-## 連接應用程式與儲存
+## 下一步 [#next-steps]
 
-先執行所選服務的範例，再將其接入自己的後端。協同文件由業務後端建立、記錄歸屬，並將文件 ID 返回給瀏覽器；建立介面的用法見[模組邊界與關係](/server/collaboration/modules)。使用者、專案和目錄仍由業務系統管理。
+### 按範例快速上手
 
-Quick Start 範例將修改保存在記憶體中，服務停止後修改就會遺失。依照 [Database Adapter 文件](/server/collaboration/database-adapters)接入資料庫，再確認重啟後仍能讀取已儲存的文件。
+希望先跑通可執行程式碼、再按需查閱概念的開發者，可以沿著範例主線逐步推進：
 
-檔案轉換還需要為上傳檔案、轉換任務和下載檔案提供儲存空間，並安排清理。具體做法見 [Exchange 範例](/server/collaboration/examples#exchange)。
+1. 核對 Node.js、資料庫、作業系統與資源基線：[環境與版本要求](/server/requirements)
+2. 跑通雙瀏覽器即時協同，並將最小模組遷入應用：[快速開始](/server/collaboration/quick-start)
+3. 依序疊加資料持久化、權限、匯入匯出、擴充能力與多節點：[協同範例](/server/collaboration/examples)
 
-## 接入登入與權限
+> 僅需在 Node.js 中轉換 Office 檔案、無需協同服務時，直接使用 [Node.js 轉換函式庫](/server/import-export/node)；僅需瀏覽器本機編輯時，使用 [Web SDK](/guides/sheets)。
 
-按[身分與權限](/server/collaboration/identity-and-authorization)校驗應用現有的登入憑證，並判斷當前使用者是否可以讀取或修改某份文件。範例中的固定使用者和預設放行規則需要替換。
+### 系統了解概念與接入
 
-權限檢查須覆蓋文件讀取、協同連線、修改提交，以及已啟用的歷史記錄、評論和檔案下載。將前端設為只讀並不能代替伺服器端的權限檢查。
+需要評估架構邊界、規劃與業務系統的整合或準備生產上線時，可按主題閱讀：
 
-## 部署並連接前端
-
-將介面部署在應用自己的域名下。接入協同服務後，反向代理須同時轉發 HTTP 和 WebSocket 流量，HTTPS 頁面應使用 WSS。限制上傳檔案大小，並處理轉換失敗和超時。單臺機器容量不足時，按[部署指引](/server/deployment)拆分服務並執行多個協同節點。
-
-後端就緒後，完成所需的功能整合：
-
-- [協同整合](/server/collaboration/browser-integration)：連線編輯器，建立並開啟共享文件，確認兩邊的修改都能呈現。
-- [檔案匯入與匯出概覽](/server/import-export)：接通上傳、轉換和下載，並用真實檔案驗證結果。
+- **協同核心與業務整合**：先看 [Collaboration SDK 概覽](/server/collaboration/overview)與[模組邊界與協作關係](/server/collaboration/modules)建立模型，再按需閱讀 [Database Adapter](/server/collaboration/database-adapters)、[身分與權限](/server/collaboration/identity-and-authorization)、[瀏覽器端整合](/server/collaboration/browser-integration)與[協同擴充模組](/server/collaboration/extensions)。
+- **檔案匯入與匯出**：先看[概覽與架構](/server/import-export)了解三層架構與支援格式，再按場景進入[協同應用接入](/server/import-export/collaboration)或 [Node.js 轉換函式庫](/server/import-export/node)。
+- **上線與維運**：查看[許可證配置](/server/license)、[部署指引](/server/deployment)與[協同效能測試報告](/server/collaboration/performance)。

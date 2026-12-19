@@ -76,10 +76,11 @@ export const LEGACY_DOCS_PATHS: ReadonlyMap<string, string> = new Map([
   ['/guides/sheets/pro-features/server/integrate', '/server/collaboration/browser-integration'],
   ['/guides/sheets/pro-features/server/integrate-usip', '/server/collaboration/identity-and-authorization'],
   ['/guides/sheets/pro-features/server/integration', '/server/collaboration/browser-integration'],
-  ['/guides/sheets/pro-features/server/internal-components', '/server/architecture'],
+  ['/guides/sheets/pro-features/server/internal-components', '/server#architecture'],
   ['/guides/sheets/pro-features/server/overview', '/server'],
   ['/guides/sheets/pro-features/server/quick-start', '/server/deployment'],
   ['/guides/sheets/pro-features/server/sre-manual', '/server/deployment'],
+  ['/server/architecture', '/server#architecture'],
   // The old introduction section, now /overview and the blog
   ['/introduction', '/overview'],
   ['/introduction/architecture/formula', '/blog/formula'],

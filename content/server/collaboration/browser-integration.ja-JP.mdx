@@ -1,12 +1,12 @@
 ---
 icon: PanelsTopLeft
-title: 共同編集の統合
-description: Univer エディターを共同編集サービスに接続し、同じドキュメントを複数のユーザーで編集します。
+title: ブラウザー側の統合
+description: Univer エディターを共同編集サービスに接続し、複数ユーザーで同じドキュメントを編集できるようにします。
 ---
 
 コラボレーションは、ブラウザエディタを1つの共有文書サービスに接続します。 2人のユーザーが同じスプレッドシートを開くと、別のブラウザで編集が表示されるようになります。
 
-[サーバ統合](/server) で最初にバックエンドを設定します。 エディタの設定とドキュメントの読み込みは、以下の通りです。 ペアリングされたサーバーと Web コードは [コラボレーションクイックスタート](/server/collaboration/quick-start). にあります。
+まず[クイックスタート](/server/collaboration/quick-start)と [Database Adapter](/server/collaboration/database-adapters) に従ってバックエンドを設定してから、以下のエディター設定とドキュメント読み込みを行ってください。[クイックスタート](/server/collaboration/quick-start)には対応する Server と Web のコードも掲載しています。
 
 <Mermaid chart={'flowchart LR; A["ユーザー A のエディター"] <-->|変更の交換| S["共同編集サービス"]; B["ユーザー B のエディター"] <-->|変更の交換| S; S <-->|読み書き| D[("ドキュメントストレージ")];'} />
 
@@ -42,16 +42,21 @@ const collaborationPreset = UniverDocsCollaborationPreset({ enableDefaultConflic
 
 ## プラグイン設定 [#client-configuration]
 
-### 一括送信と再試行のタイムアウト [#client-retry-timeouts]
+### エンドポイント URL とタイムアウト [#client-retry-timeouts]
 
 `UniverCollaborationClientPlugin`
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
-| `socketService` | `Ctor<ICollaborationSocketService>` |  | 現在のランタイムで使用されるソケットの実装を選択します。 |
-| `sendChangesetTimeout` | `number` | `2000 ms` | 送信される前に、ローカル編集がバッファされる時間を設定します。 |
-| `changesetAckTimeout` | `number` | `20000 ms` | 再試行する前に、受諾を待つ時間を設定します。 |
-| `maxChangesetAckTimeout` | `number` | `120000 ms` | 再送間隔の上の境界を設定します。 |
+| `socketService` | `Ctor<ICollaborationSocketService>` |  | 現在のランタイムで使用する Socket 実装を指定します。 |
+| `authzUrl` | `string` | `'/universer-api/authz'` | 権限を確認するエンドポイント。 |
+| `snapshotServerUrl` | `string` | `'/universer-api/snapshot'` | ドキュメントのスナップショットを読み込むエンドポイント。 |
+| `collabSubmitChangesetUrl` | `string` | `'/universer-api/comb'` | 変更セットを送信するエンドポイント。 |
+| `collabWebSocketUrl` | `string` | `'ws://127.0.0.1:8000/universer-api/comb/connect'` | リアルタイム変更を同期する WebSocket アドレス。 |
+| `wsSessionTicketUrl` | `string` | `'/universer-api/user/session-ticket'` | WebSocket セッションチケットを取得するエンドポイント。 |
+| `sendChangesetTimeout` | `number` | `2000 ms` | ローカル編集を送信前にまとめるバッファ時間。 |
+| `changesetAckTimeout` | `number` | `20000 ms` | サーバーの確認応答を待つ時間。タイムアウト後に再送します。 |
+| `maxChangesetAckTimeout` | `number` | `120000 ms` | 2 回の再送間の最長間隔。 |
 
 バッチ処理遅延と承認タイムアウトは、別のタイマーです。クライアントプラグインのデフォルトは、`sendChangesetTimeout: 2000`、`changesetAckTimeout: 20000`および`maxChangesetAckTimeout: 120000`に、ミリ秒単位ですべて。送信リクエストは、承認タイムアウトも使用されます。承認されていない変更セットは、最大でキャプチャされた、指数関数的なバックオフで再送信されます。承認タイムアウトと、同じ値への最大タイムアウトを設定すると、一定の間隔が生成されます。
 
@@ -114,11 +119,11 @@ if (!workbook) throw new Error('Document could not be loaded')
 
 エディタ、ビューア、およびアクセスなしのユーザーとしてテストします。 読み取り専用UI設定は、ページが許可するものだけを制御します。 サーバーは、許可されていない読み取りと変更を拒否する必要があります。
 
-ドキュメントが読み込まれるが編集が同期しない場合は、WebSocket接続を確認してください。 コンテンツが再起動後に消えた場合、バックエンドストレージを確認します。 これらの設定は[サーバ統合](/server)に属しています。
+ドキュメントは開けるのに編集が同期されない場合は、WebSocket 接続とプロキシ設定を確認してください（[デプロイガイド](/server/deployment)を参照）。再起動後に内容が消える場合は、バックエンドの永続化設定を確認してください（[Database Adapter](/server/collaboration/database-adapters) を参照）。
 
-## ファイル交換、コメント、履歴の追加
+## インポート/エクスポート、コメント、履歴の追加
 
-インポートしたファイルを共同編集するには、変換されたデータから共同ドキュメントを作成します。 [ファイル交換統合](/server/import-export) を参照してください。コメントと履歴は、それぞれ独自のプラグイン、サービス、および権限を必要とします。 [オフィス拡張モジュール](/server/collaboration/extensions)に従ってください。
+インポートしたファイルを複数人で共同編集するには、変換後のデータから共同編集ドキュメントを作成します。詳細は[共同編集アプリへの統合](/server/import-export/collaboration)を参照してください。コメントと履歴はそれぞれ専用のプラグイン、サーバー側サービス、権限が必要であり、[共同編集の拡張モジュール](/server/collaboration/extensions)に従って組み込みます。
 
 [シート](/guides/sheets/features/edit-history)、[ドキュメント](/guides/docs/features/edit-history)、[スライド](/guides/slides/features/edit-history), [ボード](/guides/boards/features/edit-history)および[ベース](/guides/bases/features/edit-history)ガイドを参照してください。 [PDF の履歴](/guides/pdfs/features/edit-history)は、今日カバーするものを参照してください。
 

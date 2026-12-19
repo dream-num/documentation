@@ -1,50 +1,48 @@
 ---
 icon: Server
-title: Introducción al Server SDK
-description: Prepara los servicios de documentos, el almacenamiento y los permisos de acceso de tu aplicación.
+title: Resumen y arquitectura
+description: Conoce la arquitectura general de Univer Server SDK, las responsabilidades de cada módulo y los límites con tu sistema de negocio, y elige empezar con ejemplos o estudiar los conceptos de forma sistemática.
 ---
 
-**Univer Server SDK es un conjunto de módulos que se monta.** Seleccione los módulos que la aplicación necesita, agréguelos a su propio backend, y luego despliegue la aplicación. Autenticación, permisos, propiedad de documentos, almacenamiento de archivos y operaciones siguen siendo su responsabilidad.
+Univer Server SDK es un conjunto de módulos componibles que se integran en el backend Node.js de tu aplicación para ofrecer colaboración multiusuario en tiempo real e importación y exportación de archivos Office. Tanto el editor del navegador ([Web SDK](/guides/sheets)) como las CLI de negocio ([AI SDK](/ai)) acceden a estas capacidades a través del propio backend de la aplicación.
 
-Esta página cubre la configuración de backend, almacenamiento y permisos. [Integración de la colaboración](/server/collaboration/browser-integration) conecta al editor a documentos compartidos, y [Descripción general de la importación y exportación de archivos](/server/import-export) cubre la carga de archivos, conversión y descarga. Lea la guía para la función que requiere la aplicación. Si una característica requiere una licencia, configure la licencia primero, comenzando con [configuración de licencias](/server/license). La edición sólo en el navegador no requiere un servicio de colaboración.
+## Arquitectura general [#architecture]
 
-## Orden de integración
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 20, \"rankSpacing\": 32, \"padding\": 12, \"wrappingWidth\": 260, \"curve\": \"monotoneX\"}}}%%\nflowchart LR\n    Human([\"Usuario humano\"]) --> Web[\"<b>Web SDK</b><br/>Editor del navegador\"]\n    Agent([\"AI Agent\"]) --> CLI[\"<b>AI SDK</b><br/>CLI de negocio\"]\n    Web --> App\n    CLI --> App\n    subgraph App[\"Backend Node.js de la aplicación\"]\n        direction TB\n        Collab[\"<b>Collaboration SDK</b><br/>Colaboración y extensiones\"]\n        Exchange[\"<b>Exchange</b><br/>Importación y exportación\"]\n        Collab ~~~ Exchange\n    end\n    App --> Storage[(\"Almacenamiento propio<br/>BD · Almacenamiento de objetos<br/>Redis\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Human,Agent actor"} />
 
-1. [Ejecute el inicio rápido](/server/collaboration/quick-start). Abre el mismo documento en dos ventanas del navegador y comprueba que los cambios se sincronizan en ambos sentidos.
-2. [Añadir persistencia](/server/collaboration/database-adapters#runnable-example): reiniciar el ejemplo SQLite y confirmar que el valor persiste.
-3. [Añada identidad y permisos](/server/collaboration/identity-and-authorization#runnable-example): inicia sesión como editor y como espectador, luego compara las operaciones que permite cada rol.
-4. [Conecte la aplicación de su navegador](/server/collaboration/browser-integration): reemplazar la identidad de demostración, la creación de documentos y las direcciones de protocolo con sus propias implementaciones.
-5. [Elija una extensión](/server/collaboration/examples): después de la ruta principal funciona, añadir historia, comentarios, worktree, o intercambio. Si sólo se requiere la conversión de archivo, comience con [Cambio](/server/import-export/node).
+- **Backend Node.js de la aplicación**: alojado y operado por la propia aplicación; gestiona el inicio de sesión, los directorios de documentos, el uso compartido y las API de negocio, y ensambla en proceso los módulos de Server SDK que necesite.
+- **Collaboration SDK**: ofrece colaboración multiusuario en tiempo real (sincronización concurrente, presencia en línea y cursores) y extensiones como historial, comentarios y Worktree; lee y escribe en la base de datos de la aplicación mediante adaptadores de almacenamiento y utiliza Redis al escalar a varios nodos.
+- **Exchange**: proporciona importación y exportación de archivos Office, PDF y Mermaid, así como almacenamiento de adjuntos; se combina con Collaboration SDK en aplicaciones colaborativas y también puede invocarse de forma independiente en escenarios no colaborativos mediante la [Biblioteca de conversión Node.js](/server/import-export/node).
+- **Almacenamiento propio**: el estado de los documentos, los archivos subidos y los metadatos de negocio residen íntegramente en la base de datos, el almacenamiento de objetos y el Redis propios de la aplicación, sin depender de servicios gestionados externos.
 
-## Elegir los servicios necesarios
+## Reparto de responsabilidades con el sistema de negocio [#boundaries]
 
-| Necesidad | Preparación del backend | Guía |
+<div className="[&_td:first-child]:whitespace-nowrap">
+
+| Dimensión | Responsabilidad de la aplicación | Responsabilidad de Server SDK |
 | --- | --- | --- |
-| Edición de documentos compartidos | Collaboration SDK, almacenamiento y permisos | [Inicio rápido de colaboración](/server/collaboration/quick-start) |
-| Importar y exportar archivos Office | Conversión, subidas, consultas de tareas y descargas | [Conversión de archivos](/server/import-export/node) y [ejemplo Exchange](/server/collaboration/examples#exchange) |
-| Historial o comentarios compartidos | Sus respectivos servicios, almacenamiento y permisos | [Módulos de extensión](/server/collaboration/extensions) |
+| **Datos y almacenamiento** | Mantiene tablas de negocio (usuarios, directorios, permisos compartidos), vincula `unitId` con documentos y opera la base de datos y el almacenamiento de objetos | Gestiona el estado y los cambios de los documentos por `unitId`, leyendo y escribiendo en la base de datos y el almacenamiento de objetos configurados mediante adaptadores |
+| **Autenticación y permisos** | Valida la identidad de sesión del usuario y define las políticas de acceso a documentos | Proporciona Middleware para verificar permisos en lectura/escritura de documentos, subida/descarga de archivos e importación/exportación (el modo solo lectura en frontend no sustituye la validación del servidor) |
+| **Operación y escalado** | Proporciona el dominio, el proxy inverso HTTP / WebSocket y la planificación de nodos | Ejecuta los módulos de colaboración y conversión dentro del backend y admite varios nodos colaborativos (Redis) y nodos independientes de importación/exportación (consulta [Guía de despliegue](/server/deployment)) |
 
-Integrar sólo los servicios que la aplicación realmente utiliza. La conversión de archivos por sí sola no requiere la edición colaborativa. Configurar el [Entorno SDK](/server/requirements) primero, y mantener las versiones de paquetes Univer compatibles entre sí.
+</div>
 
-## Conectar la aplicación y el almacenamiento
+## Siguientes pasos [#next-steps]
 
-Ejecute el ejemplo para el servicio seleccionado, luego conéctelo a su propio backend. Para documentos de colaboración, la aplicación crea el documento, registra su propietario y devuelve el documento ID al navegador; [Módulo de límites](/server/collaboration/modules) enumera las APIs de creación. Los usuarios, proyectos y carpetas permanecen en la aplicación.
+### Empezar rápido con ejemplos
 
-El inicio rápido guarda los cambios en memoria hasta que se detiene el servidor. Conecta una base de datos siguiendo la guía de [adaptadores de base de datos](/server/collaboration/database-adapters) y comprueba que puedes volver a abrir el documento después de reiniciar el servidor.
+Si prefieres ejecutar código funcional primero y consultar los conceptos a demanda, sigue el recorrido principal de ejemplos:
 
-La conversión de archivos requiere almacenamiento para cargas, tareas y descargas, junto con una manera de limpiarlas. El [Ejemplo de cambio](/server/collaboration/examples#exchange) muestra cómo implementar esto.
+1. Revisa los requisitos de Node.js, bases de datos, sistemas operativos y recursos: [Entorno y versiones](/server/requirements)
+2. Prueba la colaboración en tiempo real en dos navegadores y migra los módulos mínimos a tu aplicación: [Inicio rápido](/server/collaboration/quick-start)
+3. Incorpora progresivamente persistencia, permisos, importación/exportación, extensiones y despliegue multinodo: [Ejemplos de colaboración](/server/collaboration/examples)
 
-## Conectar el inicio de sesión y los permisos
+> Si solo necesitas convertir archivos Office en Node.js sin servicio de colaboración, utiliza directamente la [Biblioteca de conversión Node.js](/server/import-export/node); si solo necesitas edición local en el navegador, utiliza [Web SDK](/guides/sheets).
 
-Siga [identidad y autorización](/server/collaboration/identity-and-authorization) para validar las credenciales de inicio de sesión que la aplicación ya tiene y para decidir si un usuario puede leer o modificar un documento. Reemplazar a los usuarios de ejemplo fijo y las reglas que permiten a todos los que vienen con ellos.
+### Estudiar conceptos e integración de forma sistemática
 
-Los cheques de permisos deben cubrir lecturas de documentos, conexiones de colaboración, presentaciones de edición y, cuando estén habilitados, historia, comentarios y descargas. Un editor de navegadores sólo lectura no reemplaza los cheques de autorización en el servidor.
+Cuando necesites evaluar los límites arquitectónicos, planificar la integración con tu sistema de negocio o preparar la salida a producción, consulta las guías por tema:
 
-## Desplegar y conectar el frontend
-
-Servir las interfaces desde el dominio de la aplicación. Con la colaboración, los proxies deben reenviar tanto el tráfico HTTP como WebSocket, y una página HTTPS debe utilizar WSS. Limitar tamaños de carga, y manejar fallos de conversión y timeouts. Cuando una máquina ya no es suficiente, el [Guía de despliegue](/server/deployment) describe cómo dividir los servicios y ejecutar múltiples nodos de colaboración.
-
-Después de que el backend esté listo, completa la integración de características:
-
-- [Integración de la colaboración](/server/collaboration/browser-integration): conectar el editor, crear y abrir documentos compartidos, y confirmar que los cambios aparecen en ambos lados.
-- [Descripción general de la importación y exportación de archivos](/server/import-export): conectar cargas, conversiones y descargas, luego verificar el resultado con archivos reales.
+- **Núcleo colaborativo e integración de negocio**: comienza por [Descripción general del Collaboration SDK](/server/collaboration/overview) y [Límites y relaciones entre módulos](/server/collaboration/modules), y continúa según necesites con [Adaptadores de base de datos](/server/collaboration/database-adapters), [Identidad y autorización](/server/collaboration/identity-and-authorization), [Integración en el navegador](/server/collaboration/browser-integration) y [Módulos de extensión de colaboración](/server/collaboration/extensions).
+- **Importación y exportación de archivos**: revisa primero [Resumen y arquitectura](/server/import-export) para conocer la arquitectura en tres capas y los formatos compatibles, y luego entra en [Integración en aplicaciones colaborativas](/server/import-export/collaboration) o en [Biblioteca de conversión Node.js](/server/import-export/node).
+- **Producción y operación**: consulta [Configuración de la licencia](/server/license), [Guía de despliegue](/server/deployment) y [Pruebas de rendimiento de la colaboración](/server/collaboration/performance).
