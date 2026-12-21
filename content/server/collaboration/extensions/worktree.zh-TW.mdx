@@ -23,7 +23,7 @@ Worktree[^document-worktree] 為已接入[核心協同](/server/collaboration/qu
 
 - **草稿作業（`draft`）**：Agent 的每次修改只推進草稿自身版本，不干擾線上主幹；人類也可以同時開啟草稿檢視或參與協作，編輯中途也可呼叫 `discardWorktree()` 放棄草稿。
 - **凍結審閱（`ready`）**：Agent 完成自檢後呼叫 `markReady()`，凍結各 Unit 目前的草稿版本並切為唯讀態，拒絕後續寫入，確保人類審閱的是穩定結果。若需返工，須先呼叫 `reopenWorktree()` 回到 `draft`。
-- **審閱決策與終態**：人類確認合入（`mergeWorktree()`）後，系統進入 `merging` 狀態逐個合入主幹，全部完成後進入終態 `merged`（若遇到衝突或失敗則退回 `ready`，見下文）。進入 `merged` 或 `discarded` 後草稿通道關閉，介面應切回主幹檢視。
+- **審閱決策與終態**：人類確認合入（`mergeWorktree()`）後，系統進入 `merging` 狀態逐個合入主幹，全部完成後進入終態 `merged`（若遇到衝突或失敗則退回 `ready`，見下文）。進入 `merged` 後草稿永久唯讀、不再接受寫入；進入 `discarded` 後草稿通道關閉並拒絕連線，兩種終態下介面均應切回主幹檢視。
 
 ### 主幹與草稿的關係
 
@@ -62,7 +62,7 @@ Worktree 與核心協同執行在同一伺服器端程序中，共用 Node Trans
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器 / Agent<br/>主幹 · 草稿審閱\"]\n\n    subgraph Server[\"業務伺服器端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"主幹協同\"| CE\n        Transport -->|\"草稿協同 · 管理\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"讀取基線 · OT 合入\"| CS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>主幹文件與變更集\")]\n        WDB[(\"Worktree Adapter<br/>草稿變更集與狀態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
 
-1. **隔離持久化，共用工作階段票證與授權配額**：Worktree 按 `(worktreeID, unitID)` 獨立保存草稿快照、變更集與狀態；Worktree Endpoint 須與主幹 Collaboration Endpoint 共用同一個 `ticketStore`（多節點部署同時共用 `pubSub`），且草稿協同與主幹共享同一份 License 的編輯連線配額。
+1. **隔離持久化，共用工作階段票證與授權配額**：Worktree 按 `(worktreeID, unitID)` 獨立保存草稿變更集、狀態與草稿新建文件的初始快照（主幹引入的 Unit 不另存定期草稿快照）；Worktree Endpoint 須與主幹 Collaboration Endpoint 共用同一個 `ticketStore`（多節點部署同時共用 `pubSub`），且草稿協同與主幹共享同一份 License 的編輯連線配額。
 2. **合入繼續經過主幹權限邊界**：`mergeWorktree()` 寫入主幹時重用核心 `UniverCollabService` 的提交流程，仍會執行核心 Service 的 Middleware（已有主幹 Unit 經過 `submitChangeset` / `commitChangeset`，草稿新建 Unit 經過 `createUnit`）。
 3. **與 AI Agent 側銜接**：如需了解 AI Agent 如何透過 Headless Runtime 在草稿中執行編輯、結構化檢查與視覺檢查，見 [Worktree：Agent 編輯與人類審閱](/ai/worktree)。
 
@@ -198,7 +198,7 @@ await worktreeClient.createWorktree({
   units: [unitID],
 });
 
-// 2. 產生草稿協同位址，覆寫核心協同的 4 個預設 URL
+// 2. 產生草稿協同設定，覆寫核心協同的 4 個預設 URL（如已有自訂 override 請透過 options.override 傳入）
 const draftConfig = createWorktreeCollaborationConfig({
   origin: location.origin,
   worktreeID,
@@ -223,7 +223,7 @@ const result = await worktreeClient.mergeWorktree(worktreeID);
 // 按 result.units 中各 Unit 的 mergeResult 展示合入結果或衝突提示
 ```
 
-- **主幹與草稿檢視切換**：檢視主幹時傳入核心協同位址，進入草稿審閱時展開 `draftConfig`（覆寫 `snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl` 與 `wsSessionTicketUrl`）；Worktree 進入 `merged` 或 `discarded` 後草稿通道關閉，介面應切回主幹檢視。
+- **主幹與草稿檢視切換**：檢視主幹時傳入核心協同位址，進入草稿審閱時展開 `draftConfig`（覆寫 `snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl`、`wsSessionTicketUrl` 以及 `override`，若業務已有自訂 `override` 需透過 `createWorktreeCollaborationConfig({ ..., override })` 傳入）；Worktree 進入 `merged` 後不再接受草稿寫入、進入 `discarded` 後草稿通道關閉，介面應切回主幹檢視。
 - **靜態合入預覽與即時狀態推送（可選）**：
   - 當 `evaluation.status === "preview"` 時，可將 `evaluation.preview` 傳入 `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`，交給 `UniverCollaborationClientPlugin` 渲染合併後的唯讀靜態快照（不建立 WebSocket 連線，也不傳送額外快照請求）。
   - 需要回應 Agent 或其他審閱者的狀態變更時，可用 `WorktreeEventClient` 訂閱 `/events` 推送，在 `onChange(worktree => ...)` 回呼中同步重新整理狀態與操作按鈕（完整 API 見 `@univerjs-pro/collaboration-worktree-client` 的 npm 套件 README）。
