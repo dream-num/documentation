@@ -4,11 +4,13 @@ title: Office インポート・エクスポート
 description: 共同編集における Office / PDF インポート・エクスポートの非同期アーキテクチャと Middleware 境界を理解し、サーバーとブラウザーを統合します。
 ---
 
-Office インポート・エクスポートモジュールは、[共同編集コア](/server/collaboration/quick-start)と[ファイルストレージ](/server/collaboration/extensions/file-storage)を導入済みのアプリケーション向けにサーバー側の形式変換機能を提供します。ユーザーがアップロードした Excel、Word、PowerPoint、PDF などのファイルから直接共同編集 Unit を生成し、複数人で編集した後にサーバー側の確定済みバージョンから元の形式へエクスポートできます。Exchange サーバー側パッケージは `@univerjs-pro/exchange-node` 上に構築されており、File サーバー側パッケージと共に **Apache-2.0** ライセンスでオープンソース公開されています（ソースコードは [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）。対応する製品と形式の一覧は[インポート・エクスポートの概要](/server/import-export#supported-formats)を参照してください。
+Office インポート・エクスポートモジュールは、[共同編集コア](/server/collaboration/quick-start)と[ファイルストレージ](/server/collaboration/extensions/file-storage)を導入済みのアプリケーション向けにサーバー側の形式変換機能を提供します。ユーザーがアップロードした Excel、Word、PowerPoint、PDF などのファイルから直接共同編集 Unit を生成し、複数人で編集した後にサーバー側の保存済みバージョンから元の形式へエクスポートできます。Exchange サーバー側パッケージは `@univerjs-pro/exchange-node` 上に構築されており、File サーバー側パッケージと共に **Apache-2.0** ライセンスでオープンソース公開されています（ソースコードは [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）。対応する製品と形式の一覧は[インポート・エクスポートの概要](/server/import-export#supported-formats)を参照してください。
 
-<Callout title="実行可能なサンプル">
-  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) リポジトリのルートで `pnpm example:exchange` を実行するとローカルで体験できます（ソースコードは [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) と [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)）。  
-  仕組みを把握済みの場合は、[導入手順](#integration)または[権限 Middleware の設定](#authorization)へ直接進んでください。
+<Callout title="クイックパス">
+
+- **実行可能なサンプル**：[examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) で `pnpm example:exchange` を実行し、ローカルで Office ファイルの非同期インポート・エクスポートを体験します。
+- **導入手順**：仕組みを把握済みの場合は、[導入手順](#integration)へ直接進み、サーバー側の組み立て、権限設定、ブラウザー側の接続を確認してください。
+
 </Callout>
 
 ## アーキテクチャと境界 [#architecture]
@@ -18,7 +20,7 @@ Exchange は共同編集コアおよびファイルストレージと同一の�
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>アップロード · タスク · DL\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>exchange-node を呼出\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集\"| CE\n        Transport -->|\"タスク作成 · ポーリング\"| EE\n        Transport -->|\"アップロード · DL\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Unit の作成 / 読取\"| CS\n        ES -.->|\"元ファイルと出力の読み書き\"| FS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>正式ドキュメントと変更セット\")]\n        FDB[(\"Metadata + Blob<br/>ファイルメタデータと本体\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
 1. **非同期タスクモデルとメモリ内状態**：インポートまたはエクスポートタスクを作成する際、サーバーはリクエスト段階でパラメーター検証、帰属元チェック、Middleware を実行して直ちに `taskID` を返し、形式変換をバックグラウンドで実行します。クライアントはポーリングで進捗と結果を取得します（検証に失敗した場合はタスクが作成されません）。既定の `UniverExchangeService` はタスク状態を単一プロセスのメモリ内に保持します（完了済みタスクは 1 時間保持）。複数レプリカで独立デプロイする場合は同一タスクに対するルーティングのスティッキー性を維持するか、オープンソースコードをベースに共有タスクストアへ差し替えてください。
-2. **File およびコア Service に依存、エクスポートは確定済みバージョンを読み取り**：インポート時は File Service からアップロード済みの元ファイルを読み取り、変換後にコア Service 経由で新しい Unit を作成します（ドキュメントに埋め込まれた画像や添付ファイルは自動的に切り出されて File Service へ保存されます）。エクスポート時はコア Service から確定済みバージョンを読み取り、変換結果を File Service へ書き込んでクライアントが署名付きリンクでダウンロードできるようにします。タスクが終端状態に達すると一時的な入力ファイルは自動的に削除されます。
+2. **File およびコア Service に依存、エクスポートは保存済みバージョンを読み取り**：インポート時は File Service からアップロード済みの元ファイルを読み取り、変換後にコア Service 経由で新しい Unit を作成します（ドキュメントに埋め込まれた画像や添付ファイルは自動的に切り出されて File Service へ保存されます）。エクスポート時はコア Service から保存済みバージョンを読み取り、変換結果を File Service へ書き込んでクライアントが署名付きリンクでダウンロードできるようにします。タスクが終端状態に達すると一時的な入力ファイルは自動的に削除されます。
 3. **一元的なライセンス検証と高負荷時の分離**：エクスポートの商用ライセンスと月間利用枠は `@univerjs-pro/exchange-node` が一元的に検証します（HTTP API では `@univerjs/protocol` の `ErrorCode` へマッピングされます）。形式変換は CPU 集約型の処理であるため、高負荷環境ではインポート・エクスポートを独立ノードへ分離できます（[エクスポートのライセンスと利用枠](/server/import-export/license)および[デプロイガイド](/server/deployment)を参照）。
 
 ## ルートと Middleware [#middleware]
@@ -146,7 +148,7 @@ const exported = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat
 if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
 ```
 
-- **エクスポート前の同期**：エクスポートはサーバー側の確定済みバージョンを読み取るため、実行前に必ず `await univerAPI.getCollaboration().flush(unitId)` を呼び出してください。同期状態の表示は[同期状態と再送](/server/collaboration/browser-integration#sync-status)を参照してください。
+- **エクスポート前の同期**：エクスポートはサーバー側の保存済みバージョンを読み取るため、実行前に必ず `await univerAPI.getCollaboration().flush(unitId)` を呼び出してください。同期状態の表示は[同期状態と再送](/server/collaboration/browser-integration#sync-status)を参照してください。
 - **カスタムルート、ポーリングタイムアウト、OLE 添付ファイル**：[ブラウザー設定と OLE 添付ファイル](/server/import-export/browser)を参照してください。ドキュメントに画像や添付ファイルが含まれる場合は、[ファイルストレージのブラウザー側接続](/server/collaboration/extensions/file-storage#web-file-storage)も併せて完了してください。
 - **エクスポート利用枠とエラー処理**：`IExchangeService.requestState$` を購読し、`ErrorCode` に応じてライセンスや利用枠エラーを処理する方法は[エクスポートのライセンスと利用枠](/server/import-export/license#export-errors)を参照してください。
 - **その他の製品と完全サンプル**：Docs、Slides、Boards、Bases、PDFs のプラグインと Facade 入口は[インポート・エクスポートの対応形式](/server/import-export#supported-formats)下部にある各製品ガイドを、完全な画面連携は [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts) を参照してください。

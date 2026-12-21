@@ -4,11 +4,13 @@ title: Office 导入导出
 description: 了解协同场景下 Office / PDF 导入导出的异步架构与 Middleware 边界，完成前后端对接。
 ---
 
-Office 导入导出模块为已接入[核心协同](/server/collaboration/quick-start)与[文件存储](/server/collaboration/extensions/file-storage)的应用提供服务端格式转换能力：用户上传 Excel、Word、PowerPoint 或 PDF 等文件可直接生成协同 Unit，多人编辑后再按服务端已确认版本导出回对应格式。Exchange 服务端包基于 `@univerjs-pro/exchange-node` 构建，与 File 服务端包一同以 **Apache-2.0** 协议开源（源码见 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）；支持的产品与格式矩阵见[导入与导出概览](/server/import-export#supported-formats)。
+Office 导入导出模块为已接入[核心协同](/server/collaboration/quick-start)与[文件存储](/server/collaboration/extensions/file-storage)的应用提供服务端格式转换能力：用户上传 Excel、Word、PowerPoint 或 PDF 等文件可直接生成协同 Unit，多人编辑后再按服务端已保存版本导出回对应格式。Exchange 服务端包基于 `@univerjs-pro/exchange-node` 构建，与 File 服务端包一同以 **Apache-2.0** 协议开源（源码见 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）；支持的产品与格式矩阵见[导入与导出概览](/server/import-export#supported-formats)。
 
-<Callout title="可运行示例">
-  在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 仓库根目录运行 `pnpm example:exchange` 可本地体验（源码见 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) 与 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)）。  
-  已了解原理可直接跳至[接入步骤](#integration)或[配置权限 Middleware](#authorization)。
+<Callout title="快速路径">
+
+- **可运行示例**：在 [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 运行 `pnpm example:exchange`，本地体验 Office 文件异步导入与导出。
+- **接入步骤**：已了解原理可直接跳至[接入步骤](#integration)，查看服务端组装、权限配置与浏览器端对接。
+
 </Callout>
 
 ## 架构与边界 [#architecture]
@@ -18,7 +20,7 @@ Exchange 与核心协同、文件存储运行在同一服务端进程中：共�
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"浏览器<br/>上传 · 任务 · 下载\"]\n\n    subgraph Server[\"业务服务端（同一进程）\"]\n        direction LR\n        Transport[\"Node Transport<br/>认证 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 层\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 层\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>调用 exchange-node\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"协同编辑\"| CE\n        Transport -->|\"任务创建 · 轮询\"| EE\n        Transport -->|\"文件上传 · 下载\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"创建 / 读取 Unit\"| CS\n        ES -.->|\"读写原文件与产物\"| FS\n    end\n\n    subgraph Storage[\"持久化层\"]\n        CDB[(\"Core Adapter<br/>权威文档与变更集\")]\n        FDB[(\"Metadata + Blob<br/>文件元数据与内容\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
 1. **异步任务模型与内存状态**：创建导入或导出任务时，服务端在请求阶段完成参数校验、来源核验与 Middleware 后立即返回 `taskID`，格式转换在后台执行，客户端通过轮询获取进度与结果（校验失败不会创建任务）。默认 `UniverExchangeService` 将任务状态保存在单进程内存中（终态任务保留 1 小时），多副本独立部署时需保持同一任务的路由粘性，或基于开源源码替换为共享任务存储。
-2. **依赖 File 与核心 Service，导出读取已确认版本**：导入时从 File Service 读取上传原文件，转换后通过核心 Service 创建新 Unit（文档内嵌图片与附件会自动拆分存入 File Service）；导出时从核心 Service 读取已确认版本，转换结果写入 File Service 供客户端签发链接下载。任务进入终态后会自动清理临时输入文件。
+2. **依赖 File 与核心 Service，导出读取已保存版本**：导入时从 File Service 读取上传原文件，转换后通过核心 Service 创建新 Unit（文档内嵌图片与附件会自动拆分存入 File Service）；导出时从核心 Service 读取已保存版本，转换结果写入 File Service 供客户端签发链接下载。任务进入终态后会自动清理临时输入文件。
 3. **统一授权校验与高负载拆分**：导出商业授权与月度配额由 `@univerjs-pro/exchange-node` 统一校验（HTTP 接口将其映射为 `@univerjs/protocol` 的 `ErrorCode`）。格式转换属于 CPU 密集型任务，高负载场景可将导入导出拆分为独立节点（见[导出授权与配额](/server/import-export/license)与[部署指引](/server/deployment)）。
 
 ## 路由与 Middleware [#middleware]
@@ -146,7 +148,7 @@ const exported = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat
 if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
 ```
 
-- **导出前同步**：导出读取服务端已确认版本，触发前先调用 `await univerAPI.getCollaboration().flush(unitId)`；同步状态提示见[同步状态与重发](/server/collaboration/browser-integration#sync-status)。
+- **导出前同步**：导出读取服务端已保存版本，触发前先调用 `await univerAPI.getCollaboration().flush(unitId)`；同步状态提示见[同步状态与重发](/server/collaboration/browser-integration#sync-status)。
 - **自定义路由、轮询超时与 OLE 附件**：见[浏览器配置与 OLE 附件](/server/import-export/browser)；文档含图片或附件时需同时完成[文件存储浏览器端对接](/server/collaboration/extensions/file-storage#web-file-storage)。
 - **导出配额与错误处理**：监听 `IExchangeService.requestState$` 并按 `ErrorCode` 处理授权或配额报错，见[导出授权与配额](/server/import-export/license#export-errors)。
 - **其他产品与完整示例**：Docs、Slides、Boards、Bases 和 PDFs 的插件与 Facade 入口见[导入与导出支持格式](/server/import-export#supported-formats)下方的产品指南；完整交互参考 [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)。

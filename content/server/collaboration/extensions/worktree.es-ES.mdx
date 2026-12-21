@@ -1,49 +1,68 @@
 ---
 icon: GitBranch
 title: Borradores y fusión con Worktree
-description: Conoce la arquitectura de aislamiento de borradores, las transiciones de estado y los límites de Middleware de Worktree para integrar cliente y servidor.
+description: Conoce el modelo de borradores de Worktree, el flujo de revisión y fusión, los límites arquitectónicos y cómo integrarlo.
 ---
 
-El módulo Worktree proporciona un espacio colaborativo aislado de borradores para aplicaciones que ya integran el [núcleo colaborativo](/server/collaboration/quick-start): permite incorporar una o varias Units a un borrador para que colaboradores o AI Agents realicen varias rondas de edición sin afectar al trunk, congelarlo para revisión y, una vez aprobado, fusionarlo en el trunk mediante OT.
+Worktree[^document-worktree] ofrece un **espacio aislado de borradores y revisión multidocumento** para aplicaciones que ya integran el [núcleo colaborativo](/server/collaboration/quick-start). Sirve tanto para la revisión de propuestas humanas como, sobre todo, para flujos con AI Agents: un Agent puede realizar varias rondas de edición y autoverificación sobre uno o varios documentos (Units) dentro de un borrador aislado, congelarlo y enviarlo a revisión para que una persona compare la vista previa en la web y decida fusionarlo en el trunk, devolverlo para ajustes o descartarlo.
 
-<Callout title="Ejemplo ejecutable">
-  Ejecuta `pnpm example:worktree` desde la raíz del repositorio [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) para probarlo en local (consulta [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/server/main.ts) y [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)).  
-  Si ya conoces el diseño, ve directamente a los [pasos de integración](#integration) o a [configurar Middleware de permisos](#authorization).
+<Callout title="Acceso rápido">
+
+- **Ejemplo ejecutable**: ejecuta `pnpm example:worktree` en [examples/worktree](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) para probar en local la edición en borrador, la revisión y la fusión en el trunk.
+- **Pasos de integración**: si ya conoces el funcionamiento, ve directamente a los [pasos de integración](#integration) para consultar el ensamblaje del servidor, la configuración de permisos y la integración en el navegador.
+
 </Callout>
 
-## Arquitectura y límites [#architecture]
+## Cómo funciona [#concepts]
 
-Worktree y el núcleo colaborativo se ejecutan en el mismo proceso de servidor: comparten Node Transport, el almacén de Session Tickets (y `pubSub` en despliegues multinodo), mantienen Endpoint, Service y capa de persistencia independientes, y al fusionar escriben los cambios del borrador en el trunk mediante OT a través del Collaboration Service principal.
+### Flujo principal de revisión [#lifecycle]
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navegador / Agent<br/>Trunk · Revisión borrador\"]\n\n    subgraph Server[\"Servidor de aplicación (mismo proceso)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Autenticación · Rutas\"]\n\n        subgraph Endpoints[\"Capa Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Capa Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"Colaboración trunk\"| CE\n        Transport -->|\"Borradores · Gestión\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"Leer base · Fusión OT\"| CS\n    end\n\n    subgraph Storage[\"Capa de persistencia\"]\n        CDB[(\"Core Adapter<br/>Documentos y changesets trunk\")]\n        WDB[(\"Worktree Adapter<br/>Changesets y estado borrador\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+Un ciclo completo de revisión y publicación consta de tres fases: «trabajo en borrador → revisión congelada → decisión de revisión». Todos los cambios intermedios del Agent se realizan dentro del borrador y solo se escriben en el trunk una vez que un revisor humano aprueba la fusión:
 
-1. **Espacio de borrador aislado con tickets de sesión y cuota de licencia compartidos**: Worktree aísla por `(worktreeID, unitID)` las instantáneas, los changesets y las revisiones del borrador, exponiendo su propio canal colaborativo, salas en tiempo real y notificaciones `/events` bajo `/universer-api/worktrees/:worktreeID`. Worktree Endpoint debe compartir el mismo `ticketStore` que el Collaboration Endpoint del trunk (y también `pubSub` en despliegues multinodo), y la colaboración en borrador comparte la misma cuota de conexiones de edición de la licencia que el trunk.
-2. **Fusión OT por Unit, no atómica entre varias Units**: `mergeWorktree()` lee los cambios del borrador de cada Unit respecto a su base en el trunk y los fusiona uno a uno en el trunk mediante OT a través del Collaboration Service principal. La fusión sigue pasando por el Middleware del Service principal (`submitChangeset` / `commitChangeset` para Units ya existentes en el trunk y `createUnit` para Units nuevas creadas en el borrador). La fusión de varias Units no es atómica entre sí, por lo que la aplicación debe comprobar y mostrar el `mergeResult` de cada Unit por separado.
-3. **Un mismo protocolo de borrador para AI Agents y revisión humana**: el borrador reutiliza el mismo protocolo colaborativo que el trunk, de modo que un Agent a través de Headless Runtime y revisores humanos desde el editor web pueden trabajar secuencial o simultáneamente sobre el mismo borrador (consulta el flujo completo con Agents en [Worktree: edición con Agent y revisión humana](/ai/worktree)).
+<Mermaid chart={"sequenceDiagram\n  actor Human as Revisor humano\n  participant Agent as AI Agent\n  participant Draft as Borrador Worktree\n  participant Trunk as Documento trunk\n\n  Human->>Agent: Asigna tarea de edición\n  Agent->>Draft: createWorktree (incorpora documentos)\n  Trunk-->>Draft: Registra base del trunk (estado draft)\n  loop Varias rondas de edición y verificación\n    Agent->>Draft: Edita el borrador y envía (el trunk no se altera)\n  end\n  Agent->>Draft: markReady (congela versión, estado ready)\n  Draft-->>Human: Notifica revisión pendiente (solo lectura)\n  Human->>Draft: Revisa en la web y consulta vista previa\n  alt Aprobar fusión\n    Human->>Draft: mergeWorktree\n    Draft->>Trunk: Fusión OT una a una en el trunk (merged)\n  else Devolver para revisión\n    Human->>Draft: reopenWorktree (vuelve a draft)\n    Human-->>Agent: Envía comentarios para seguir editando\n  else Descartar borrador\n    Human->>Draft: discardWorktree (discarded, trunk sin cambios)\n  end"} />
 
-## Rutas y Middleware [#middleware]
+- **Trabajo en borrador (`draft`)**: cada edición del Agent solo avanza la versión del borrador sin afectar al trunk en producción; los humanos también pueden abrir el borrador para consultar o colaborar al mismo tiempo, y en cualquier momento se puede descartar llamando a `discardWorktree()`.
+- **Revisión congelada (`ready`)**: al finalizar su verificación, el Agent invoca `markReady()`, lo que congela la versión actual del borrador de cada Unit, lo pasa a modo solo lectura y rechaza nuevas escrituras para garantizar que el revisor evalúe un resultado estable. Si se necesitan cambios adicionales, primero debe invocarse `reopenWorktree()` para volver a `draft`.
+- **Decisión de revisión y estados terminales**: cuando el revisor confirma la fusión (`mergeWorktree()`), el sistema entra en estado `merging` y fusiona las Units una a una en el trunk hasta alcanzar el estado terminal `merged` (si se produce un conflicto o fallo, regresa a `ready`; consulta los detalles a continuación). Una vez alcanzado `merged` o `discarded`, el canal del borrador se cierra y la interfaz debe volver a la vista del trunk.
 
-Todas las rutas de Worktree se montan bajo `/universer-api/worktrees/:worktreeID`, cubriendo operaciones de gestión, lectura/escritura colaborativa de borradores y canales en tiempo real. Cada Action de `UniverCollabWorktreeService` y `UniverCollabWorktreeEndpoint` mantiene su propia cadena independiente de Middleware (si no se registra Middleware, la operación se ejecuta directamente; para rechazar una solicitud, lanza `CollabError("PERMISSION_DENIED", ...)`):
+### Relación entre el trunk y el borrador
 
-<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+Un mismo Worktree puede contener una o varias Units simultáneamente; mientras el Agent trabaja en el borrador, otros usuarios pueden seguir editando el trunk con normalidad. Cada Unit dentro del borrador admite tres formas:
 
-| Punto de entrada y capa | Middleware Action | Rutas cubiertas y políticas clave |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-52 [&_td:last-child]:min-w-56">
+
+| Forma de la Unit | Comportamiento en el borrador | Resultado al fusionar en el trunk |
 | --- | --- | --- |
-| `UniverCollabWorktreeService`<br />Ciclo de vida y gestión | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | Rutas de gestión bajo `/universer-api/worktrees` y `:worktreeID`; controlan visibilidad del Worktree, cuotas de creación, alta o retirada de Units, transiciones de revisión (`ready` / `reopen` / `discard`) y permisos de fusión |
-| `UniverCollabWorktreeService`<br />Colaboración en borrador | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...` y `:worktreeID/units/:unitID/merge-preview`; controlan lectura del borrador (incluida la vista previa de fusión), edición y metadata del borrador; `applyChangeset` y `commitChangeset` se reejecutan ante reintentos por concurrencia y deben ser idempotentes |
-| `UniverCollabWorktreeEndpoint`<br />Canal en tiempo real | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | Conexiones WebSocket `:worktreeID/comb/connect` y `:worktreeID/events`; controlan conexión al borrador, perfil visible de miembros, admisión a salas de borrador y validación de cursores colaborativos |
+| **Importada del trunk** | Se incorpora pasando `units` al crear o llamando a `addUnit()`; registra la revisión base del trunk y avanza de forma independiente en el borrador (`source: "trunk"`) | Fusiona mediante OT los cambios del borrador posteriores a la base sobre la última revision del trunk; si no hubo cambios, se registra como `unchanged` |
+| **Creada en el borrador** | Se crea mediante `createUnitFromData()` / `createUnitFromSnapshot()`; visible solo dentro del borrador (`source: "worktree"`) | Se crea en el trunk como un nuevo documento en revision `1` (sin copiar el historial intermedio del borrador) |
+| **Marcada como retirada** | Se marca en estado `draft` con `setUnitRemoved()` (reversible); conserva el historial del borrador y deja de aceptar nuevas escrituras | No publica el contenido del borrador y registra el resultado como `removed`; el documento existente en el trunk no se altera, y la eliminación en directorios o papelera corresponde a la aplicación |
 
 </div>
 
-Cuando se persisten cambios de ciclo de vida, envíos en borrador o resultados de fusión, se emiten Events de Service como `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded` y `changesetCommitted`, útiles para notificaciones de revisión o registros de auditoría (consulta la lista completa de eventos y campos de Context en los README de los paquetes npm `@univerjs-pro/collaboration-worktree-service` y `@univerjs-pro/collaboration-worktree-endpoint`).
+### Fusión y vista previa ante ediciones concurrentes en el trunk
 
-## Transiciones de estado y fusión [#lifecycle]
+Mientras el Agent edita el borrador, otros usuarios pueden haber actualizado el trunk. Al fusionar, Worktree nunca sobrescribe directamente el trunk, sino que aplica estos mecanismos de vista previa y fusión:
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Create[\"createWorktree\"] --> Draft[\"draft<br/>Edición colaborativa\"]\n    Draft -->|\"markReady\"| Ready[\"ready<br/>Revisión · Vista previa\"]\n    Ready -->|\"reopenWorktree\"| Draft\n    Ready -->|\"mergeWorktree\"| Merging[\"merging<br/>Fusión OT por Unit\"]\n    Merging --> Merged[\"merged\"]\n    Draft -->|\"discardWorktree\"| Discarded[\"discarded\"]\n    Ready -->|\"discardWorktree\"| Discarded"} />
+- **Fusión OT por Unit, no atómica entre varias Units**: `mergeWorktree()` lee uno a uno los cambios del borrador de cada Unit respecto a su base en el trunk y ejecuta la fusión OT contra la última revision del trunk a través del Collaboration Service principal. La fusión multidocumento no es atómica entre Units, por lo que la aplicación debe leer y mostrar el `mergeResult` de cada Unit (`merged`, `unchanged`, `removed`, `conflict` o `failed`).
+- **Retorno a `ready` ante conflictos o fallos y reanudación incremental**: si alguna Unit devuelve `conflict` o `failed`, el Worktree regresa de `merging` a `ready`. Las Units ya fusionadas conservan su resultado terminal y se omiten automáticamente al volver a llamar a `mergeWorktree()`; la aplicación puede ofrecer reintentar, invocar `reopenWorktree()` para ajustar el borrador o descartarlo según el motivo del fallo.
+- **Vista previa de fusión de solo lectura durante la revisión**: en estado `ready`, se puede invocar `evaluateWorktreeUnitMerge()` sobre una Unit individual (`worktreeClient.evaluateUnitMerge()` en el frontend) para evaluar el efecto de la fusión. Esta evaluación no modifica ni el trunk ni el borrador, solo verifica el permiso `readUnitData` y devuelve uno de estos cinco estados:
+  - `not-behind`: el trunk no ha recibido nuevos envíos desde que se incorporó la Unit y puede fusionarse directamente;
+  - `preview`: el trunk tiene nuevos envíos que pueden fusionarse automáticamente mediante OT; devuelve una instantánea estática de vista previa ya fusionada (lista para renderizar en modo solo lectura en el frontend);
+  - `conflict`: existe un conflicto OT entre el borrador y el trunk actual que impide la fusión automática;
+  - `already-merged`: esa Unit ya completó su fusión en un intento parcial anterior;
+  - `not-applicable`: la Unit fue creada en el borrador o marcada como retirada, por lo que no requiere comparación con una base del trunk.
 
-- **Congelar y reabrir**: `markReady()` congela la revision actual del borrador de cada Unit; al entrar en `ready`, el borrador pasa a ser de solo lectura y cualquier envío de edición se rechaza. Tanto colaboradores humanos como Agents deben invocar primero `reopenWorktree()` para volver a `draft` antes de seguir editando. `merged` y `discarded` son estados terminales y no admiten nuevas ediciones ni fusiones.
-- **Vista previa de fusión de solo lectura**: en estado `ready`, `evaluateWorktreeUnitMerge()` obtiene una vista previa estática de la fusión o evaluación de conflictos (`preview`, `conflict`, `not-behind`, `already-merged`, `not-applicable`) sin modificar ni el trunk ni el borrador. Solo ejecuta el Middleware `readUnitData`, no concede permiso de fusión, y la fusión definitiva siempre toma como referencia el estado más reciente del trunk en el momento de ejecutarse.
-- **Marcar una Unit como retirada**: en estado `draft`, `setUnitRemoved({ worktreeID, unitID, removed: true })` marca esa Unit para que no publique el contenido del borrador al fusionar (el resultado se registra como `removed`). Esto no elimina la Unit existente en el trunk; el borrado en directorios o el envío a la papelera corresponden a la aplicación tras observar el resultado terminal.
+  La fusión definitiva siempre toma como referencia el estado más reciente del trunk en el momento de ejecutar `mergeWorktree()`.
+
+## Arquitectura y límites [#architecture]
+
+Worktree y el núcleo colaborativo se ejecutan en el mismo proceso de servidor: comparten Node Transport y el almacén de Session Tickets (así como `pubSub` en despliegues multinodo), y mantienen Endpoint, Service y capa de persistencia independientes:
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navegador / Agent<br/>Trunk · Revisión borrador\"]\n\n    subgraph Server[\"Servidor de aplicación (mismo proceso)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Autenticación · Rutas\"]\n\n        subgraph Endpoints[\"Capa Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Capa Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"Colaboración trunk\"| CE\n        Transport -->|\"Borradores · Gestión\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"Leer base · Fusión OT\"| CS\n    end\n\n    subgraph Storage[\"Capa de persistencia\"]\n        CDB[(\"Core Adapter<br/>Documentos y changesets trunk\")]\n        WDB[(\"Worktree Adapter<br/>Changesets y estado borrador\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+
+1. **Persistencia aislada, tickets de sesión y cuota de licencia compartidos**: Worktree guarda de forma independiente por `(worktreeID, unitID)` las instantáneas, changesets y estado del borrador; Worktree Endpoint debe compartir el mismo `ticketStore` que el Collaboration Endpoint del trunk (y también `pubSub` en despliegues multinodo), y la colaboración en borrador comparte la misma cuota de conexiones de edición de la licencia que el trunk.
+2. **La fusión sigue pasando por los límites de permisos del trunk**: al escribir en el trunk, `mergeWorktree()` reutiliza el flujo de envío del `UniverCollabService` principal y ejecuta sus Middleware (`submitChangeset` / `commitChangeset` para Units existentes en el trunk y `createUnit` para Units nuevas creadas en el borrador).
+3. **Integración con el lado del AI Agent**: para conocer cómo un AI Agent ejecuta ediciones, comprobaciones estructurales y verificaciones visuales dentro del borrador mediante Headless Runtime, consulta [Worktree: edición con Agent y revisión humana](/ai/worktree).
 
 ## Pasos de integración [#integration]
 
@@ -155,7 +174,7 @@ worktreeService.use("mergeWorktree", async (context, next) => {
 
 ### 3. Integración en el navegador [#web-worktree]
 
-Instala `@univerjs-pro/collaboration-worktree-client`, utiliza `WorktreeClient` para invocar las API del ciclo de vida y, al abrir un borrador, sobrescribe las direcciones colaborativas de `UniverCollaborationClientPlugin` con `createWorktreeCollaborationConfig()`:
+Instala `@univerjs-pro/collaboration-worktree-client`. La integración en frontend consta de dos partes: usar `createWorktreeCollaborationConfig()` para conectar el editor existente al canal del borrador, y usar `WorktreeClient` para controlar las operaciones del ciclo de vida como creación, congelación, vista previa y fusión:
 
 ```bash
 pnpm add @univerjs-pro/collaboration-worktree-client
@@ -170,13 +189,20 @@ import {
 
 const worktreeClient = new WorktreeClient({ origin: location.origin });
 
-// worktreeID es el identificador del Worktree a abrir; las 4 direcciones generadas sustituyen a las predeterminadas del núcleo colaborativo
+// worktreeID y unitID son los identificadores del borrador y del documento de destino pasados por la aplicación
+// 1. Crea el Worktree e incorpora una Unit existente del trunk (si ya existe, llama directamente a getWorktree)
+await worktreeClient.createWorktree({
+  worktreeID,
+  units: [unitID],
+});
+
+// 2. Genera las direcciones colaborativas del borrador, sobrescribiendo las 4 URL predeterminadas del núcleo
 const draftConfig = createWorktreeCollaborationConfig({
   origin: location.origin,
   worktreeID,
 });
 
-// Sobrescribe las URL del núcleo colaborativo con draftConfig dentro de createUniver({ plugins: [...] })
+// Conecta la vista de borrador dentro de createUniver({ plugins: [...] })
 plugins: [
   // ...plugins existentes
   [
@@ -188,10 +214,33 @@ plugins: [
   ],
 ]
 
-// La interfaz de negocio dispara la revisión y la fusión
+// 3. Avanza el ciclo de vida desde la interfaz de revisión
 await worktreeClient.markReady(worktreeID);
-await worktreeClient.mergeWorktree(worktreeID);
+const evaluation = await worktreeClient.evaluateUnitMerge(worktreeID, unitID);
+const result = await worktreeClient.mergeWorktree(worktreeID);
+// Muestra el resultado de fusión o avisos de conflicto según el mergeResult de cada Unit en result.units
 ```
 
 - **Alternar entre vista trunk y vista borrador**: usa las direcciones del núcleo colaborativo al consultar el trunk y expande `draftConfig` al entrar en revisión de borrador (sobrescribe `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl` y `wsSessionTicketUrl`). Cuando el Worktree pasa a `merged` o `discarded`, el canal del borrador se cierra y la interfaz debe volver a la vista del trunk.
-- **Flujo con AI Agent y ejemplo completo**: para el flujo completo de edición iterativa por un Agent en borrador con revisión y fusión humana desde la web, consulta [Worktree: edición con Agent y revisión humana](/ai/worktree); consulta la gestión de transiciones de estado y cambio de vistas en el navegador en [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts).
+- **Vista previa estática de fusión y eventos de estado en tiempo real (opcional)**:
+  - Cuando `evaluation.status === "preview"`, puedes pasar `evaluation.preview` a `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` y entregarlo a un `UniverCollaborationClientPlugin` de solo lectura para renderizar la instantánea estática fusionada (sin abrir conexión WebSocket ni realizar solicitudes adicionales de instantáneas).
+  - Si necesitas reaccionar a cambios de estado producidos por un Agent u otros revisores, utiliza `WorktreeEventClient` para suscribirte a `/events` y actualizar el estado y los botones de acción en el callback `onChange(worktree => ...)` (consulta la API completa en el README del paquete npm `@univerjs-pro/collaboration-worktree-client`).
+- **Ejemplo completo**: consulta la gestión de transiciones de estado y el cambio de vistas en el navegador en [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts).
+
+## Rutas y Middleware [#middleware]
+
+Todas las rutas de Worktree se montan bajo `/universer-api/worktrees/:worktreeID`, cubriendo operaciones de gestión del ciclo de vida, lectura/escritura colaborativa de borradores y canales en tiempo real. Cada Action de `UniverCollabWorktreeService` y `UniverCollabWorktreeEndpoint` mantiene su propia cadena independiente de Middleware (si no se registra Middleware, la operación se ejecuta directamente; para rechazar una solicitud, lanza `CollabError("PERMISSION_DENIED", ...)`):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+
+| Punto de entrada y capa | Middleware Action | Rutas cubiertas y políticas clave |
+| --- | --- | --- |
+| `UniverCollabWorktreeService`<br />Ciclo de vida y gestión | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | Rutas de gestión bajo `/universer-api/worktrees` y `:worktreeID`; controlan visibilidad del Worktree, cuotas de creación, alta o retirada de Units, transiciones de revisión (`ready` / `reopen` / `discard`) y permisos de fusión |
+| `UniverCollabWorktreeService`<br />Colaboración en borrador | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...` y `:worktreeID/units/:unitID/merge-preview`; controlan lectura del borrador (incluida la vista previa de fusión), edición y metadata del borrador; `applyChangeset` y `commitChangeset` se reejecutan ante reintentos por concurrencia y deben ser idempotentes |
+| `UniverCollabWorktreeEndpoint`<br />Canal en tiempo real | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | Conexiones WebSocket `:worktreeID/comb/connect` y `:worktreeID/events`; controlan conexión al borrador, perfil visible de miembros, admisión a salas de borrador y validación de cursores colaborativos |
+
+</div>
+
+Cuando se persisten cambios de ciclo de vida, envíos en borrador o resultados de fusión, se emiten Events de Service como `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded` y `changesetCommitted`, útiles para notificaciones de revisión o registros de auditoría (consulta la lista completa de eventos y campos de Context en los README de los paquetes npm `@univerjs-pro/collaboration-worktree-service` y `@univerjs-pro/collaboration-worktree-endpoint`).
+
+[^document-worktree]: Aquí, Worktree se refiere a un espacio colaborativo aislado de borradores para contenido documental, no a un worktree de Git ni a una copia de directorio de código fuente.

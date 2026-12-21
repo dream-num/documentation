@@ -1,55 +1,74 @@
 ---
 icon: GitBranch
 title: Worktree 草稿與合併
-description: 了解 Worktree 的草稿隔離架構、狀態流轉與 Middleware 邊界，完成前後端對接。
+description: 了解 Worktree 的草稿模型、審閱合併流程、架構邊界與接入方式。
 ---
 
-Worktree 模組為已接入[核心協同](/server/collaboration/quick-start)的應用提供隔離的協同草稿空間：可將一個或多個 Unit 拉入草稿，讓協作者或 AI Agent 在不影響主幹（trunk）的前提下多輪編輯並凍結審閱，經確認後再以 OT 方式合入主幹。
+Worktree[^document-worktree] 為已接入[核心協同](/server/collaboration/quick-start)的應用提供**隔離的多文件草稿與審閱空間**：既適用於人工提案審閱，更面向 AI Agent 協作場景——Agent 可在隔離草稿中針對一個或多個文件（Unit）多輪編輯與自檢，完成後凍結並提交審閱，由人類在 Web 中對比預覽，再決定合入主幹（trunk）、打回重做或直接丟棄。
 
-<Callout title="可執行範例">
-  在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) 儲存庫根目錄執行 `pnpm example:worktree` 可本機體驗（原始碼見 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/server/main.ts) 與 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)）。  
-  已了解原理可直接跳至[接入步驟](#integration)或[設定權限 Middleware](#authorization)。
+<Callout title="快速路徑">
+
+- **可執行範例**：在 [examples/worktree](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) 執行 `pnpm example:worktree`，本機體驗草稿編輯、審閱與合入主幹。
+- **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視伺服器端組裝、權限設定與瀏覽器端對接。
+
 </Callout>
 
-## 架構與邊界 [#architecture]
+## 工作原理 [#concepts]
 
-Worktree 與核心協同執行在同一服務端程序中：共用 Node Transport、Session Ticket 儲存（及多節點 `pubSub`），各自維護獨立的 Endpoint、Service 與持久化層，並在合入時透過核心 Collaboration Service 將草稿變更以 OT 方式寫入主幹。
+### 核心審閱流程 [#lifecycle]
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器 / Agent<br/>主幹 · 草稿審閱\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"主幹協同\"| CE\n        Transport -->|\"草稿協同 · 管理\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"讀取基線 · OT 合入\"| CS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>主幹文件與變更集\")]\n        WDB[(\"Worktree Adapter<br/>草稿變更集與狀態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+一次完整的審閱發布包含「草稿作業 → 凍結審閱 → 審閱決策」三個階段。Agent 的全部中間改動都在草稿內完成，只有經人類確認合入後才會寫入主幹：
 
-1. **隔離草稿空間，共用工作階段票證與授權配額**：Worktree 按 `(worktreeID, unitID)` 隔離保存草稿快照、變更集與 revision，並在 `/universer-api/worktrees/:worktreeID` 下提供獨立的協同通道、即時房間與 `/events` 狀態推送。Worktree Endpoint 須與主幹 Collaboration Endpoint 共用同一個 `ticketStore`（多節點部署同時共用 `pubSub`），且草稿協同與主幹共享同一份 License 的編輯連線配額。
-2. **逐 Unit OT 合入，跨 Unit 非原子**：`mergeWorktree()` 讀取每個 Unit 相對於主幹基線的草稿變更，透過核心 Collaboration Service 逐個執行 OT 並合入主幹。合入時仍會經過核心 Service 的 Middleware（已有主幹 Unit 經過 `submitChangeset` / `commitChangeset`，草稿新建 Unit 經過 `createUnit`）。多 Unit 合入跨 Unit 不具備原子性，應用需逐個檢查並展示各 Unit 的 `mergeResult`。
-3. **與 AI Agent 和人工審閱共用同一草稿協定**：草稿側重用與主幹一致的協同協定，Agent 透過 Headless Runtime、人類審閱者透過瀏覽器編輯器可先後或共同操作同一份草稿（完整 Agent 流程見 [Worktree：AI Agent 編輯與人類審閱](/ai/worktree)）。
+<Mermaid chart={"sequenceDiagram\n  actor Human as 人類審閱者\n  participant Agent as AI Agent\n  participant Draft as Worktree 草稿\n  participant Trunk as 主幹文件\n\n  Human->>Agent: 下達文件修改任務\n  Agent->>Draft: createWorktree（引入目標文件）\n  Trunk-->>Draft: 記錄主幹基線（進入 draft）\n  loop 多輪修改與自檢\n    Agent->>Draft: 編輯草稿並提交（主幹不受影響）\n  end\n  Agent->>Draft: markReady（凍結版本，進入 ready）\n  Draft-->>Human: 通知待審閱（唯讀）\n  Human->>Draft: 在 Web 審閱並檢視合入預覽\n  alt 確認合入\n    Human->>Draft: mergeWorktree\n    Draft->>Trunk: 逐個 OT 合入主幹（merged）\n  else 打回重做\n    Human->>Draft: reopenWorktree（回到 draft）\n    Human-->>Agent: 回饋意見，繼續在草稿中修改\n  else 放棄草稿\n    Human->>Draft: discardWorktree（discarded，主幹不變）\n  end"} />
 
-## 路由與 Middleware [#middleware]
+- **草稿作業（`draft`）**：Agent 的每次修改只推進草稿自身版本，不干擾線上主幹；人類也可以同時開啟草稿檢視或參與協作，編輯中途也可呼叫 `discardWorktree()` 放棄草稿。
+- **凍結審閱（`ready`）**：Agent 完成自檢後呼叫 `markReady()`，凍結各 Unit 目前的草稿版本並切為唯讀態，拒絕後續寫入，確保人類審閱的是穩定結果。若需返工，須先呼叫 `reopenWorktree()` 回到 `draft`。
+- **審閱決策與終態**：人類確認合入（`mergeWorktree()`）後，系統進入 `merging` 狀態逐個合入主幹，全部完成後進入終態 `merged`（若遇到衝突或失敗則退回 `ready`，見下文）。進入 `merged` 或 `discarded` 後草稿通道關閉，介面應切回主幹檢視。
 
-Worktree 路由統一掛載在 `/universer-api/worktrees/:worktreeID` 下，涵蓋管理操作、草稿協同讀寫與即時通道；`UniverCollabWorktreeService` 與 `UniverCollabWorktreeEndpoint` 的每個 Action 各自維護獨立的 Middleware 鏈（未註冊 Middleware 時直接執行，拒絕請求時拋出 `CollabError("PERMISSION_DENIED", ...)`）：
+### 主幹與草稿的關係
 
-<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+一個 Worktree 可同時承載一個或多個 Unit；Agent 在草稿中作業期間，其他使用者仍可照常編輯主幹。草稿中的每個 Unit 支援三種形態：
 
-| 入口與層級 | Middleware Action | 覆蓋的路由與策略要點 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-52 [&_td:last-child]:min-w-56">
+
+| Unit 形態 | 草稿中的行為 | 合入主幹時的結果 |
 | --- | --- | --- |
-| `UniverCollabWorktreeService`<br />生命週期與管理 | `readWorktreeData`、`createWorktree`、`addWorktreeUnit`、`createWorktreeUnit`、`setWorktreeUnitRemoved`、`markWorktreeReady`、`reopenWorktree`、`discardWorktree`、`mergeWorktree` | `/universer-api/worktrees` 及 `:worktreeID` 下的管理路由；控制 Worktree 可見性、建立配額、引入或移除 Unit、審閱流轉（`ready` / `reopen` / `discard`）與正式合入權限 |
-| `UniverCollabWorktreeService`<br />草稿協同 | `readUnitData`、`submitChangeset`、`applyChangeset`、`commitChangeset` | `:worktreeID/snapshot/...`、`:worktreeID/comb/...` 與 `:worktreeID/units/:unitID/merge-preview`；控制草稿讀取（含合入預覽）、草稿編輯與草稿 metadata；`applyChangeset` 與 `commitChangeset` 在並行重試時會重複執行，須保持冪等 |
-| `UniverCollabWorktreeEndpoint`<br />即時通道 | `connect`、`joinUnit`、`receivePresence`、`sendPresence` | `:worktreeID/comb/connect` 與 `:worktreeID/events` WebSocket 連線；控制草稿建連、成員展示資訊、草稿房間准入與協作游標校驗 |
+| **引入主幹文件** | 建立時傳入 `units` 或呼叫 `addUnit()` 引入；記錄主幹基線版本，草稿修改獨立推進（`source: "trunk"`） | 將基線之後的草稿變更透過 OT 合入主幹最新 revision；無改動則記為 `unchanged` |
+| **草稿內新建** | 透過 `createUnitFromData()` / `createUnitFromSnapshot()` 建立；僅草稿內可見（`source: "worktree"`） | 在主幹中建立為 revision `1` 的新文件（不複製草稿中間歷史） |
+| **標記移除** | 在 `draft` 狀態下透過 `setUnitRemoved()` 標記（可撤銷）；保留草稿歷史並停止接收新寫入 | 不發布該文件的草稿內容，結果記為 `removed`；主幹已有文件保持不變，目錄刪除或資源回收桶策略由應用處理 |
 
 </div>
 
-生命週期變化、草稿提交與合入結果落庫後會觸發 `worktreeCreated`、`worktreeStatusChanged`、`worktreeUnitMergeResultRecorded`、`changesetCommitted` 等 Service Event，適合用於審閱通知或稽核日誌（完整事件與 Context 欄位見 `@univerjs-pro/collaboration-worktree-service` 與 `@univerjs-pro/collaboration-worktree-endpoint` 的 npm 套件 README）。
+### 主幹並行修改時的合入與預覽
 
-## 狀態流轉與合入機制 [#lifecycle]
+Agent 改稿期間，主幹可能已被其他使用者更新。合入時 Worktree 不會直接覆蓋主幹，而是按以下機制完成預覽與合併：
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Create[\"createWorktree\"] --> Draft[\"draft<br/>草稿協同編輯\"]\n    Draft -->|\"markReady\"| Ready[\"ready<br/>凍結審閱 · 合入預覽\"]\n    Ready -->|\"reopenWorktree\"| Draft\n    Ready -->|\"mergeWorktree\"| Merging[\"merging<br/>逐 Unit OT 合入主幹\"]\n    Merging --> Merged[\"merged\"]\n    Draft -->|\"discardWorktree\"| Discarded[\"discarded\"]\n    Ready -->|\"discardWorktree\"| Discarded"} />
+- **逐 Unit OT 合入，跨 Unit 非原子**：`mergeWorktree()` 逐個讀取每個 Unit 相對主幹基線的草稿變更，透過核心 Collaboration Service 對主幹最新 revision 執行 OT 合併。多文件合入不具備跨 Unit 原子性，應用需逐個讀取並展示各 Unit 的 `mergeResult`（`merged`、`unchanged`、`removed`、`conflict` 或 `failed`）。
+- **衝突或失敗退回 `ready`、支援斷點續合**：若任一 Unit 合入結果為 `conflict` 或 `failed`，Worktree 會從 `merging` 退回 `ready`。已完成合入的 Unit 會保留其終態結果，再次呼叫 `mergeWorktree()` 時自動跳過；應用可根據失敗原因提示重試、`reopenWorktree()` 調整草稿或放棄。
+- **審閱階段提前做唯讀合入預覽**：在 `ready` 狀態下，可對單個 Unit 呼叫 `evaluateWorktreeUnitMerge()`（前端為 `worktreeClient.evaluateUnitMerge()`）評估合入效果。評估不修改主幹或草稿狀態，只校驗 `readUnitData` 權限，回傳以下五種狀態之一：
+  - `not-behind`：主幹自引入以來沒有新提交，可直接合入；
+  - `preview`：主幹已有新提交且可透過 OT 自動合併，回傳合併後的靜態預覽快照（可傳給前端唯讀渲染）；
+  - `conflict`：草稿與目前主幹存在 OT 衝突，無法自動合入；
+  - `already-merged`：該 Unit 已在上一輪部分合入中完成；
+  - `not-applicable`：該 Unit 屬於草稿新建或已標記移除，無需與主幹基線對比。
 
-- **凍結與重新開啟**：`markReady()` 會凍結各 Unit 目前的草稿 revision，進入 `ready` 後草稿變為唯讀，所有編輯提交都會被拒絕；無論協作者還是 Agent，如需繼續修改都必須先呼叫 `reopenWorktree()` 回到 `draft`。`merged` 與 `discarded` 為終態，不可再次編輯或合入。
-- **唯讀合入預覽**：在 `ready` 狀態下呼叫 `evaluateWorktreeUnitMerge()` 可取得靜態合入預覽或衝突評估（回傳 `preview`、`conflict`、`not-behind`、`already-merged`、`not-applicable`），不會修改主幹或草稿狀態；它只觸發 `readUnitData` Middleware，不授予正式合入權限，正式合入仍以執行時的最新主幹為準。
-- **標記 Unit 移除**：在 `draft` 狀態下呼叫 `setUnitRemoved({ worktreeID, unitID, removed: true })` 會標記該 Unit 在合入時不發布草稿內容（合入結果記為 `removed`）；它不會刪除主幹中的已有 Unit，目錄刪除與資源回收桶策略由業務應用在觀測到終態結果後自行處理。
+  正式合入仍以執行 `mergeWorktree()` 時的最新主幹狀態為準。
+
+## 架構與邊界 [#architecture]
+
+Worktree 與核心協同執行在同一伺服器端程序中，共用 Node Transport、Session Ticket 儲存（及多節點 `pubSub`），各自維護獨立的 Endpoint、Service 與持久化層：
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器 / Agent<br/>主幹 · 草稿審閱\"]\n\n    subgraph Server[\"業務伺服器端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"主幹協同\"| CE\n        Transport -->|\"草稿協同 · 管理\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"讀取基線 · OT 合入\"| CS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>主幹文件與變更集\")]\n        WDB[(\"Worktree Adapter<br/>草稿變更集與狀態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+
+1. **隔離持久化，共用工作階段票證與授權配額**：Worktree 按 `(worktreeID, unitID)` 獨立保存草稿快照、變更集與狀態；Worktree Endpoint 須與主幹 Collaboration Endpoint 共用同一個 `ticketStore`（多節點部署同時共用 `pubSub`），且草稿協同與主幹共享同一份 License 的編輯連線配額。
+2. **合入繼續經過主幹權限邊界**：`mergeWorktree()` 寫入主幹時重用核心 `UniverCollabService` 的提交流程，仍會執行核心 Service 的 Middleware（已有主幹 Unit 經過 `submitChangeset` / `commitChangeset`，草稿新建 Unit 經過 `createUnit`）。
+3. **與 AI Agent 側銜接**：如需了解 AI Agent 如何透過 Headless Runtime 在草稿中執行編輯、結構化檢查與視覺檢查，見 [Worktree：Agent 編輯與人類審閱](/ai/worktree)。
 
 ## 接入步驟 [#integration]
 
-### 1. 服務端組裝
+### 1. 伺服器端組裝
 
-安裝 Worktree 服務端套件與持久化 Adapter（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
+安裝 Worktree 伺服器端套件與持久化 Adapter（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
 
 ```bash
 pnpm add \
@@ -155,7 +174,7 @@ worktreeService.use("mergeWorktree", async (context, next) => {
 
 ### 3. 對接瀏覽器端 [#web-worktree]
 
-安裝 `@univerjs-pro/collaboration-worktree-client`，用 `WorktreeClient` 呼叫生命週期介面，並在開啟草稿時用 `createWorktreeCollaborationConfig()` 覆寫 `UniverCollaborationClientPlugin` 的協同位址：
+安裝 `@univerjs-pro/collaboration-worktree-client`。前端對接包含兩部分：用 `createWorktreeCollaborationConfig()` 讓現有編輯器連入草稿通道，用 `WorktreeClient` 驅動建立、凍結、預覽與合入等生命週期操作：
 
 ```bash
 pnpm add @univerjs-pro/collaboration-worktree-client
@@ -170,13 +189,20 @@ import {
 
 const worktreeClient = new WorktreeClient({ origin: location.origin });
 
-// worktreeID 為目前要開啟的 Worktree 識別碼；產生的 4 個位址替換核心協同的預設位址
+// worktreeID、unitID 為業務傳入的草稿與目標文件識別碼
+// 1. 建立 Worktree 並拉入已有主幹 Unit（若已存在則可直接 getWorktree）
+await worktreeClient.createWorktree({
+  worktreeID,
+  units: [unitID],
+});
+
+// 2. 產生草稿協同位址，覆寫核心協同的 4 個預設 URL
 const draftConfig = createWorktreeCollaborationConfig({
   origin: location.origin,
   worktreeID,
 });
 
-// 在 createUniver({ plugins: [...] }) 中用 draftConfig 覆寫核心協同 URL
+// 在 createUniver({ plugins: [...] }) 中接入草稿檢視
 plugins: [
   // ...已有外掛
   [
@@ -188,10 +214,33 @@ plugins: [
   ],
 ]
 
-// 業務介面觸發審閱與合入
+// 3. 在審閱介面推進生命週期
 await worktreeClient.markReady(worktreeID);
-await worktreeClient.mergeWorktree(worktreeID);
+const evaluation = await worktreeClient.evaluateUnitMerge(worktreeID, unitID);
+const result = await worktreeClient.mergeWorktree(worktreeID);
+// 按 result.units 中各 Unit 的 mergeResult 展示合入結果或衝突提示
 ```
 
 - **主幹與草稿檢視切換**：檢視主幹時傳入核心協同位址，進入草稿審閱時展開 `draftConfig`（覆寫 `snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl` 與 `wsSessionTicketUrl`）；Worktree 進入 `merged` 或 `discarded` 後草稿通道關閉，介面應切回主幹檢視。
-- **AI Agent 流程與完整範例**：讓 Agent 在草稿中多輪編輯並由人工透過 Web 審閱合併的完整流程見 [Worktree：AI Agent 編輯與人類審閱](/ai/worktree)，瀏覽器端狀態流轉與檢視切換參考 [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)。
+- **靜態合入預覽與即時狀態推送（可選）**：
+  - 當 `evaluation.status === "preview"` 時，可將 `evaluation.preview` 傳入 `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`，交給一個唯讀 `UniverCollaborationClientPlugin` 渲染合併後的靜態快照（不建立 WebSocket 連線，也不傳送額外快照請求）。
+  - 需要回應 Agent 或其他審閱者的狀態變更時，可用 `WorktreeEventClient` 訂閱 `/events` 推送，在 `onChange(worktree => ...)` 回呼中同步重新整理狀態與操作按鈕（完整 API 見 `@univerjs-pro/collaboration-worktree-client` 的 npm 套件 README）。
+- **完整範例**：瀏覽器端狀態流轉與檢視切換參考 [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)。
+
+## 路由與 Middleware [#middleware]
+
+Worktree 路由統一掛載在 `/universer-api/worktrees/:worktreeID` 下，涵蓋生命週期管理、草稿協同讀寫與即時通道；`UniverCollabWorktreeService` 與 `UniverCollabWorktreeEndpoint` 的每個 Action 各自維護獨立的 Middleware 鏈（未註冊 Middleware 時直接執行，拒絕請求時拋出 `CollabError("PERMISSION_DENIED", ...)`）：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+
+| 入口與層級 | Middleware Action | 覆蓋的路由與策略要點 |
+| --- | --- | --- |
+| `UniverCollabWorktreeService`<br />生命週期與管理 | `readWorktreeData`、`createWorktree`、`addWorktreeUnit`、`createWorktreeUnit`、`setWorktreeUnitRemoved`、`markWorktreeReady`、`reopenWorktree`、`discardWorktree`、`mergeWorktree` | `/universer-api/worktrees` 及 `:worktreeID` 下的管理路由；控制 Worktree 可見性、建立配額、引入或移除 Unit、審閱流轉（`ready` / `reopen` / `discard`）與正式合入權限 |
+| `UniverCollabWorktreeService`<br />草稿協同 | `readUnitData`、`submitChangeset`、`applyChangeset`、`commitChangeset` | `:worktreeID/snapshot/...`、`:worktreeID/comb/...` 與 `:worktreeID/units/:unitID/merge-preview`；控制草稿讀取（含合入預覽）、草稿編輯與草稿 metadata；`applyChangeset` 與 `commitChangeset` 在並行重試時會重複執行，須保持冪等 |
+| `UniverCollabWorktreeEndpoint`<br />即時通道 | `connect`、`joinUnit`、`receivePresence`、`sendPresence` | `:worktreeID/comb/connect` 與 `:worktreeID/events` WebSocket 連線；控制草稿建連、成員展示資訊、草稿房間准入與協作游標校驗 |
+
+</div>
+
+生命週期變化、草稿提交與合入結果落庫後會觸發 `worktreeCreated`、`worktreeStatusChanged`、`worktreeUnitMergeResultRecorded`、`changesetCommitted` 等 Service Event，適合用於審閱通知或稽核日誌（完整事件與 Context 欄位見 `@univerjs-pro/collaboration-worktree-service` 與 `@univerjs-pro/collaboration-worktree-endpoint` 的 npm 套件 README）。
+
+[^document-worktree]: 這裡的 Worktree 是文件內容的隔離協同草稿空間，不是 Git worktree 或原始碼目錄副本。

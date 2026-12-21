@@ -1,177 +1,152 @@
 ---
 icon: Database
 title: Database Adapters
-description: Understand the collaboration persistence contract and choose between Memory, SQLite, PostgreSQL, and custom Database Adapters.
+description: Understand the IDatabaseAdapter persistence contract and storage model, and choose official open-source implementations or connect your own database.
 ---
 
-A Database Adapter persists the core collaboration data that Collaboration Service manages. The Service owns the Unit, OT, and revision semantics, and the Adapter turns those semantics into atomic storage operations that are safe to retry. To connect a database that is not covered by the built-in Adapters, implement `IDatabaseAdapter` and satisfy its complete behavioral contract.
+`UniverCollabService` reads and writes core collaboration data through the open `IDatabaseAdapter` contract, decoupling Unit, OT, and revision semantics from the underlying storage. Your application retains full ownership of the underlying data: you can use the official **Apache-2.0** open-source implementations (source code and schemas in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)) or connect your own database against the same contract.
 
-Database Adapters are open source under Apache-2.0. The source code is available in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community), and the packages use the same names and versions as every other package.
+<Callout title="Quick paths">
 
-## Runnable example [#runnable-example]
+- **Runnable example**: Run `pnpm example:database-adapter` in [examples/database-adapter](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/database-adapter) to experience SQLite persistence and retention across restarts locally.
+- **Direct integration**: If you already understand the storage model, jump straight to [Official open-source implementations](#official-adapters) to choose and connect one, or see [Custom IDatabaseAdapter](#custom-adapter).
 
-Run `pnpm example:database-adapter` from the root of the [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/database-adapter) repository:
+</Callout>
 
-1. Open `http://127.0.0.1:3010/?unit=persistent-sheet`, edit a cell, and view the synced result in a second browser window.
-2. Stop the server, run the same command again, and reopen the URL; the edit is still preserved.
+## IDatabaseAdapter and storage model [#storage-model]
 
-The [example server](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/database-adapter/server/main.ts) stores data in `examples/database-adapter/.data/collaboration.sqlite`. If you prefer to read the persistence contract first, continue with the sections below.
+`UniverCollabService` interacts with persistence solely through `IDatabaseAdapter`. Whether you choose an official open-source implementation or a custom one, collaboration state is stored under the same data model:
 
-## What an adapter stores
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    subgraph Server[\"Server\"]\n        direction LR\n        Service[\"UniverCollabService<br/>Unit · OT · Revision\"]\n        Contract[\"IDatabaseAdapter<br/>Open storage contract\"]\n        Official[\"Official open-source (Apache-2.0)<br/>Memory / SQLite / PostgreSQL / PG + S3\"]\n        Custom[\"Custom implementation<br/>Implements IDatabaseAdapter\"]\n\n        Service --> Contract\n        Contract --> Official\n        Contract --> Custom\n    end\n\n    subgraph Storage[\"Application-hosted storage (except Memory)\"]\n        Data[(\"Core collaboration data<br/>Unit · Snapshot / Blocks · Changeset\")]\n    end\n\n    Official --> Data\n    Custom --> Data"} />
 
-The Adapter stores three kinds of data for each collaborative document (Unit).
+1. **Three core data types**:
+   - **Unit record**: Stores document ID, type, creator, creation time, current revision (`headRevision`), and application-maintained `UnitRecord.metadata` (such as document name or last editor).
+   - **Document snapshot (Snapshot)**: Stores the full content of a document at a specific revision. When reading a given revision, the Service replays changesets forward from the latest snapshot; for spreadsheets, cell data blocks (Sheet blocks) referenced by the snapshot are also stored by block.
+   - **Changeset**: Stores each submission sequentially in ascending revision order, preserving the idempotency identifiers `sid` and `reqId`[^submission-idempotency] as well as optional application-written `ChangesetRecord.metadata` (such as edit source or an associated business operation ID). See [Middleware and Events](/server/collaboration/middleware-and-events#persistent-metadata) for how to set `metadata`.
+2. **Deletion semantics**: Soft deletion preserves document data so editing can resume after recovery; after permanent deletion, data is no longer accessible and the original Unit ID remains reserved and cannot be reused.
+3. **Storage boundaries**: Users, roles, permissions, and business tables remain managed by your application. Extension modules such as History, Thread Comment, File, and Worktree each use independent Adapter interfaces that can share the same database with core collaboration or use separate databases; no cross-module transactions are provided by default.
 
-- **The Unit record** stores the document ID, type, creator, creation time, and current revision (`headRevision`). When the Adapter commits a change, it saves the changeset and updates the revision in the same operation. The application can use `UnitRecord.metadata` to store and maintain its own document fields, such as the document name (`name`), the last editor’s ID (`lastEditorID`), and the last modification time (`lastModifiedAt`).
-- **Snapshots** capture the document content at a particular revision. To read a specific revision, the Service can load the latest snapshot at or before that revision and replay the changes up to the requested revision. For spreadsheets, the Adapter also stores the data blocks referenced by the snapshot.
-- **Changesets** group the operations in each submission. The Adapter stores changesets in revision order and preserves the submission identifiers `sid` and `reqId` so the Service can recognize a client retry and avoid applying the same edit twice.[^submission-idempotency] The application can use `ChangesetRecord.metadata` to store its own information about a submission, such as the source of the edit (`source`) or a related business operation ID (`operationId`).
+## Official open-source implementations [#official-adapters]
 
-For details on setting metadata during creation and submission, see [Middleware and Events](/server/collaboration/middleware-and-events#persistent-metadata).
+Four official Apache-2.0 open-source implementations are maintained in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community), all verified against the same `IDatabaseAdapter` contract test suite, with package names and versions aligned with all other `@univerjs-pro/*` packages. Every implementation is injected via `new UniverCollabService({ dbAdapter })` (consistent with the [Quick start](/server/collaboration/quick-start)); see each package README for full installation commands, configuration options, and table schemas:
 
-Soft deletion preserves this data so editing can resume after recovery. After permanent deletion, the document data is inaccessible and the document ID cannot be reused.
+<div className="[&_td:first-child]:whitespace-nowrap [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
-The application manages users, roles, and access permissions. History, Thread Comment, and Worktree each use a separate Adapter interface.
+| Adapter | Best fit | Multi-node sharing | Notes and limits |
+| --- | --- | --- | --- |
+| [Memory](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-memory) | Unit tests, temporary development, quick verification | No | Used in the [Quick start](/server/collaboration/quick-start); runs in-process and data is lost on exit |
+| [SQLite](#sqlite-adapter) | Local apps, dev/testing, small single-node setups | No | Single-file storage; backup and `journal_mode` managed by the application |
+| [PostgreSQL](#postgresql-adapter) | Multi-node deployments without object storage | Yes | All core data (including Sheet data blocks) stored in PostgreSQL |
+| [PostgreSQL + S3](#postgresql-s3-adapter) | Production multi-node, large workbooks (recommended) | Yes | Offloads Sheet data blocks to S3-compatible storage, reducing DB size and backup load |
+| [Custom implementation](#custom-adapter) | MySQL, proprietary storage, or single-transaction business writes | Depends on backend | Must implement and verify the complete `IDatabaseAdapter` contract |
 
-## Adapter read and write requirements
+</div>
 
-A custom `IDatabaseAdapter` must meet the following requirements for each operation.
+Below are the constructor differences across the three persistent implementations:
 
-| Operation | Requirement |
-| --- | --- |
-| Create a Unit | Save the Unit record (including its metadata), the initial snapshot, and its Sheet blocks atomically so they become readable together. |
-| Commit a changeset | Commit only if the Unit’s current revision matches the expected revision (CAS)[^revision-cas]. In one atomic write, save the changeset with its metadata, replace the Unit metadata in full, and increment the revision by one. On a mismatch, return the current revision without writing any data. |
-| Read changesets | Return the changesets in the requested range in ascending revision order, with no gaps. Preserve each changeset’s original `sid` and `reqId` so the Service can recognize duplicate submissions for the same Unit. |
-| Save a snapshot | When the snapshot becomes readable, every Sheet block it references must also be readable. |
-| Delete or recover Units | Apply the operation to the entire batch. If any item fails, leave the whole batch unchanged. |
+### SQLite Adapter [#sqlite-adapter]
 
-## Memory adapter
-
-[`@univerjs-pro/collaboration-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-memory) runs inside the Node.js process. It is suitable for:
-
-- unit and integration tests
-- temporary development environments
-- quick checks of custom Middleware or Client assembly
-
-```ts
-import { MemoryDatabaseAdapter } from "@univerjs-pro/collaboration-database-memory";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
-
-const database = new MemoryDatabaseAdapter();
-const service = new UniverCollabService({ dbAdapter: database });
-```
-
-The Memory Adapter follows the same revision, CAS, and idempotency contract as the persistent implementations. Its data exists only in the current Node.js process and is lost when that process exits.
-
-## SQLite adapter
-
-[`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-sqlite) stores data in a SQLite file. It is suitable for development, testing, local applications, and small-scale use.
+[`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-sqlite) persists core collaboration data to a single SQLite file. Ensure the parent directory exists before creation; file location, `journal_mode` settings such as WAL, and backup policies are managed by your application:
 
 ```ts
 import { mkdir } from "node:fs/promises";
-
 import { SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 
 await mkdir("./data", { recursive: true });
 
-const database = new SQLiteDatabaseAdapter({
+const dbAdapter = new SQLiteDatabaseAdapter({
   filename: "./data/collaboration.sqlite",
   busyTimeoutMs: 5_000,
 });
-const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-It initializes the schema when the database is empty and only verifies the schema when it already exists. The file location, the backup method, and any other SQLite settings are decided by the application.
+### PostgreSQL Adapter [#postgresql-adapter]
 
-## PostgreSQL adapter
-
-[`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres) stores all core collaboration data in PostgreSQL, including the cell data blocks referenced by Sheet snapshots. Multiple collaboration nodes can share the same database.
+[`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres) stores all core collaboration data (including Sheet cell data blocks) in PostgreSQL's `collaboration` schema and supports multi-node sharing. When S3-compatible object storage is available, prefer the [PostgreSQL + S3 Adapter](#postgresql-s3-adapter) below:
 
 ```ts
 import { PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const database = await PostgresDatabaseAdapter.create({ pool });
-const service = new UniverCollabService({ dbAdapter: database });
+const dbAdapter = await PostgresDatabaseAdapter.create({ pool });
 ```
 
-The application owns the pool and closes it after disposing the Service. `create()` initializes the `collaboration` schema in an empty database and only verifies an existing schema.
+### PostgreSQL + S3 Adapter [#postgresql-s3-adapter]
 
-If S3-compatible object storage is available, we recommend the [PostgreSQL + S3 Adapter](#postgresql-s3-adapter) to keep the database and its backups smaller.
-
-## PostgreSQL + S3 adapter [#postgresql-s3-adapter]
-
-[`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres-s3) stores Sheet cell data blocks in an S3-compatible bucket. PostgreSQL holds the Units, changesets, snapshot records, and block references.
-
-Cell data makes up most of a large workbook’s snapshot. Storing these blocks in S3 keeps the PostgreSQL database and its backups smaller. As workbooks grow, block storage can scale independently of the database.
-
-Set `DATABASE_URL` to the database connection string, `S3_REGION` to the bucket’s region, and `S3_BUCKET` to the name of an existing bucket.
+[`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres-s3) stores Sheet cell data blocks—the largest portion of large workbooks—in S3-compatible object storage while keeping only Units, changesets, snapshot records, and block indexes in PostgreSQL, shrinking database and backup volume and letting cell storage scale independently:
 
 ```ts
 import { S3Client } from "@aws-sdk/client-s3";
 import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const client = new S3Client({ region: process.env.S3_REGION });
-const database = await PostgresS3DatabaseAdapter.create({
+const dbAdapter = await PostgresS3DatabaseAdapter.create({
   pool,
-  s3: { client, bucket: process.env.S3_BUCKET! },
+  s3: {
+    client,
+    bucket: process.env.S3_BUCKET!,
+    prefix: "collaboration/blocks",
+  },
 });
-const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-## Custom database adapters
+See the package README for `s3` concurrency options, bucket permissions (`PutObject` / `GetObject` / `DeleteObject` / `ListBucket`), and checksum settings for non-AWS S3-compatible services; its schema identifier is independent of the pure PostgreSQL Adapter.
 
-A custom Adapter is usually appropriate in the following cases:
+### Shutdown disposal and schema upgrades [#lifecycle-and-migration]
 
-- the application already uses MySQL or another business database
-- collaboration submissions must use database mechanisms that the application owns
-- operational or compliance requirements exceed the scope of the built-in Adapters
+- **Shutdown disposal order**: Your application owns the Adapter, connection pool, and S3 client it creates; dispose `UniverCollabService` first, then dispose underlying resources:
+  - Memory / SQLite: `await service.dispose()` → `await dbAdapter.dispose()`
+  - PostgreSQL / PostgreSQL + S3: `await service.dispose()` → `await pool.end()` (if using an S3 client, also call `client.destroy()`)
+- **Schema initialization and upgrades**: An empty database automatically initializes its schema when the Adapter is created, while an existing database verifies its schema version on startup. When an SDK upgrade introduces a schema change, startup reports a version mismatch—pause writes and back up the database first, then explicitly invoke the migration helper provided by the corresponding package (such as `migrateSQLiteCore` or `migratePostgresCore`; see each package README).
 
-Implement `IDatabaseAdapter` and inject it into the Service in the same way as a built-in Adapter:
+## How to store business data [#business-data]
+
+For business fields and tables outside core collaboration data, choose the approach that matches your consistency requirements:
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:min-w-44 [&_td:last-child]:min-w-56">
+
+| Business scenario | Recommended approach | Transaction and boundary notes |
+| --- | --- | --- |
+| Lightweight attributes attached to a document or submission (such as title, last editor, source, operation ID) | `UnitRecord.metadata` / `ChangesetRecord.metadata` | Persisted atomically in the same transaction as collaboration data; natively supported by official Adapters (see [Middleware and Events](/server/collaboration/middleware-and-events#persistent-metadata)) |
+| Writing to separate business tables (such as audit logs or search indexes) where eventual consistency is acceptable | Middleware or `changesetCommitted` Event | Runs outside the collaboration commit transaction; commit-stage Middleware may retry on revision contention, so writes must be idempotent; Events are best-effort in-process delivery, suitable for data that can be backfilled or rebuilt |
+| Must atomically write business tables in the same database transaction as the collaboration commit | [Custom `IDatabaseAdapter`](#custom-adapter) + `ctx.customData` | Pass fields such as a business operation ID in `customData` when calling Service, and let the custom Adapter update business tables inside the same transaction |
+
+</div>
+
+`customData` serves only as pass-through context for the current call so a custom Adapter can read extra parameters; fields that should be persisted directly alongside collaboration data belong in `metadata`.
+
+## Custom IDatabaseAdapter [#custom-adapter]
+
+When your application uses MySQL or another database of its own, needs business table writes inside the same collaboration transaction, or has specific operational/compliance requirements, implement the `IDatabaseAdapter` interface exported from `@univerjs-pro/collaboration-service` and inject it into `UniverCollabService` in the same way:
 
 ```ts
+import { UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+// ApplicationCollaborationDatabase is your application's IDatabaseAdapter implementation
 const database = new ApplicationCollaborationDatabase({ pool });
 const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-The Service does not depend on a specific database, but it cannot add transactions, CAS, or deduplication to a custom implementation. The Adapter must implement the complete contract using the capabilities that its database provides. The built-in implementations in the [community repository](https://github.com/dream-num/univer-collaboration-sdk-community) apply the same contract to different databases and serve as references.
+### Required read and write contract
 
-## How to store business data
+`UniverCollabService` delegates transactions, CAS, and atomicity to the Adapter; a custom implementation must leverage its underlying database to satisfy the following constraints:
 
-**Use `metadata` for information attached to a document or changeset.** The application can set these fields when it creates a document or submits a changeset, and the built-in Adapters save them together with the collaboration data. See [Middleware and Events](/server/collaboration/middleware-and-events#persistent-metadata).
+| Operation | Implementation requirement |
+| --- | --- |
+| Create a Unit | Atomically save the Unit record (including `metadata`), the initial snapshot, and its referenced Sheet data blocks so they become readable together. |
+| Commit a changeset | Commit only when the Unit's current revision matches the expected revision (CAS)[^revision-cas]. In a single atomic write, save the changeset and its `metadata`, replace the Unit `metadata` in full, and increment the revision by 1; on mismatch, return the current revision without writing data. |
+| Read changesets | Return contiguous changesets in the requested range in ascending revision order, preserving original `sid` and `reqId` so the Service can detect duplicate submissions within the same Unit. |
+| Save a snapshot | By the time a snapshot becomes readable, every Sheet data block it references must already be readable. |
+| Delete and recover | Deletion or recovery takes effect atomically across the entire batch of Units; if any item fails, the whole batch remains unchanged. |
 
-**Use Middleware or Events to write to separate business tables.** To audit an attempted operation, write to an audit table in Middleware. To update a business table after a successful commit, listen for `changesetCommitted`. By default, these writes run outside the collaboration transaction. A revision conflict can cause commit-stage Middleware to run again, so a retry must not create a duplicate record. Events are delivered within the process on a best-effort basis. Use them for data the application can backfill or rebuild.
+### Reference implementations and contract verification
 
-**Use a custom Database Adapter when the application needs its own database and schema, or when business and collaboration data must be written in one transaction.** When calling the Service, the application can pass context such as a business operation ID in `customData`. The Adapter can then read the fields it needs from `ctx.customData` and decide which tables to update. For example, `commitChangeset()` can use the operation ID to update the corresponding business record in the same transaction that saves the changeset.
+- **Reference implementations**: The four official Adapters in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) implement the same contract across different storage backends (`collaboration-database-memory` is the shortest and easiest to read for reference semantics).
+- **Contract test suite**: [`testkits/collaboration-database-testkit`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/testkits/collaboration-database-testkit) in the same repository provides the Vitest-based `databaseAdapterContract` suite (a private workspace package that you can run in a fork via workspace dependency or by importing its `src/` directly) to verify that a custom implementation satisfies the full read/write semantics.
 
-`customData` is scoped to the current call. Built-in Adapters do not persist its fields automatically, and they do not use them to write to business tables.
+[^submission-idempotency]: Idempotency allows retrying the same submission without applying its edits twice. Keep the original submission identifier unchanged on retry; sending the same payload with a new identifier is treated as a new submission.
 
-## Storage for extension modules
-
-Extension modules such as History, Thread Comment, Worktree, and File each define an independent Database Adapter interface. Their Adapters can share one database or use separate storage. A single custom implementation can also provide several Adapter interfaces and be injected into the corresponding Services.
-
-Because these Adapter interfaces are independent, the SDK does not provide cross-module transactions by default. Even when several modules share a database, the application owns the cross-module consistency strategy.
-
-## Choosing an adapter
-
-| Adapter         | Best fit                                                                    | Main constraint                                                                                                        |
-| --------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Memory          | Tests, examples, temporary development                                      | Data is lost when the process exits                                                                                    |
-| SQLite          | Development, testing, local applications, small-scale use                   | Single-file database with application-owned settings                                                                   |
-| PostgreSQL + S3 | PostgreSQL applications with object storage, especially for large workbooks | Manage both the database and bucket. Without S3-compatible storage, use the [PostgreSQL Adapter](#postgresql-adapter). |
-| Custom          | Existing databases or custom business-data integration                      | The application must implement and verify the complete contract                                                        |
-
-The application owns every injected Adapter. Dispose the Service before disposing the Adapter:
-
-```ts
-await service.dispose();
-await database.dispose();
-```
-
-[^submission-idempotency]: Idempotency lets the same submission be retried without applying its edits twice. Keep its submission identifier unchanged on retry; sending the same payload with a new identifier is a new submission.
-
-[^revision-cas]: *Compare-and-swap (CAS)* updates a value only if its current value still matches the expected one. Here, checking the head revision and writing the next state must be atomic, so two concurrent submissions cannot both claim the same revision.
+[^revision-cas]: *Compare-and-swap (CAS)* updates data only if its current value still equals the expected value. Here, checking the current revision and writing the next state must be atomic so concurrent submissions cannot claim the same revision.

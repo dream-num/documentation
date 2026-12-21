@@ -1,178 +1,152 @@
 ---
 icon: Database
 title: Database Adapter
-description: 理解协同持久化合同，并在 Memory、SQLite、PostgreSQL 与自定义 Database Adapter 之间选择。
+description: 了解 IDatabaseAdapter 持久化契约与存储模型，选用官方开源实现或对接自有数据库。
 ---
 
-Collaboration Service 的核心协同数据由 Database Adapter 负责持久化。Service 负责 Unit、OT 与 revision 语义，Adapter 将这些语义转换为原子且可安全重试的存储操作。如需接入内置 Adapter 之外的数据库，应实现 `IDatabaseAdapter`，并满足其完整的行为约束。
+`UniverCollabService` 通过开放的 `IDatabaseAdapter` 契约读写核心协同数据，将 Unit、OT 与 revision 语义与底层存储解耦。底层数据由应用自主掌控：你可以直接使用官方以 **Apache-2.0** 开源的实现（源码与表结构见 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)），也可以按同一契约对接自有数据库。
 
-Database Adapter 以 Apache-2.0 开源，源码位于 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)。其包名与版本和其他 package 保持一致。
+<Callout title="快速路径">
 
-## 可运行示例 [#runnable-example]
+- **可运行示例**：在 [examples/database-adapter](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/database-adapter) 运行 `pnpm example:database-adapter`，本地体验 SQLite 持久化与重启保留。
+- **直接接入**：已了解存储模型可直接跳至[官方开源实现](#official-adapters)选型与接入，或查看[自定义 IDatabaseAdapter](#custom-adapter)。
 
-在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/database-adapter) 仓库根目录运行 `pnpm example:database-adapter`：
+</Callout>
 
-1. 打开 `http://127.0.0.1:3010/?unit=persistent-sheet`，修改一个单元格，并在另一个浏览器窗口中查看同步结果。
-2. 停止服务后重新执行同一条命令并再次打开该地址，刚才的修改仍然保留。
+## IDatabaseAdapter 与存储模型 [#storage-model]
 
-[示例服务端](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/database-adapter/server/main.ts)将数据保存在 `examples/database-adapter/.data/collaboration.sqlite` 中。如果想先了解持久化契约，可以直接从下面的内容开始阅读。
+`UniverCollabService` 仅通过 `IDatabaseAdapter` 与持久化层交互；无论选用官方开源实现还是自定义实现，底层都按同一套数据模型保存协同状态：
 
-## Adapter 保存什么
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    subgraph Server[\"服务端\"]\n        direction LR\n        Service[\"UniverCollabService<br/>Unit · OT · Revision\"]\n        Contract[\"IDatabaseAdapter<br/>开放存储契约\"]\n        Official[\"官方开源实现（Apache-2.0）<br/>Memory / SQLite / PostgreSQL / PG + S3\"]\n        Custom[\"自定义实现<br/>实现 IDatabaseAdapter\"]\n\n        Service --> Contract\n        Contract --> Official\n        Contract --> Custom\n    end\n\n    subgraph Storage[\"应用托管的存储层（Memory 除外）\"]\n        Data[(\"核心协同数据<br/>Unit · Snapshot / 数据块 · Changeset\")]\n    end\n\n    Official --> Data\n    Custom --> Data"} />
 
-Adapter 为每个协作文档（Unit）保存三类数据：
+1. **三类核心数据**：
+   - **Unit 记录**：保存文档 ID、类型、创建者、创建时间、当前版本号（`headRevision`），以及应用维护的 `UnitRecord.metadata`（如文档名称、最近编辑者）。
+   - **文档快照（Snapshot）**：保存文档在某个版本的完整内容。读取指定版本时，Service 从最近一次快照向后重放变更集；对于电子表格，还会按块保存快照引用的单元格数据块（Sheet block）。
+   - **变更集（Changeset）**：按版本号连续递增保存每次提交，保留幂等标识 `sid` 和 `reqId`[^submission-idempotency]，以及应用可选写入的 `ChangesetRecord.metadata`（如编辑来源、关联的业务操作 ID）。设置 `metadata` 的方式见 [Middleware 与 Event](/server/collaboration/middleware-and-events#persistent-metadata)。
+2. **删除语义**：软删除保留文档数据，恢复后可继续编辑；永久删除后数据无法再访问，原 Unit ID 保持占用且不可复用。
+3. **存储边界**：用户、角色、权限与业务表始终由应用自行管理；History、Thread Comment、File 与 Worktree 等扩展模块各自使用独立的 Adapter 接口，可与核心协同共用同一数据库或独立分库，各模块间默认不提供跨模块事务。
 
-- **文档信息**记录文档 ID、类型、创建者、创建时间和当前版本号（`headRevision`）。Adapter 保存变更集（changeset）时会同时更新版本号。应用可以在 `UnitRecord.metadata` 中保存文档级的自定义信息，例如文档名称（`name`）、最近编辑者（`lastEditorID`）和最近修改时间（`lastModifiedAt`），这些字段由应用维护。
-- **文档快照**保存文档在某个版本的内容。读取指定版本时，服务可以先加载不晚于目标版本的最近一次快照，再重放快照之后到目标版本之间的修改。对于电子表格，Adapter 还会保存快照引用的数据块。
-- **changeset** 包含一次提交中的操作。Adapter 按版本顺序保存 changeset，并保留提交标识 `sid` 和 `reqId`，供服务在客户端重试时识别同一次提交，避免重复应用修改。[^submission-idempotency] 应用可以在 `ChangesetRecord.metadata` 中保存本次提交的自定义信息，例如编辑来源（`source`）或关联的业务操作 ID（`operationId`）。
+## 官方开源实现 [#official-adapters]
 
-创建和提交时设置 metadata 的方法，见 [Middleware 与 Event](/server/collaboration/middleware-and-events#persistent-metadata)。
+官方在 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 维护四套 Apache-2.0 开源实现，均通过同一套 `IDatabaseAdapter` 契约测试，包名与版本与其他 `@univerjs-pro/*` 包保持一致。所有实现统一通过 `new UniverCollabService({ dbAdapter })` 注入（与[快速开始](/server/collaboration/quick-start)一致）；完整安装命令、配置选项与表结构见各包 README：
 
-软删除会保留这些数据，恢复后可以继续编辑。永久删除后，文档数据无法再访问，原文档 ID 也不能复用。
+<div className="[&_td:first-child]:whitespace-nowrap [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
-用户、角色和访问权限由应用管理。版本历史（History）、评论（Thread Comment）和 Worktree 各自使用独立的 Adapter 接口。
+| Adapter | 适用场景 | 多节点共享 | 说明与限制 |
+| --- | --- | --- | --- |
+| [Memory](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-memory) | 单元测试、临时开发、快速验证 | 否 | 已在[快速开始](/server/collaboration/quick-start)中使用；进程内运行，退出后数据丢失 |
+| [SQLite](#sqlite-adapter) | 本地应用、开发测试、小规模单机 | 否 | 单文件存储，备份与 `journal_mode` 由应用管理 |
+| [PostgreSQL](#postgresql-adapter) | 无对象存储的多节点部署 | 是 | 全部核心数据（含 Sheet 数据块）存于 PostgreSQL |
+| [PostgreSQL + S3](#postgresql-s3-adapter) | 生产多节点、大型工作簿（推荐） | 是 | Sheet 数据块外置到 S3 兼容存储，减轻数据库体积与备份压力 |
+| [自定义实现](#custom-adapter) | MySQL、自有存储或业务同事务写入 | 取决于底层库 | 实现并验证完整 `IDatabaseAdapter` 契约 |
 
-## Adapter 的读写要求
+</div>
 
-自定义 `IDatabaseAdapter` 时，各项操作需要满足以下要求。
+以下展示三套持久化实现的构造差异：
 
-| 操作 | 实现要求 |
-| --- | --- |
-| 创建文档 | 原子保存 Unit 记录（含 metadata）、初始快照及其引用的 Sheet 数据块，使这些数据同时可读。 |
-| 提交 changeset | 仅当 Unit 当前版本号与预期一致时，Adapter 才能提交（CAS）[^revision-cas]。在同一次原子写入中保存 changeset 及其 metadata、完整替换 Unit metadata，并将版本号加 1。版本不匹配时，返回当前版本号，不写入数据。 |
-| 读取 changeset | 按版本号升序返回请求范围内的 changeset，版本号必须连续。每条 changeset 保留原始 `sid` 和 `reqId`，供 Service 在同一 Unit 内识别重复提交。 |
-| 保存快照 | 快照可读时，它引用的所有 Sheet 数据块也必须可读。 |
-| 删除与恢复 | 删除或恢复操作必须对整批 Unit 生效。任一项失败时，整批保持原状。 |
+### SQLite Adapter [#sqlite-adapter]
 
-## Memory Adapter
-
-[`@univerjs-pro/collaboration-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-memory) 在进程内运行，适用于以下场景：
-
-- 单元测试与集成测试
-- 临时开发环境
-- 快速验证自定义 Middleware 或 Client 组装
-
-```ts
-import { MemoryDatabaseAdapter } from "@univerjs-pro/collaboration-database-memory";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
-
-const database = new MemoryDatabaseAdapter();
-const service = new UniverCollabService({ dbAdapter: database });
-```
-
-Memory Adapter 与持久化实现遵守相同的 revision、CAS 与幂等合同，但其数据仅存在于当前 Node.js 进程中，进程退出后即丢失。
-
-## SQLite Adapter
-
-[`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-sqlite) 将数据存储到 SQLite 文件中，适用于开发、测试、本地应用与小规模使用。
+[`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-sqlite) 将核心协同数据持久化到单文件 SQLite。创建前需确保父目录已存在，文件位置、WAL 等 `journal_mode` 配置及备份策略由应用管理：
 
 ```ts
 import { mkdir } from "node:fs/promises";
-
 import { SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 
 await mkdir("./data", { recursive: true });
 
-const database = new SQLiteDatabaseAdapter({
+const dbAdapter = new SQLiteDatabaseAdapter({
   filename: "./data/collaboration.sqlite",
   busyTimeoutMs: 5_000,
 });
-const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-数据库为空时，它会初始化 schema；schema 已存在时，只做校验。数据库文件的位置、备份方式以及其他 SQLite 设置均由应用决定。
+### PostgreSQL Adapter [#postgresql-adapter]
 
-## PostgreSQL Adapter
-
-[`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres) 将全部核心协同数据保存在 PostgreSQL 中，包括 Sheet 快照引用的单元格数据块。多个协同节点可以共用同一个数据库。
+[`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres) 将全部核心协同数据（包括 Sheet 单元格数据块）保存在 PostgreSQL 的 `collaboration` schema 中，支持多节点共享。已有 S3 兼容对象存储时，优先选用下方的 [PostgreSQL + S3 Adapter](#postgresql-s3-adapter)：
 
 ```ts
 import { PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const database = await PostgresDatabaseAdapter.create({ pool });
-const service = new UniverCollabService({ dbAdapter: database });
+const dbAdapter = await PostgresDatabaseAdapter.create({ pool });
 ```
 
-连接池由应用持有，并在释放 Service 之后关闭。`create()` 会在空数据库中初始化 `collaboration` schema，schema 已存在时只做校验。
+### PostgreSQL + S3 Adapter [#postgresql-s3-adapter]
 
-如果有 S3 兼容对象存储，推荐使用 [PostgreSQL + S3 Adapter](#postgresql-s3-adapter) 来减小数据库和备份的体积。
-
-## PostgreSQL + S3 Adapter [#postgresql-s3-adapter]
-
-[`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres-s3) 将 Sheet 的单元格数据块存入 S3 兼容存储桶，Unit、changeset、快照记录和块引用仍保存在 PostgreSQL 中。
-
-大型工作簿的快照主要由单元格数据构成。把这些数据块放在 S3，可以减小 PostgreSQL 数据库及其备份的体积。工作簿增长时，数据块的存储容量也可以独立扩展。
-
-将 `DATABASE_URL`、`S3_REGION` 和 `S3_BUCKET` 分别设为数据库连接地址、存储桶所在区域和已有存储桶名称。
+[`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres-s3) 将大型工作簿中占比最高的 Sheet 单元格数据块存入 S3 兼容对象存储，PostgreSQL 仅保留 Unit、changeset、快照记录与块索引，降低数据库与备份体积，并让单元格存储容量独立扩展：
 
 ```ts
 import { S3Client } from "@aws-sdk/client-s3";
 import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const client = new S3Client({ region: process.env.S3_REGION });
-const database = await PostgresS3DatabaseAdapter.create({
+const dbAdapter = await PostgresS3DatabaseAdapter.create({
   pool,
-  s3: { client, bucket: process.env.S3_BUCKET! },
+  s3: {
+    client,
+    bucket: process.env.S3_BUCKET!,
+    prefix: "collaboration/blocks",
+  },
 });
-const service = new UniverCollabService({ dbAdapter: database });
 ```
 
+`s3` 并发选项、存储桶权限（`PutObject` / `GetObject` / `DeleteObject` / `ListBucket`）及非 AWS S3 兼容服务的校验和配置见该包 README；其 schema 标识与纯 PostgreSQL Adapter 相互独立。
 
-## 自定义 Database Adapter
+### 停机释放与 Schema 升级 [#lifecycle-and-migration]
 
-通常在以下情况下需要自定义 Adapter：
+- **停机释放顺序**：应用持有自己创建的 Adapter、连接池与 S3 客户端，停机时先释放 `UniverCollabService`，再释放底层资源：
+  - Memory / SQLite：`await service.dispose()` → `await dbAdapter.dispose()`
+  - PostgreSQL / PostgreSQL + S3：`await service.dispose()` → `await pool.end()`（如使用了 S3 客户端，再调用 `client.destroy()`）
+- **Schema 初始化与升级**：空库在创建 Adapter 时自动初始化 schema，已有库启动时校验 schema 版本。当 SDK 升级涉及 schema 变更时，启动会提示版本不匹配，需先停写并备份数据库，再显式调用对应包提供的迁移函数（如 `migrateSQLiteCore`、`migratePostgresCore`，详见各包 README）。
 
-- 应用已在使用 MySQL 或其他业务数据库
-- 协同提交必须使用应用自有的数据库机制
-- 运维或合规要求超出内置 Adapter 的覆盖范围
+## 如何保存业务数据 [#business-data]
 
-实现 `IDatabaseAdapter`，然后像内置 Adapter 一样将其注入 Service：
+协同数据之外的业务字段与业务表，按一致性要求选择对应方式：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:min-w-44 [&_td:last-child]:min-w-56">
+
+| 业务场景 | 推荐方式 | 事务与边界说明 |
+| --- | --- | --- |
+| 附着在文档或提交上的轻量属性（如标题、最近编辑者、来源、操作 ID） | `UnitRecord.metadata` / `ChangesetRecord.metadata` | 随协同数据在同一事务内原子保存，官方 Adapter 原生支持（见 [Middleware 与 Event](/server/collaboration/middleware-and-events#persistent-metadata)） |
+| 写入独立业务表（如审计日志、检索索引），允许最终一致 | Middleware 或 `changesetCommitted` Event | 在协同提交事务之外执行；提交阶段 Middleware 可能因版本冲突重试，写入需保证幂等；Event 为进程内尽力投递，适合可补写或重建的数据 |
+| 必须与协同提交在同一数据库事务内原子写入业务表 | [自定义 `IDatabaseAdapter`](#custom-adapter) + `ctx.customData` | 调用 Service 时将业务操作 ID 等放入 `customData`，自定义 Adapter 在同一事务内一并更新业务表 |
+
+</div>
+
+`customData` 仅作为本次调用的透传上下文，供自定义 Adapter 读取额外参数；需要随协同数据直接持久化的字段应写入 `metadata`。
+
+## 自定义 IDatabaseAdapter [#custom-adapter]
+
+当应用使用 MySQL 或其他自有数据库、需要将业务表写入纳入同一协同事务、或有特定运维合规要求时，可以实现 `@univerjs-pro/collaboration-service` 导出的 `IDatabaseAdapter` 接口，并以相同方式注入 `UniverCollabService`：
 
 ```ts
+import { UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+// ApplicationCollaborationDatabase 为应用实现的 IDatabaseAdapter
 const database = new ApplicationCollaborationDatabase({ pool });
 const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-Service 不依赖具体数据库，但也无法为自定义实现补充 transaction、CAS 或 deduplication。Adapter 必须利用自身数据库提供的能力实现完整合同。[社区仓库](https://github.com/dream-num/univer-collaboration-sdk-community)中的内置实现在不同数据库上实现了同一份合同，可以作为参考。
+### 必须满足的读写契约
 
-## 如何保存业务数据
+`UniverCollabService` 将事务、CAS 与原子性委托给 Adapter，自定义实现需借助底层数据库能力满足以下约束：
 
-**附在文档或 changeset 上的信息，使用 `metadata` 保存。** 应用可以在创建文档或提交 changeset 时设置这些字段，内置 Adapter 会将它们随协同数据一起保存。具体用法见 [Middleware 与 Event](/server/collaboration/middleware-and-events#persistent-metadata)。
+| 操作 | 实现要求 |
+| --- | --- |
+| 创建文档 | 原子保存 Unit 记录（含 `metadata`）、初始快照及其引用的 Sheet 数据块，使这些数据同时可读。 |
+| 提交 changeset | 仅当 Unit 当前版本号与预期一致时才能提交（CAS）[^revision-cas]。在同一次原子写入中保存 changeset 及其 `metadata`、完整替换 Unit `metadata` 并将版本号加 1；版本不匹配时返回当前版本号且不写入数据。 |
+| 读取 changeset | 按版本号升序返回请求范围内的连续 changeset，保留原始 `sid` 和 `reqId`，供 Service 在同一 Unit 内识别重复提交。 |
+| 保存快照 | 快照可读时，其引用的所有 Sheet 数据块也必须已可读。 |
+| 删除与恢复 | 删除或恢复操作对整批 Unit 原子生效；任一项失败时整批保持原状。 |
 
-**业务数据有独立的表时，可以通过 Middleware 或 Event 写入。** 需要记录一次操作尝试时，可以在 Middleware 中写入审计表。只关心成功提交的修改时，可以监听 `changesetCommitted` 更新业务表。这些写入默认在协同提交的事务之外执行。提交阶段的 Middleware 可能因版本冲突而重试，写入业务表时要避免重复记录。Event 是进程内的尽力投递通知，适合允许稍后补写或重建的数据。
+### 参考实现与契约验证
 
-**使用应用自己的数据库和表结构，或在同一事务中写入业务数据和协同数据时，可以自定义 Database Adapter。** 调用 Service 时，应用可以将业务操作 ID 等上下文放入 `customData`。Adapter 在对应方法中读取 `ctx.customData` 中所需的字段，再决定写入哪些表。例如，`commitChangeset()` 可以在保存 changeset 的同一事务中，用业务操作 ID 更新对应的业务记录。
+- **参考实现**：[univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 中的四套官方 Adapter 在不同存储后端上实现了同一份契约（其中 `collaboration-database-memory` 代码最短，最适合对照语义）。
+- **契约测试套件**：同一仓库内的 [`testkits/collaboration-database-testkit`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/testkits/collaboration-database-testkit) 提供基于 Vitest 的 `databaseAdapterContract` 契约测试（仓库内私有包，可在 fork 中通过 workspace 依赖或直接引入其 `src/` 运行），用于验证自定义实现是否完整满足读写语义。
 
-`customData` 仅在本次调用内有效。内置 Adapter 不会自动保存其中的字段，也不会据此写入业务表。
+[^submission-idempotency]: 幂等性允许重复尝试同一次提交，而不会把编辑应用两次。重试时保留原提交标识；即使内容相同，使用新标识也会被视为新的提交。
 
-## 扩展模块的存储
-
-History、Thread Comment、Worktree 与 File 等扩展模块各自定义独立的 Database Adapter 接口。这些 Adapter 可以共用一个数据库，也可以使用独立的存储。一个自定义实现还可以同时提供多个 Adapter 接口，并分别注入对应的 Service。
-
-由于这些 Adapter 接口彼此独立，SDK 默认不提供跨模块事务。即使多个模块共用一个数据库，跨模块的一致性策略仍由应用负责。
-
-## 如何选择
-
-| Adapter         | 适用范围                                             | 主要限制                                                                                 |
-| --------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Memory          | 测试、示例、临时开发                                 | 进程退出后数据丢失                                                                       |
-| SQLite          | 开发、测试、本地应用与小规模使用                     | 单文件数据库，设置由应用管理                                                             |
-| PostgreSQL + S3 | 使用 PostgreSQL 和对象存储的应用，尤其适合大型工作簿 | 需管理数据库和存储桶。没有 S3 兼容存储时可选 [PostgreSQL Adapter](#postgresql-adapter)。 |
-| Custom          | 已有数据库或自定义业务数据集成                       | 应用需要实现并验证完整合同                                                               |
-
-应用拥有所有注入的 Adapter。释放时先释放 Service，再释放 Adapter：
-
-```ts
-await service.dispose();
-await database.dispose();
-```
-
-[^revision-cas]: *CAS（比较并交换）* 仅在当前值仍等于预期值时更新数据。这里必须原子地检查当前修订号并写入下一状态，避免两个并发提交同时占用同一修订号。
-
-[^submission-idempotency]: 幂等性允许重复尝试同一次提交，而不会把编辑应用两次。重试时要保留原提交标识；即使内容相同，使用新标识也会被视为新的提交。
+[^revision-cas]: *CAS（比较并交换）* 仅在当前值仍等于预期值时更新数据。这里必须原子地检查当前修订号并写入下一状态，避免并发提交占用同一修订号。
