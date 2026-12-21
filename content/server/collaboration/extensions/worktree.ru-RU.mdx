@@ -1,0 +1,197 @@
+---
+icon: GitBranch
+title: "Worktree: черновики и слияние"
+description: Изучите архитектуру изолированных черновиков Worktree, переходы состояний и границы Middleware для полной интеграции.
+---
+
+Модуль Worktree предоставляет приложениям на базе [ядра совместной работы](/server/collaboration/quick-start) изолированное пространство для совместных черновиков: в черновик можно добавить один или несколько Unit, позволить соавторам или AI Agent вносить правки в несколько итераций без влияния на основную ветку (trunk), заморозить их для ревью и после подтверждения слить в основную ветку с помощью OT.
+
+<Callout title="Запускаемый пример">
+  Выполните `pnpm example:worktree` в корне репозитория [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) для локального запуска (исходный код: [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/server/main.ts) и [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)).  
+  Если вы уже знакомы с архитектурой, переходите сразу к [шагам интеграции](#integration) или [настройке Middleware прав доступа](#authorization).
+</Callout>
+
+## Архитектура и границы [#architecture]
+
+Worktree работает в том же серверном процессе, что и ядро совместной работы: использует общий Node Transport и хранилище Session Ticket (а при многоузловом развёртывании — и общий `pubSub`), поддерживает собственные Endpoint, Service и слой хранения, а при слиянии записывает изменения черновика в основную ветку с помощью OT через основной Collaboration Service.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Браузер / Agent<br/>Основная ветка · Черновик\"]\n\n    subgraph Server[\"Бэкенд приложения (один процесс)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Аутентификация · Роутинг\"]\n\n        subgraph Endpoints[\"Уровень Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Уровень Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"Основная ветка\"| CE\n        Transport -->|\"Черновики · Управление\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"Чтение базы · OT-слияние\"| CS\n    end\n\n    subgraph Storage[\"Слой хранения\"]\n        CDB[(\"Core Adapter<br/>Основная ветка и changeset\")]\n        WDB[(\"Worktree Adapter<br/>Черновики и статусы\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+
+1. **Изолированное пространство черновиков, общие билеты сессий и квота лицензии**: Worktree изолированно хранит снимки черновиков, changeset и ревизии по ключу `(worktreeID, unitID)` и предоставляет под `/universer-api/worktrees/:worktreeID` собственный канал совместного редактирования, комнаты реального времени и поток статусов `/events`. Worktree Endpoint обязан делить один `ticketStore` с основным Collaboration Endpoint (а в многоузловом развёртывании — и `pubSub`); подключения редактирования черновиков и основной ветки расходуют общую квоту подключений одной лицензии.
+2. **Поштучное OT-слияние Unit без междокументной атомарности**: `mergeWorktree()` считывает изменения каждого Unit относительно базовой ревизии основной ветки и поочерёдно применяет OT-слияние через основной Collaboration Service. При слиянии выполняются Middleware основного Service (`submitChangeset` / `commitChangeset` для существующих Unit основной ветки и `createUnit` для новых Unit, созданных в черновике). Слияние нескольких Unit не атомарно между разными Unit — приложение должно проверять и отображать `mergeResult` по каждому Unit отдельно.
+3. **Единый протокол черновиков для AI Agent и ревью человеком**: на стороне черновика используется тот же протокол совместного редактирования, что и в основной ветке, поэтому AI Agent через Headless Runtime и ревьюер в браузерном редакторе могут последовательно или одновременно работать с одним черновиком (полный сценарий работы с агентом см. в [Worktree: правки агента и ревью человеком](/ai/worktree)).
+
+## Маршруты и Middleware [#middleware]
+
+Все маршруты Worktree смонтированы под `/universer-api/worktrees/:worktreeID` и охватывают управление, чтение/запись черновиков и каналы реального времени. Каждый Action в `UniverCollabWorktreeService` и `UniverCollabWorktreeEndpoint` поддерживает независимую цепочку Middleware (без зарегистрированных Middleware выполняется напрямую; для отказа выбрасывается `CollabError("PERMISSION_DENIED", ...)`):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+
+| Компонент и уровень | Middleware Action | Охватываемые маршруты и ключевые правила |
+| --- | --- | --- |
+| `UniverCollabWorktreeService`<br />Жизненный цикл и управление | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | `/universer-api/worktrees` и маршруты управления под `:worktreeID`; контроль видимости Worktree, квот создания, добавления или исключения Unit, переходов ревью (`ready` / `reopen` / `discard`) и прав на слияние |
+| `UniverCollabWorktreeService`<br />Совместное редактирование черновиков | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...` и `:worktreeID/units/:unitID/merge-preview`; контроль чтения черновиков (включая предпросмотр слияния), редактирования и metadata черновика; `applyChangeset` и `commitChangeset` могут выполняться повторно при конкурентных ретраях и должны быть идемпотентными |
+| `UniverCollabWorktreeEndpoint`<br />Канал реального времени | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | WebSocket-соединения `:worktreeID/comb/connect` и `:worktreeID/events`; контроль подключения к черновику, профиля участника, допуска в комнату черновика и валидации курсоров |
+
+</div>
+
+После сохранения изменений жизненного цикла, отправок в черновик и результатов слияния сервис генерирует события `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded`, `changesetCommitted` и др., подходящие для уведомлений о ревью и журналов аудита (полный список событий и полей Context см. в README npm-пакетов `@univerjs-pro/collaboration-worktree-service` и `@univerjs-pro/collaboration-worktree-endpoint`).
+
+## Переходы состояний и механизм слияния [#lifecycle]
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Create[\"createWorktree\"] --> Draft[\"draft<br/>Редактирование черновика\"]\n    Draft -->|\"markReady\"| Ready[\"ready<br/>Заморозка · Предпросмотр\"]\n    Ready -->|\"reopenWorktree\"| Draft\n    Ready -->|\"mergeWorktree\"| Merging[\"merging<br/>OT-слияние по Unit\"]\n    Merging --> Merged[\"merged\"]\n    Draft -->|\"discardWorktree\"| Discarded[\"discarded\"]\n    Ready -->|\"discardWorktree\"| Discarded"} />
+
+- **Заморозка и повторное открытие**: `markReady()` фиксирует текущие ревизии всех Unit в черновике; в состоянии `ready` черновик становится доступным только для чтения, и любые отправки правок отклоняются. Чтобы продолжить редактирование — как человеку, так и AI Agent — необходимо сначала вызвать `reopenWorktree()` для возврата в `draft`. Состояния `merged` и `discarded` являются терминальными: дальнейшее редактирование или слияние невозможны.
+- **Предпросмотр слияния только для чтения**: в состоянии `ready` вызов `evaluateWorktreeUnitMerge()` возвращает статический предпросмотр слияния или оценку конфликтов (`preview`, `conflict`, `not-behind`, `already-merged`, `not-applicable`), не изменяя ни основную ветку, ни черновик. Этот вызов проходит только через Middleware `readUnitData`, не даёт права на само слияние, а фактическое слияние всегда опирается на актуальное состояние основной ветки на момент выполнения.
+- **Пометка удаления Unit**: в состоянии `draft` вызов `setUnitRemoved({ worktreeID, unitID, removed: true })` отмечает, что содержимое черновика для данного Unit не должно публиковаться при слиянии (в результате слияния фиксируется статус `removed`). Это не удаляет существующий Unit из основной ветки — удаление из каталога и логика корзины реализуются бизнес-приложением после получения финального результата.
+
+## Шаги интеграции [#integration]
+
+### 1. Сборка на сервере
+
+Установите серверные пакеты Worktree и адаптер хранения (все пакеты `@univerjs/*` и `@univerjs-pro/*` в приложении должны принадлежать к одному релизу):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-worktree-service \
+  @univerjs-pro/collaboration-worktree-endpoint \
+  @univerjs-pro/collaboration-worktree-database-sqlite
+```
+
+Соберите `UniverCollabWorktreeService` поверх существующих `collabService`, `coreDatabase` и `transport` и передайте один общий `ticketStore` в оба Endpoint — основной и Worktree:
+
+```ts
+import {
+  MemorySessionTicketStore,
+  UniverCollabEndpoint,
+} from "@univerjs-pro/collaboration-endpoint";
+import { SQLiteWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-sqlite";
+import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
+import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
+
+// Может использовать тот же файл SQLite, что и ядро; таблицы независимы
+const worktreeDatabase = new SQLiteWorktreeDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const worktreeService = new UniverCollabWorktreeService({
+  trunk: {
+    service: collabService,
+    dbAdapter: coreDatabase,
+  },
+  dbAdapter: worktreeDatabase,
+});
+
+// Основной Endpoint и Worktree Endpoint должны использовать один общий ticketStore
+const ticketStore = new MemorySessionTicketStore();
+const collabEndpoint = new UniverCollabEndpoint(collabService, { ticketStore });
+const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, {
+  ticketStore,
+});
+
+transport.register(collabEndpoint);
+transport.register(worktreeEndpoint);
+```
+
+- **Несколько узлов и тестовое хранилище**: для многоузлового развёртывания замените БД на `@univerjs-pro/collaboration-worktree-database-postgres` (инициализация через `PostgresWorktreeDatabaseAdapter.create()`) и передайте общие распределённые `ticketStore` и `pubSub` в `collabEndpoint` и `worktreeEndpoint`; для тестов используйте `MemoryWorktreeDatabaseAdapter` из `@univerjs-pro/collaboration-worktree-database-memory`.
+- **Порядок освобождения при остановке**: сначала освободите `transport`, чтобы закрыть оба Endpoint, затем последовательно освободите Worktree Service, основной Service, базы данных и общий `ticketStore`:
+
+```ts
+await transport.dispose();
+await worktreeService.dispose();
+await collabService.dispose();
+await worktreeDatabase.dispose();
+await coreDatabase.dispose();
+await ticketStore.dispose();
+```
+
+### 2. Настройка Middleware прав доступа [#authorization]
+
+Каждый Action Worktree имеет независимую цепочку Middleware (полную группировку см. в разделе [Маршруты и Middleware](#middleware)). Пример ниже переиспользует ACL приложения для защиты входа в комнату черновика, просмотра Worktree, чтения/редактирования черновика и слияния:
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl — сервис проверки прав вашего приложения
+worktreeEndpoint.use("joinUnit", async (context, next) => {
+  if (!(await acl.canReadWorktreeUnit(context.session.userID, context.worktreeID, context.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Cannot join this Worktree Unit");
+  }
+  await next();
+});
+
+worktreeService.use("readWorktreeData", async (context, next) => {
+  if (!(await acl.canReadWorktree(context.userID, context.request.worktreeID))) {
+    throw new CollabError("PERMISSION_DENIED", "Worktree is not accessible");
+  }
+  await next();
+});
+
+worktreeService.use("readUnitData", async (context, next) => {
+  if (!(await acl.canReadWorktreeUnit(context.userID, context.request.worktreeID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Draft Unit is not accessible");
+  }
+  await next();
+});
+
+worktreeService.use("submitChangeset", async (context, next) => {
+  const { worktreeID, changeset } = context.request;
+  if (!(await acl.canEditWorktreeUnit(context.userID, worktreeID, changeset.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Draft Unit is read-only");
+  }
+  await next();
+});
+
+worktreeService.use("mergeWorktree", async (context, next) => {
+  if (!(await acl.canMergeWorktree(context.userID, context.request.worktreeID))) {
+    throw new CollabError("PERMISSION_DENIED", "Merge permission required");
+  }
+  await next();
+});
+```
+
+- В production также зарегистрируйте политики в соответствии с ролями продукта на `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree` и `discardWorktree`.
+- При записи в основную ветку `mergeWorktree()` дополнительно проходит через Middleware основного `UniverCollabService`; полные паттерны ACL см. в [Идентификация и авторизация](/server/collaboration/identity-and-authorization), а механизм Middleware — в [Middleware и Events](/server/collaboration/middleware-and-events).
+
+### 3. Подключение на стороне браузера [#web-worktree]
+
+Установите `@univerjs-pro/collaboration-worktree-client`, используйте `WorktreeClient` для операций жизненного цикла, а при открытии черновика переопределяйте адреса совместного редактирования в `UniverCollaborationClientPlugin` с помощью `createWorktreeCollaborationConfig()`:
+
+```bash
+pnpm add @univerjs-pro/collaboration-worktree-client
+```
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import {
+  WorktreeClient,
+  createWorktreeCollaborationConfig,
+} from "@univerjs-pro/collaboration-worktree-client";
+
+const worktreeClient = new WorktreeClient({ origin: location.origin });
+
+// worktreeID — идентификатор открываемого Worktree; 4 сгенерированных адреса заменяют адреса основной ветки
+const draftConfig = createWorktreeCollaborationConfig({
+  origin: location.origin,
+  worktreeID,
+});
+
+// В createUniver({ plugins: [...] }) переопределите URL ядра совместной работы через draftConfig
+plugins: [
+  // ...существующие плагины
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...существующие настройки socketService, authzUrl и др.
+      ...draftConfig,
+    },
+  ],
+]
+
+// Запуск ревью и слияния из интерфейса приложения
+await worktreeClient.markReady(worktreeID);
+await worktreeClient.mergeWorktree(worktreeID);
+```
+
+- **Переключение между основной веткой и черновиком**: для просмотра основной ветки передавайте базовые URL ядра совместной работы, а для ревью черновика разворачивайте `draftConfig` (переопределяет `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl` и `wsSessionTicketUrl`); после перехода Worktree в состояние `merged` или `discarded` канал черновика закрывается, и интерфейс должен переключиться обратно на основную ветку.
+- **Сценарий с AI Agent и полный пример**: полный поток многошагового редактирования черновика агентом с веб-ревью и слиянием человеком описан в [Worktree: правки агента и ревью человеком](/ai/worktree), а переходы состояний и переключение представлений на клиенте — в [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts).

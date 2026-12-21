@@ -1,0 +1,197 @@
+---
+icon: GitBranch
+title: Worktree drafts and merge
+description: Understand Worktree's isolated draft architecture, lifecycle transitions, and Middleware boundaries, and complete integration.
+---
+
+The Worktree module provides isolated collaborative draft spaces for applications connected to [core collaboration](/server/collaboration/quick-start): one or more Units can be pulled into a draft where collaborators or AI Agents perform multi-round edits and freeze them for review without affecting the trunk, then merge confirmed changes into the trunk via OT.
+
+<Callout title="Runnable example">
+  Run `pnpm example:worktree` from the root of [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) to try it locally (see [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/server/main.ts) and [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)).  
+  If you already understand the architecture, jump straight to [Integration steps](#integration) or [Configure authorization Middleware](#authorization).
+</Callout>
+
+## Architecture and boundaries [#architecture]
+
+Worktree runs in the same server process as core collaboration: they share the Node Transport and Session Ticket store (as well as multi-node `pubSub`), maintain separate Endpoints, Services, and persistence layers, and write draft changes into the trunk via OT through the core Collaboration Service on merge.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Browser / Agent<br/>Trunk · Draft review\"]\n\n    subgraph Server[\"Application server (same process)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routing\"]\n\n        subgraph Endpoints[\"Endpoint layer\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service layer\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"Trunk collab\"| CE\n        Transport -->|\"Draft collab · Mgmt\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"Read base · OT merge\"| CS\n    end\n\n    subgraph Storage[\"Persistence layer\"]\n        CDB[(\"Core Adapter<br/>Trunk Units & changesets\")]\n        WDB[(\"Worktree Adapter<br/>Draft changesets & state\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+
+1. **Isolated draft spaces sharing session tickets and license quota**: Worktree stores draft snapshots, changesets, and revisions separately by `(worktreeID, unitID)`, and exposes dedicated collaboration channels, realtime Rooms, and `/events` status push under `/universer-api/worktrees/:worktreeID`. The Worktree Endpoint must share the same `ticketStore` as the trunk Collaboration Endpoint (and `pubSub` in multi-node deployments), and draft collaboration shares the same License editing-connection quota with the trunk.
+2. **Per-Unit OT merge, non-atomic across Units**: `mergeWorktree()` reads each Unit's draft changes relative to its trunk baseline and merges them into the trunk one by one through the core Collaboration Service via OT. Merging still passes through Core Service Middleware (`submitChangeset` / `commitChangeset` for existing trunk Units; `createUnit` for newly created draft Units). A multi-Unit merge is not atomic across Units, so your application must inspect and display each Unit's `mergeResult`.
+3. **Shared draft protocol for AI Agents and human reviewers**: Draft collaboration uses the same protocol as the trunk, allowing AI Agents via Headless Runtime and human reviewers via the browser editor to operate on the same draft sequentially or concurrently (for the full Agent workflow, see [Worktree: Agent editing and human review](/ai/worktree)).
+
+## Routes and Middleware [#middleware]
+
+Worktree routes are mounted under `/universer-api/worktrees/:worktreeID`, covering management operations, draft collaboration reads/writes, and realtime channels. Every Action on `UniverCollabWorktreeService` and `UniverCollabWorktreeEndpoint` maintains its own independent Middleware chain (running directly if no Middleware is registered; throw `CollabError("PERMISSION_DENIED", ...)` to reject requests):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+
+| Entry and layer | Middleware Action | Covered routes and policy notes |
+| --- | --- | --- |
+| `UniverCollabWorktreeService`<br />Lifecycle & management | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | `/universer-api/worktrees` and management routes under `:worktreeID`; control Worktree visibility, creation quotas, adding/removing Units, review transitions (`ready` / `reopen` / `discard`), and merge permissions |
+| `UniverCollabWorktreeService`<br />Draft collaboration | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...`, and `:worktreeID/units/:unitID/merge-preview`; control draft reads (including merge preview), draft edits, and draft metadata; `applyChangeset` and `commitChangeset` rerun on contention retries and must be idempotent |
+| `UniverCollabWorktreeEndpoint`<br />Realtime channel | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | `:worktreeID/comb/connect` and `:worktreeID/events` WebSocket connections; control draft connection policy, member display info, draft room admission, and presence validation |
+
+</div>
+
+After lifecycle changes, draft commits, and merge results are persisted, the Service emits Events such as `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded`, and `changesetCommitted`, suited for review notifications or audit logs (see the npm package READMEs of `@univerjs-pro/collaboration-worktree-service` and `@univerjs-pro/collaboration-worktree-endpoint` for the complete list of Events and Context fields).
+
+## Lifecycle transitions and merge mechanics [#lifecycle]
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Create[\"createWorktree\"] --> Draft[\"draft<br/>Draft collab editing\"]\n    Draft -->|\"markReady\"| Ready[\"ready<br/>Frozen review · Preview\"]\n    Ready -->|\"reopenWorktree\"| Draft\n    Ready -->|\"mergeWorktree\"| Merging[\"merging<br/>Per-Unit OT merge\"]\n    Merging --> Merged[\"merged\"]\n    Draft -->|\"discardWorktree\"| Discarded[\"discarded\"]\n    Ready -->|\"discardWorktree\"| Discarded"} />
+
+- **Freezing and reopening**: `markReady()` freezes each Unit's current draft revision. Once in `ready`, the draft becomes read-only and all edit submissions are rejected; whether collaborator or Agent, further edits require calling `reopenWorktree()` to return to `draft`. `merged` and `discarded` are terminal states and cannot be edited or merged again.
+- **Read-only merge preview**: Calling `evaluateWorktreeUnitMerge()` in `ready` produces a static merge preview or conflict evaluation (`preview`, `conflict`, `not-behind`, `already-merged`, or `not-applicable`) without modifying trunk or draft state. It invokes only `readUnitData` Middleware, does not grant merge permission, and actual merging always runs against the latest trunk at execution time.
+- **Marking a Unit removed**: Calling `setUnitRemoved({ worktreeID, unitID, removed: true })` in `draft` marks that Unit not to publish draft content on merge (its merge result is recorded as `removed`). It does not delete the existing Unit on the trunk; catalog deletion and recycle-bin policies are handled by your application after observing the terminal result.
+
+## Integration steps [#integration]
+
+### 1. Server-side assembly
+
+Install the Worktree server packages and persistence Adapter (keep all `@univerjs/*` and `@univerjs-pro/*` packages in your application on the same release version):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-worktree-service \
+  @univerjs-pro/collaboration-worktree-endpoint \
+  @univerjs-pro/collaboration-worktree-database-sqlite
+```
+
+Assemble `UniverCollabWorktreeService` on top of your existing core `collabService`, `coreDatabase`, and `transport`, and have the trunk and Worktree Endpoints share the same `ticketStore`:
+
+```ts
+import {
+  MemorySessionTicketStore,
+  UniverCollabEndpoint,
+} from "@univerjs-pro/collaboration-endpoint";
+import { SQLiteWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-sqlite";
+import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
+import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
+
+// Can share the same SQLite file as core collaboration; table schemas are independent
+const worktreeDatabase = new SQLiteWorktreeDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const worktreeService = new UniverCollabWorktreeService({
+  trunk: {
+    service: collabService,
+    dbAdapter: coreDatabase,
+  },
+  dbAdapter: worktreeDatabase,
+});
+
+// Trunk Endpoint and Worktree Endpoint must share the same ticketStore
+const ticketStore = new MemorySessionTicketStore();
+const collabEndpoint = new UniverCollabEndpoint(collabService, { ticketStore });
+const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, {
+  ticketStore,
+});
+
+transport.register(collabEndpoint);
+transport.register(worktreeEndpoint);
+```
+
+- **Multi-node and test storage**: For multi-node deployments, switch the database to `@univerjs-pro/collaboration-worktree-database-postgres` (initialized via `PostgresWorktreeDatabaseAdapter.create()`), and pass a shared distributed `ticketStore` and `pubSub` to both `collabEndpoint` and `worktreeEndpoint`. For tests, use `MemoryWorktreeDatabaseAdapter` from `@univerjs-pro/collaboration-worktree-database-memory`.
+- **Shutdown disposal order**: Dispose `transport` first to drain both Endpoints, then dispose the Worktree Service, Core Service, each database, and the shared `ticketStore` in order:
+
+```ts
+await transport.dispose();
+await worktreeService.dispose();
+await collabService.dispose();
+await worktreeDatabase.dispose();
+await coreDatabase.dispose();
+await ticketStore.dispose();
+```
+
+### 2. Configure authorization Middleware [#authorization]
+
+Every Action in Worktree maintains an independent Middleware chain (see [Routes and Middleware](#middleware) for the full grouping). The example below reuses your application ACL to protect draft room admission, Worktree reads, draft reads/writes, and merging:
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl is your application's authorization service
+worktreeEndpoint.use("joinUnit", async (context, next) => {
+  if (!(await acl.canReadWorktreeUnit(context.session.userID, context.worktreeID, context.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Cannot join this Worktree Unit");
+  }
+  await next();
+});
+
+worktreeService.use("readWorktreeData", async (context, next) => {
+  if (!(await acl.canReadWorktree(context.userID, context.request.worktreeID))) {
+    throw new CollabError("PERMISSION_DENIED", "Worktree is not accessible");
+  }
+  await next();
+});
+
+worktreeService.use("readUnitData", async (context, next) => {
+  if (!(await acl.canReadWorktreeUnit(context.userID, context.request.worktreeID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Draft Unit is not accessible");
+  }
+  await next();
+});
+
+worktreeService.use("submitChangeset", async (context, next) => {
+  const { worktreeID, changeset } = context.request;
+  if (!(await acl.canEditWorktreeUnit(context.userID, worktreeID, changeset.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Draft Unit is read-only");
+  }
+  await next();
+});
+
+worktreeService.use("mergeWorktree", async (context, next) => {
+  if (!(await acl.canMergeWorktree(context.userID, context.request.worktreeID))) {
+    throw new CollabError("PERMISSION_DENIED", "Merge permission required");
+  }
+  await next();
+});
+```
+
+- In production, also register policies according to product roles on `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, and `discardWorktree`.
+- Writing to the trunk during `mergeWorktree()` still passes through Core `UniverCollabService` Middleware. See [Identity and authorization](/server/collaboration/identity-and-authorization) for complete ACL patterns and [Middleware and Events](/server/collaboration/middleware-and-events) for Middleware mechanics.
+
+### 3. Connect the browser client [#web-worktree]
+
+Install `@univerjs-pro/collaboration-worktree-client`, use `WorktreeClient` to call lifecycle endpoints, and override `UniverCollaborationClientPlugin` URLs with `createWorktreeCollaborationConfig()` when opening a draft:
+
+```bash
+pnpm add @univerjs-pro/collaboration-worktree-client
+```
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import {
+  WorktreeClient,
+  createWorktreeCollaborationConfig,
+} from "@univerjs-pro/collaboration-worktree-client";
+
+const worktreeClient = new WorktreeClient({ origin: location.origin });
+
+// worktreeID identifies the Worktree to open; the 4 generated URLs replace core collaboration defaults
+const draftConfig = createWorktreeCollaborationConfig({
+  origin: location.origin,
+  worktreeID,
+});
+
+// Override core collaboration URLs with draftConfig in createUniver({ plugins: [...] })
+plugins: [
+  // ...existing plugins
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...existing socketService, authzUrl, and other options
+      ...draftConfig,
+    },
+  ],
+]
+
+// Trigger review and merge from your application UI
+await worktreeClient.markReady(worktreeID);
+await worktreeClient.mergeWorktree(worktreeID);
+```
+
+- **Switching between trunk and draft views**: Pass core collaboration URLs when viewing the trunk, and spread `draftConfig` when entering draft review (overriding `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl`, and `wsSessionTicketUrl`). Once a Worktree enters `merged` or `discarded`, the draft channel closes and the UI should switch back to the trunk view.
+- **AI Agent workflow and complete example**: For the full workflow of AI Agents making multi-round edits in a draft followed by human review and merge on the web, see [Worktree: Agent editing and human review](/ai/worktree); for browser state transitions and view switching, see [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts).

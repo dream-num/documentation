@@ -1,0 +1,172 @@
+---
+icon: HardDrive
+title: 檔案儲存
+description: 了解檔案儲存的分存架構、直連與代理下載及 Middleware 邊界，完成前後端對接。
+---
+
+檔案儲存模組為已接入[核心協同](/server/collaboration/quick-start)的應用託管文件中的圖片、附件以及匯入匯出產生的暫存檔案：文件資料只記錄檔案 ID，避免快照和變更集因內嵌 base64 圖片持續膨脹。服務端與儲存配接器全部以 **Apache-2.0** 協定開源，原始碼位於 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)。
+
+<Callout title="可執行範例">
+  在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/file-service) 儲存庫根目錄執行 `pnpm example:file-service` 可本機體驗（原始碼見 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/server/main.ts) 與 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts)）。  
+  已了解原理可直接跳至[接入步驟](#integration)或[設定權限 Middleware](#authorization)。
+</Callout>
+
+## 架構與邊界 [#architecture]
+
+檔案儲存與核心協同執行在同一服務端程序中：共用 Node Transport，各自維護獨立的 Endpoint、Service 與持久化層；檔案服務將中繼資料與檔案內容拆分為兩套儲存契約，並按儲存能力回傳物件儲存直連或服務端代理下載路徑。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>編輯 · 圖片附件\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"協同 · 檔案引用\"| CE\n        Transport -->|\"上傳 · 簽名 · 下載\"| FE\n        CE --> CS\n        FE --> FS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>文件與檔案 ID\")]\n        FDB[(\"Metadata Adapter<br/>檔案中繼資料\")]\n        Blob[(\"Blob Store<br/>檔案二進位內容\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    Browser -.->|\"簽名直連（可選）\"| Blob\n    CS --> CDB\n    FS --> FDB\n    FS --> Blob"} />
+
+1. **檔案引用與內容解耦，中繼資料與檔案內容分存**：文件中只保存 `fileID`，實際檔案透過 File Service 讀寫。中繼資料（`IFileDatabaseAdapter`）與檔案內容（`IFileBlobStore`）相互獨立，可按現有基礎設施組合（如 PostgreSQL 存中繼資料、S3 相容物件儲存存檔案內容）。
+2. **按儲存能力選擇直連或代理下載**：用戶端載入檔案時先請求 `sign-url` 換取下載位址。當 `IFileBlobStore` 支援簽名直連（如 `S3FileBlobStore` 設定了 `directUrl`）時回傳物件儲存直連，由瀏覽器直接拉取；否則回傳服務端代理下載路徑，經由 `download` 介面串流回傳。
+3. **終端使用者操作與服務端內部呼叫分離**：`UniverFileEndpoint` 呼叫 `upload`、`signUrl`、`openDownload` 三個方法回應終端使用者，執行來源歸屬校驗與 Middleware；`createFile`、`getFile`、`openFile`、`deleteFile`、`listFiles`、`cleanupExpiredFiles` 僅供服務端內部程式碼（如匯入匯出服務或清理任務）直接呼叫，不觸發 Middleware，不應直接暴露給 HTTP 用戶端。
+
+## 路由與 Middleware [#middleware]
+
+`UniverFileEndpoint` 將 3 條 HTTP 路由映射到 `UniverFileService` 各自獨立的 Middleware 鏈（未註冊 Middleware 時直接執行，拒絕請求時拋出 `FileError("PERMISSION_DENIED", ...)`）：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP 路由 | Middleware Action | 用途與策略要點 |
+| --- | --- | --- |
+| `POST /universer-api/stream/file/upload` | `upload` | 串流上傳檔案，在讀取檔案內容位元組前執行；校驗目標 Unit 編輯權限、配額或限流 |
+| `GET /universer-api/file/:fileID/sign-url` | `signUrl` | 換取檔案下載位址；校驗目標 Unit 讀取權限（覆蓋物件儲存直連部署） |
+| `GET /universer-api/file/:fileID/download` | `download` | 服務端代理下載，在開啟內容串流前執行；與 `signUrl` 保持一致的讀取權限校驗（覆蓋本機或代理下載部署） |
+
+</div>
+
+檔案按 `FileSource`（由 `@univerjs-pro/collaboration-file-service` 匯出，對應 `@univerjs/protocol`）區分歸屬欄位 `assign` 與清理生命週期：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-44 [&_td:last-child]:min-w-56">
+
+| `FileSource` | `assign` 含義 | 歸屬規則與生命週期 |
+| --- | --- | --- |
+| `HttpImport` (1)、`HttpExport` (2) | 上傳時強制設為上傳者 `userID` | Service 僅允許 `assign === userID` 存取；暫存檔案，到期自動清理 |
+| `UnitEmbedded` (3) | 目標 `unitID`（上傳時必填） | 持久檔案，由應用在 Middleware 中按 `assign` 校驗 Unit 權限；不會隨 Unit 刪除自動清理 |
+| 其他值 | 原樣保存 | 持久檔案，由應用在 Middleware 中自訂校驗與清理策略 |
+
+</div>
+
+## 接入步驟 [#integration]
+
+### 1. 服務端組裝
+
+安裝 File 服務端套件與儲存配接器（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local
+```
+
+在已有的核心 `transport` 上組裝 `UniverFileService` 並註冊 Endpoint：
+
+```ts
+import { resolve } from "node:path";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// 可與核心協同共用同一 SQLite 檔案，資料表結構相互獨立
+const fileDatabase = new SQLiteFileDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const blobStore = new LocalFileBlobStore({
+  directory: resolve("./data/files"),
+});
+
+const fileService = new UniverFileService({
+  database: fileDatabase,
+  blobStore,
+});
+
+// 預設不限制上傳體積、逾時 10 分鐘；生產環境建議明確設定上限（maxUploadBytes 按解壓後實際讀取位元組數計算）
+const fileEndpoint = new UniverFileEndpoint(fileService, {
+  maxUploadBytes: 20 * 1024 * 1024,
+  uploadTimeoutMs: 60_000,
+});
+
+transport.register(fileEndpoint);
+```
+
+- **多節點與測試儲存**：多節點部署將中繼資料替換為 `@univerjs-pro/collaboration-file-database-postgres`（透過 `PostgresFileDatabaseAdapter.create()` 初始化），將檔案內容替換為 `@univerjs-pro/collaboration-file-blob-s3`（`S3FileBlobStore`，設定 `directUrl` 後簽發物件儲存直連）；`database` 與 `blobStore` 均為必填項，測試場景可使用 `@univerjs-pro/collaboration-file-memory` 中的 `MemoryFileDatabaseAdapter` 與 `MemoryFileBlobStore`。
+- **暫存檔案過期清理**：`UniverFileService` 預設每 60 分鐘自動清理超過 2 小時的 `HttpImport` / `HttpExport` 檔案，多節點並行執行冪等安全；如需改由應用自有排程器執行，傳 `cleanup: false` 並定時呼叫 `fileService.cleanupExpiredFiles()`。
+- **註冊與停機順序**：如果同時啟用服務端 [Office 匯入匯出](/server/collaboration/extensions/exchange)，先註冊 `UniverFileEndpoint` 再註冊 `UniverExchangeEndpoint`，這樣 `transport.dispose()` 逆序釋放時會先關閉 Exchange 請求。停機時按與組裝相反的順序釋放：
+
+```ts
+await transport.dispose();
+await fileService.dispose();
+await fileDatabase.dispose();
+await blobStore.dispose();
+```
+
+### 2. 設定權限 Middleware [#authorization]
+
+`upload`、`signUrl` 與 `download` 各自維護獨立的 Middleware 鏈（完整映射見[路由與 Middleware](#middleware)）。File 模組拒絕請求時拋出 `FileError("PERMISSION_DENIED", ...)`；物件儲存直連走 `signUrl`、代理下載走 `download`，因此讀取校驗需要同時註冊到這兩個 Action：
+
+```ts
+import { FileError, FileSource } from "@univerjs-pro/collaboration-file-service";
+
+// acl 為應用自身的權限服務
+fileService.use("upload", async (context, next) => {
+  if (
+    context.request.source === FileSource.UnitEmbedded &&
+    !(await acl.canEdit(context.userID, context.request.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "Cannot upload to this Unit");
+  }
+  await next();
+});
+
+const requireFileRead = async (
+  context: {
+    readonly userID: string;
+    readonly record: { readonly source: number; readonly assign: string };
+  },
+  next: () => Promise<void>,
+) => {
+  if (
+    context.record.source === FileSource.UnitEmbedded &&
+    !(await acl.canRead(context.userID, context.record.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "File is not accessible");
+  }
+  await next();
+};
+
+fileService.use("signUrl", requireFileRead);
+fileService.use("download", requireFileRead);
+```
+
+如果業務還使用了自訂 `FileSource`，在同一套 Middleware 中補充對應分支即可；完整 ACL 模式見[身分與權限](/server/collaboration/identity-and-authorization)，Middleware 機制見 [Middleware 與 Event](/server/collaboration/middleware-and-events)。
+
+### 3. 對接瀏覽器端 [#web-file-storage]
+
+在已有的 `UniverCollaborationClientPlugin` 設定中補充 3 個檔案路由位址，使用戶端的圖片與附件服務對接上述 HTTP 介面：
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+
+// 在 createUniver({ plugins: [...] }) 中為已有的 UniverCollaborationClientPlugin 補充檔案位址
+// baseURL 為核心協同使用的 API 字首（如 `${location.origin}/universer-api`）
+plugins: [
+  // ...已有外掛
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...已有核心協同設定
+      uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+      signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+      downloadEndpointUrl: `${location.origin}/`,
+    },
+  ],
+]
+```
+
+- **停用本機 base64 圖片服務**：啟用檔案儲存後，應用內只應保留協同用戶端提供的 `IImageIoService`。使用預設時為 `UniverSheetsDrawingPreset` / `UniverDocsDrawingPreset` 傳入 `{ collaboration: true }`；使用外掛模式時在註冊 `UniverDrawingPlugin` 時傳入 `{ override: [[IImageIoService, null]] }`（`IImageIoService` 來自 `@univerjs/core`）。
+- **圖片載入時的認證方式**：瀏覽器發起的 `<img>` 請求不會攜帶自訂 `Authorization` 標頭，且僅在同源時自動攜帶 Cookie。跨來源 Cookie 或純 Bearer Token 場景應使用支援簽名直連的物件儲存（如 `@univerjs-pro/collaboration-file-blob-s3`），或透過反向代理將檔案路由掛載在頁面同源下。
+- **各產品前端設定**：Sheets、Docs 等文件類型的圖片外掛安裝、預設與樣式設定見對應產品指南（如 [Sheets 圖片](/guides/sheets/features/images)、[Docs 圖片](/guides/docs/features/images)）及完整範例 [examples/file-service/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts)。

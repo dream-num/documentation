@@ -1,0 +1,172 @@
+---
+icon: HardDrive
+title: File storage
+description: Understand File Storage's split persistence, direct vs. proxy downloads, and Middleware boundaries, and complete integration.
+---
+
+The File storage module hosts images, attachments, and temporary import/export files for applications connected to [core collaboration](/server/collaboration/quick-start): document data stores only file IDs so snapshots and changesets do not bloat with inline base64 images. All server packages and storage adapters are open source under the **Apache-2.0** license, with source code in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community).
+
+<Callout title="Runnable example">
+  Run `pnpm example:file-service` from the root of [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/file-service) to try it locally (see [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/server/main.ts) and [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts)).  
+  If you already understand the architecture, jump straight to [Integration steps](#integration) or [Configure authorization Middleware](#authorization).
+</Callout>
+
+## Architecture and boundaries [#architecture]
+
+File storage runs in the same server process as core collaboration: they share the Node Transport while maintaining separate Endpoints, Services, and persistence layers. The file service splits metadata and binary content into two independent storage contracts and returns either signed object-storage direct URLs or server-proxied download paths based on storage capabilities.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Browser<br/>Edit · Images & files\"]\n\n    subgraph Server[\"Application server (same process)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routing\"]\n\n        subgraph Endpoints[\"Endpoint layer\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service layer\"]\n            CS[\"Collaboration<br/>Service\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"Collab · File refs\"| CE\n        Transport -->|\"Upload · Sign · Download\"| FE\n        CE --> CS\n        FE --> FS\n    end\n\n    subgraph Storage[\"Persistence layer\"]\n        CDB[(\"Core Adapter<br/>Units & file IDs\")]\n        FDB[(\"Metadata Adapter<br/>File metadata\")]\n        Blob[(\"Blob Store<br/>Binary file content\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    Browser -.->|\"Signed direct URL (opt.)\"| Blob\n    CS --> CDB\n    FS --> FDB\n    FS --> Blob"} />
+
+1. **Decoupled file references and content, split metadata and blobs**: Documents record only `fileID`, while actual files are read and written through File Service. Metadata (`IFileDatabaseAdapter`) and binary content (`IFileBlobStore`) are independent contracts that can be combined with your existing infrastructure (for example, PostgreSQL for metadata and S3-compatible object storage for binary content).
+2. **Direct URLs or proxy downloads based on storage capability**: When loading a file, the client first calls `sign-url` to obtain a download URL. When `IFileBlobStore` supports signed direct URLs (such as `S3FileBlobStore` configured with `directUrl`), it returns an object-storage direct URL for the browser to fetch directly; otherwise it returns a server proxy download path streamed through the `download` endpoint.
+3. **End-user operations separated from internal server calls**: `UniverFileEndpoint` invokes `upload`, `signUrl`, and `openDownload` for end users, enforcing ownership rules and Middleware. `createFile`, `getFile`, `openFile`, `deleteFile`, `listFiles`, and `cleanupExpiredFiles` are intended strictly for internal server code (such as Exchange or cleanup jobs), bypass Middleware, and must not be exposed directly to HTTP clients.
+
+## Routes and Middleware [#middleware]
+
+`UniverFileEndpoint` maps 3 HTTP routes to independent Middleware chains on `UniverFileService` (running directly if no Middleware is registered; throw `FileError("PERMISSION_DENIED", ...)` to reject requests):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP route | Middleware Action | Purpose and policy notes |
+| --- | --- | --- |
+| `POST /universer-api/stream/file/upload` | `upload` | Streamed file upload, executed before reading content bytes; check edit permission on the target Unit, quotas, or rate limits |
+| `GET /universer-api/file/:fileID/sign-url` | `signUrl` | Issue a file download URL; check read permission on the target Unit (covers signed direct-URL object storage deployments) |
+| `GET /universer-api/file/:fileID/download` | `download` | Server-proxied download, executed before opening the content stream; apply the same read permission check as `signUrl` (covers local or proxy download deployments) |
+
+</div>
+
+Files are classified by `FileSource` (exported from `@univerjs-pro/collaboration-file-service`, matching `@univerjs/protocol`) for the `assign` ownership field and cleanup lifecycle:
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-44 [&_td:last-child]:min-w-56">
+
+| `FileSource` | `assign` meaning | Ownership rules and lifecycle |
+| --- | --- | --- |
+| `HttpImport` (1), `HttpExport` (2) | Forced to the uploader's `userID` on upload | Service allows access only when `assign === userID`; temporary files cleaned up automatically on expiry |
+| `UnitEmbedded` (3) | Target `unitID` (required on upload) | Persistent files; the application validates Unit permissions against `assign` in Middleware; not deleted automatically when the Unit is deleted |
+| Other values | Stored as provided | Persistent files; validated and cleaned up by application-defined policies in Middleware |
+
+</div>
+
+## Integration steps [#integration]
+
+### 1. Server-side assembly
+
+Install the File server packages and storage adapters (keep all `@univerjs/*` and `@univerjs-pro/*` packages in your application on the same release version):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local
+```
+
+Assemble `UniverFileService` on top of your existing core `transport` and register the Endpoint:
+
+```ts
+import { resolve } from "node:path";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// Can share the same SQLite file as core collaboration; table schemas are independent
+const fileDatabase = new SQLiteFileDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const blobStore = new LocalFileBlobStore({
+  directory: resolve("./data/files"),
+});
+
+const fileService = new UniverFileService({
+  database: fileDatabase,
+  blobStore,
+});
+
+// Unlimited upload size and 10-minute timeout by default; set explicit limits in production (maxUploadBytes counts actual decompressed bytes read)
+const fileEndpoint = new UniverFileEndpoint(fileService, {
+  maxUploadBytes: 20 * 1024 * 1024,
+  uploadTimeoutMs: 60_000,
+});
+
+transport.register(fileEndpoint);
+```
+
+- **Multi-node and test storage**: For multi-node deployments, switch metadata to `@univerjs-pro/collaboration-file-database-postgres` (initialized via `PostgresFileDatabaseAdapter.create()`) and binary storage to `@univerjs-pro/collaboration-file-blob-s3` (`S3FileBlobStore`, which issues signed object-storage direct URLs when `directUrl` is configured). Both `database` and `blobStore` are required; for tests, use `MemoryFileDatabaseAdapter` and `MemoryFileBlobStore` from `@univerjs-pro/collaboration-file-memory`.
+- **Temporary file expiration cleanup**: By default, `UniverFileService` cleans up `HttpImport` / `HttpExport` files older than 2 hours every 60 minutes, and concurrent execution across multiple nodes is idempotent and safe. To delegate cleanup to your own scheduler, pass `cleanup: false` and call `fileService.cleanupExpiredFiles()` on a schedule.
+- **Registration and shutdown order**: If server-side [Office import and export](/server/collaboration/extensions/exchange) is also enabled, register `UniverFileEndpoint` before `UniverExchangeEndpoint` so that `transport.dispose()` stops Exchange requests first in reverse order. Dispose resources in reverse order of assembly on shutdown:
+
+```ts
+await transport.dispose();
+await fileService.dispose();
+await fileDatabase.dispose();
+await blobStore.dispose();
+```
+
+### 2. Configure authorization Middleware [#authorization]
+
+`upload`, `signUrl`, and `download` each maintain an independent Middleware chain (see [Routes and Middleware](#middleware) for the full mapping). Throw `FileError("PERMISSION_DENIED", ...)` to reject requests in the File module. Because direct object-storage URLs go through `signUrl` while proxy downloads go through `download`, register your read check on both Actions:
+
+```ts
+import { FileError, FileSource } from "@univerjs-pro/collaboration-file-service";
+
+// acl is your application's authorization service
+fileService.use("upload", async (context, next) => {
+  if (
+    context.request.source === FileSource.UnitEmbedded &&
+    !(await acl.canEdit(context.userID, context.request.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "Cannot upload to this Unit");
+  }
+  await next();
+});
+
+const requireFileRead = async (
+  context: {
+    readonly userID: string;
+    readonly record: { readonly source: number; readonly assign: string };
+  },
+  next: () => Promise<void>,
+) => {
+  if (
+    context.record.source === FileSource.UnitEmbedded &&
+    !(await acl.canRead(context.userID, context.record.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "File is not accessible");
+  }
+  await next();
+};
+
+fileService.use("signUrl", requireFileRead);
+fileService.use("download", requireFileRead);
+```
+
+If your application uses custom `FileSource` values, add corresponding branches to the same Middleware. See [Identity and authorization](/server/collaboration/identity-and-authorization) for complete ACL patterns and [Middleware and Events](/server/collaboration/middleware-and-events) for Middleware mechanics.
+
+### 3. Connect the browser client [#web-file-storage]
+
+Add the 3 file route URLs to your existing `UniverCollaborationClientPlugin` configuration so the client's image and attachment services connect to the HTTP endpoints above:
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+
+// Add file URLs to the existing UniverCollaborationClientPlugin in createUniver({ plugins: [...] })
+// baseURL is the API prefix used by core collaboration (e.g., `${location.origin}/universer-api`)
+plugins: [
+  // ...existing plugins
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...existing core collaboration config
+      uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+      signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+      downloadEndpointUrl: `${location.origin}/`,
+    },
+  ],
+]
+```
+
+- **Disable the local base64 image service**: When file storage is enabled, only the `IImageIoService` provided by the collaboration client should remain active. Pass `{ collaboration: true }` to `UniverSheetsDrawingPreset` / `UniverDocsDrawingPreset` in preset mode, or pass `{ override: [[IImageIoService, null]] }` when registering `UniverDrawingPlugin` in plugin mode (`IImageIoService` is imported from `@univerjs/core`).
+- **Authentication when loading images**: Browser `<img>` requests do not attach custom `Authorization` headers and only send cookies automatically on same-origin requests. For cross-origin cookies or Bearer-token-only auth, use object storage with signed direct URLs (such as `@univerjs-pro/collaboration-file-blob-s3`) or mount the file routes under the page's same origin via a reverse proxy.
+- **Product-specific frontend setup**: For image plugin installation, presets, and styles in Sheets, Docs, and other document types, see the respective product guides (such as [Sheets images](/guides/sheets/features/images) and [Docs images](/guides/docs/features/images)) and the complete example [examples/file-service/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts).

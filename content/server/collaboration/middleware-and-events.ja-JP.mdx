@@ -1,26 +1,34 @@
 ---
 icon: Workflow
-title: Middleware と Events
-description: 汎用 Middleware と Events で Transport、Endpoint、Service、共同編集の拡張モジュールを拡張します。
+title: Middleware と Event
+description: Middleware と Event の実行モデル、共同編集コアの拡張点、customData、metadata を理解します。
 ---
 
-ミドルウェアとイベントは、Collaboration SDKの汎用拡張ポイントです。 アイデンティティと認可は、ミドルウェアを介して統合されます。 ミドルウェアは、実行前に操作を検証または制限します。 状態の変化が確認された後にイベントレコードの変更またはトリガーフォローアップ作業を検証します。 サポートロギング、リクエストトレース、メトリック、および派生状態の更新。
+Middleware と Event は、Collaboration SDK の 2 種類の汎用拡張ポイントです。操作の実行中にリクエストをインターセプト・検証したりコンテキストを補完したりする場合は Middleware を使用し、状態変更の確定後に変化を記録したり後続処理をトリガーしたりする場合は Event を使用します。どちらもログ記録、リクエストトレース、メトリクス収集、本人確認・認可の組み込み、派生データの更新に利用できます。
 
 ## 2 つの拡張タイミング
 
+<div className="[&_td:first-child]:whitespace-nowrap">
+
 | | Middleware | Event |
 | --- | --- | --- |
-| 実行時点 | 操作中 | 状態変更の確定後 |
+| 実行タイミング | 1 回の操作の実行中 | 状態変更の確定後 |
 | 操作への参加・拒否 | 可能 | 不可 |
-| 呼び出し Context の補完 | 可能 | イベントが実施するコンテキストと結果を読みます |
-| リスナーの失敗 | 現在の操作が失敗する場合がある | 確定済みのドメイン結果から分離 |
-| 主な用途 | 本人確認、認可、検証、ログ、計時 | 派生インデックス、キャッシュ、メトリクス、プロセス内通知 |
+| 呼び出し Context の補完 | 可能 | Event が運ぶ Context と結果を参照 |
+| Listener の失敗 | 現在の操作が失敗する可能性がある | 隔離され、確定済みのドメイン結果には影響しない |
+| 主な用途 | 本人確認、認可、業務検証、ログ、計測 | 派生インデックス、キャッシュ、メトリクス、プロセス内通知 |
 
-操作が続行できるかどうかを判断する必要がある場合は、ミドルウェアを使用してください。 状態の変更が既に発生したことを観察する必要があるときにのみイベントを使用してください。
+</div>
+
+操作を続行してよいか判断する必要がある場合は Middleware を使用し、すでに確定した状態変更に応答するだけでよい場合は Event を使用します。
 
 ## Middleware の実行モデル
 
-同じアクションのミドルウェアは、登録順に非同期チェーンを形成します。 `await next()`は、次のミドルウェアに入り、SDKの動作は最下の点で動作します。
+1 回の共同編集リクエストは階層ごとに Transport、Endpoint、Service の Middleware チェーンを順に通過し、状態が確定した後に対応する Event が登録順に発火します。
+
+<Mermaid chart={"flowchart LR\n    Req[\"リクエスト / 呼び出し\"] --> TM[\"Transport Middleware<br/>HTTP · Upgrade\"]\n    TM --> M1[\"Action Middleware 1<br/>前処理\"]\n    M1 -->|\"await next()\"| M2[\"Action Middleware 2<br/>前処理\"]\n    M2 -->|\"await next()\"| Core[\"SDK コア操作\"]\n    Core --> M2B[\"後処理\"]\n    M2B --> M1B[\"後処理\"]\n    Core -.->|\"状態確定後\"| Ev[\"Event Listeners\"]"} />
+
+同じ Action の Middleware は登録順に非同期チェーンを構成し、`await next()` で次の層へ進み、最内層で SDK の操作が実行されます。
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -35,19 +43,25 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-ミドルウェアは、アクション固有のリクエストを読み取り、`customData`を介してコールローカルデータを共有したり、`next()`の前に入力またはクエリアプリケーションシステムを検査したり、`next()`が返した後の録画期間または結果を記録したりすることができます。 `CollabError`を投げると、予想されるコラボレーション操作を拒否します。
+Middleware では、その Action の `request` を読み取り、`customData` で 1 回の呼び出し内のデータを共有できます。また、`next()` の前に入力を検証したり業務システムへ問い合わせたりし、`next()` の後に処理時間や結果を記録できます。
 
-トランスポート HTTP ミドルウェアは、`next()` を呼び出すことなく HTTP レスポンスを終了することができます。サービスおよびエンドポイントミドルウェアは静的に `next()`をスキップする代わりに、明示的なエラーで拒否する必要があります。
+各モジュールと各 Action はそれぞれ独立した Middleware チェーンを持ちます。ある Action に Middleware が登録されていない場合、呼び出しはそのまま最内層の SDK 操作へ進みます。インターセプト、監査、または認可が必要な操作には、モジュールと Action ごとに明示的に Middleware を登録してください。
+
+Transport の HTTP Middleware は、`next()` を呼ばずにそのまま HTTP レスポンスを終了できます。一方、Endpoint や Service の Middleware で操作を拒否する場合は、暗黙的に `next()` をスキップするのではなく、明示的なエラー（例：`CollabError`）をスローしてください。
 
 ## Transport Middleware
 
-`transport.use()` は通常の HTTP Middleware を登録し、登録順に実行します。`await next()` で後続の処理に進むか、レスポンスを直接終了できます。`transport.useUpgrade()` は WebSocket ハンドシェイクを処理します。
+`transport.use()` は通常の HTTP Middleware を登録し、登録順に実行します。WebSocket のハンドシェイクは `transport.useUpgrade()` で処理します。
 
-次の例では、HTTP の期間を記録し、リクエストを認証し、信頼できる `userID` を設定し、コラボレーションエンドポイントを登録します。
+次の例では、各 HTTP リクエストの処理時間とルートテンプレートを記録し、今回のリクエストに `traceID` を付与してから Collaboration Endpoint を登録しています。
 
 ```ts
+import { randomUUID } from "node:crypto";
+
 transport.use(async (context, next) => {
   const start = performance.now();
+  context.customData.traceID = readTraceID(context.incomingMessage) ?? randomUUID();
+
   context.response.once("finish", () => {
     recordHttpDuration({
       method: context.incomingMessage.method,
@@ -56,39 +70,35 @@ transport.use(async (context, next) => {
       durationMs: performance.now() - start,
     });
   });
-  await next();
-});
 
-transport.use(async (context, next) => {
-  const user = await authenticate(context.incomingMessage);
-  if (!user) {
-    context.response.statusCode = 401;
-    context.response.end("Authentication required");
-    return;
-  }
-  context.userID = user.userId;
   await next();
 });
 
 transport.register(collaborationEndpoint);
 ```
 
-アプリケーションは、`recordHttpDuration`と`authenticate`を供給します。エンドポイントは、以前のミドルウェアによって設定された`userID`を使用します。 認証前に、期間のオブザーバーが実行されるので、リクエストが記録されます。
+`readTraceID` と `recordHttpDuration` はアプリケーション側で用意します。`context.route?.path` は一致した完全なルートテンプレートであり、処理が Endpoint に到達した時点で利用できます。レスポンスの `finish` イベントを使うことで完了を観測でき、ルート照合前に拒否されたリクエストや未知のパスは `unmatched` として記録されます。
 
-`context.route?.path`は、実行がエンドポイントに到達したら、完全な一致したルートテンプレートです。応答`finish`イベントを使用して、応答が完了したときに測定します。ルーティングと未知のパスが`unmatched`として記録される前の拒否。
+Transport Middleware でログイン状態を検証し、信頼できる `context.userID` を確立する完全な手順については、[本人確認と認可](/server/collaboration/identity-and-authorization)を参照してください。
 
 ## Endpoint Middleware
 
-エンドポイントミドルウェアは、リアルタイムセッションとプレゼンス操作をカバーします。
+`UniverCollabEndpoint` の Middleware は、リアルタイムの Session および Presence 操作に作用します。
 
-| Action | 実行時点 | 主な用途 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action | 実行タイミング | 主な用途 |
 | --- | --- | --- |
-| `connect` | チケット消費と Session 作成後、HELLO 前 | 接続ポリシー、メンバーの表示名とアバター |
-| `joinUnit` | Session が Unit Room に参加する前 | Room への参加許可と Unit の可視性 |
-| `receivePresence` | 参加済み Session からの Presence 受信後、配信前 | 検証と Presence フィルタリング |
-| `sendPresence` | 各 Room メンバーへの Presence 送信前 | 受信者ごとのフィルタリング |
+| `connect` | Ticket 消費・Session 作成後、HELLO の処理前 | 接続ポリシー、メンバー表示名とアバターの補完 |
+| `joinUnit` | Session が Unit Room に参加する前 | Room 参加許可、Unit の可視性チェック |
+| `receivePresence` | 参加済み Session から Presence を受信した後、ブロードキャスト前 | Presence の検証、レート制限、フィルタリング |
+| `sendPresence` | 特定の Room メンバーへ Presence を送信する前 | 受信者ごとの Presence フィルタリング |
+
+</div>
 
 ```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
 endpoint.use("receivePresence", async (context, next) => {
   if (JSON.stringify(context.payload).length > 8_000) {
     throw new CollabError("INVALID_REQUEST", "Presence payload is too large");
@@ -97,21 +107,29 @@ endpoint.use("receivePresence", async (context, next) => {
 });
 ```
 
-エンドポイントの`session.userID`と`session.customData`は、セッションチケットを発行したHTTPリクエストから来ています。エンドポイントは、WebSocketセッション用の`memberID`を作成し、この識別子が再接続後に変更されます。
+Endpoint 内の `context.session.userID` と `context.session.customData` は、Session Ticket を発行した HTTP リクエストから引き継がれます。`memberID` は Endpoint が現在の WebSocket Session に対して発行する識別子であり、再接続すると変化します。
 
 ## Service Middleware
 
-サービスミドルウェアは、権威あるコラボレーションデータのライフサイクルをカバーしています。
+`UniverCollabService` の Middleware は、正式な共同編集データのライフサイクルに作用します。
 
-| Action | 境界 | 主な用途 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action | 操作の境界 | 主な用途 |
 | --- | --- | --- |
-| `readUnitData` | スナップショット、ブロック、変更セットの読み取り前 | 閲覧ポリシー、テナント検査、監査 |
-| `createUnit` | Unit のアトミックな作成前 | 型検査、作成ポリシー、業務ルール |
-| `deleteUnits` | 一括削除の書き込み前 | 削除ポリシーと Unit ごとの検査 |
-| `recoverUnits` | 一括復元の書き込み前 | 復元ポリシーと監査 |
-| `submitChangeset` | 送信を受け取った後、重複排除と OT の前 | 編集権限を確認する、送信サイズを制限する |
-| `applyChangeset` | OT の後、変更セットをドキュメントに適用する前 | 適用前に変換後の操作を検証する |
-| `commitChangeset` | 変更セットを候補状態に適用した後、Adapter が書き込む前 | コンテンツ権限を確認し、今回の送信と一緒に保存するメタデータを設定する |
+| `readUnitData` | snapshot、block、または changeset の読み取り前 | 読み取りルール、テナント分離、監査 |
+| `createUnit` | Unit のアトミックな作成前 | 種別検証、作成権限、初期 metadata の設定 |
+| `deleteUnits` | 削除バッチの Adapter 書き込み前 | 削除ルール、Unit ごとの検証 |
+| `recoverUnits` | 復元バッチの Adapter 書き込み前 | 復元ルール、監査 |
+| `submitChangeset` | 送信受信後、重複排除および OT の前 | 編集権限、送信サイズ制限、入口ログ |
+| `applyChangeset` | OT 完了後、changeset をドキュメントへ適用する前 | 変換後の操作の検証 |
+| `commitChangeset` | 候補状態への適用後、Adapter 書き込み前 | コンテンツ権限検証、今回の送信と共に保存する metadata の設定 |
+
+</div>
+
+1 回の changeset 送信は次の 3 つの段階を順に通過します。revision の競合が発生した場合、`applyChangeset` と `commitChangeset` は新しい `attempt` で再実行されます。
+
+<Mermaid chart={"flowchart LR\n    S[\"submitChangeset<br/>送信ごとに 1 回\"] --> OT[\"重複排除と OT\"]\n    OT --> A[\"applyChangeset<br/>適用前の検証\"]\n    A --> Apply[\"候補状態へ適用\"]\n    Apply --> C[\"commitChangeset<br/>コンテンツ権限 · metadata\"]\n    C --> CAS[\"Adapter CAS 書き込み\"]\n    CAS -.->|\"revision 競合で再試行\"| OT"} />
 
 ```ts
 // 1. 重複排除と OT の前
@@ -124,11 +142,11 @@ service.use("submitChangeset", async (context, next) => {
   await next();
 });
 
-// 2. OT の後、ドキュメントに適用する前
+// 2. OT 完了後、ドキュメントへの適用前
 service.use("applyChangeset", async (context, next) => {
   console.log("applyChangeset", {
-    attempt: context.attempt, // リビジョン競合の再試行ごとに増加
-    currentRevision: context.currentRevision, // OT 後の現在の最新 revision
+    attempt: context.attempt, // revision 競合による再試行ごとに増加
+    currentRevision: context.currentRevision, // OT 後に揃った最新の revision
     // currentRevision に合わせて OT 変換された changeset（context.request.changeset は OT 前の元の送信内容）
     mutations: context.changeset.mutations.length,
   });
@@ -138,36 +156,36 @@ service.use("applyChangeset", async (context, next) => {
 // 3. 候補状態への適用後、ストレージ書き込み前
 service.use("commitChangeset", async (context, next) => {
   console.log("commitChangeset", {
-    attempt: context.attempt, // リビジョン競合の再試行ごとに増加
-    expectedHeadRevision: context.expectedHeadRevision, // ストレージの CAS 書き込みが期待する revision
-    revision: context.changeset.revision, // 永続化される変換済み changeset
+    attempt: context.attempt, // revision 競合による再試行ごとに増加
+    expectedHeadRevision: context.expectedHeadRevision, // ストレージの CAS 書き込みが期待する現在の revision
+    revision: context.changeset.revision, // 変換後に永続化される changeset
     requiredPermissions: context.requiredUnitPermissions.length, // enableUnitPermissionAnalysis が true のときに設定される
   });
   await next();
 });
 ```
 
-`submitChangeset`は、各論理的提出のために一度実行されます。 リビジョン競合により、`applyChangeset`と`commitChangeset`が新しい`attempt`で再実行される場合があります。 これらの段階のミドルウェアは、再試行安全であり、不可逆的な外部メッセージを送信したり、ワンタイムの料金を直接実行したりしないでください。
+`submitChangeset` は論理的な送信 1 回につき 1 度だけ実行されます。一方、`applyChangeset` と `commitChangeset` は再試行に対して安全である必要があり、取り消し不可能な外部通知の送信や一度限りの課金処理を直接行ってはいけません。
 
-## customData の範囲
+## customData のスコープ
 
-`customData`は、単一の呼び出し内でコンテキストを運びます。 発信者はデータを供給することができ、ミドルウェアは、後でミドルウェア、データベースアダプタ、および関連するイベントにそれを追加することができます。 典型的な使用は次のとおりです。
+`customData` は、1 回の呼び出し内でコンテキストを共有するために使用します。呼び出し元から初期値を渡すことも、Middleware の処理途中で値を追加して後続の Middleware、Database Adapter、関連 Event から参照することもできます。主な用途は次のとおりです。
 
-- テナント ID、トレース ID、リクエスト用のロガーを渡す。
-- 呼び出し中に取得した権限の照会結果を再利用する。
-- 計測の開始時刻や監査用のラベルを記録する。
+- テナント ID、trace ID、または今回のリクエスト用ロガーの受け渡し
+- 今回の呼び出し内で取得した権限照会結果の再利用
+- 処理時間の開始時刻や監査ラベルの記録
 
-組み込みのデータベースアダプタは、`customData`を主張しません。 フィールドをドキュメントやチェンジセットと一緒に保存するには、[持続的なメタデータ](#persistent-metadata)を参照してください。
+組み込みの Database Adapter は `customData` を永続化しません。フィールドをドキュメントや changeset と一緒に保存したい場合は、[metadata の永続化](#persistent-metadata)を参照してください。
 
-## メタデータの永続化 [#persistent-metadata]
+## metadata の永続化 [#persistent-metadata]
 
-`metadata` にはアプリケーション独自のデータを保存できます。`UnitRecord.metadata` はドキュメント単位、`ChangesetRecord.metadata` は送信単位で保存されます。
+`metadata` にはアプリケーション独自のデータを保存できます。`UnitRecord.metadata` はドキュメント単位で、`ChangesetRecord.metadata` は送信単位で保存されます。
 
-ドキュメントの作成時に `createUnitFromData()` または `createUnitFromSnapshot()` の入力に `metadata` を渡すか、`createUnit` Middleware で `context.unit.metadata` を設定します。既定値は `{}` です。
+ドキュメント作成時は、`createUnitFromData()` または `createUnitFromSnapshot()` の入力に `metadata` を渡すか、`createUnit` Middleware で `context.unit.metadata` を設定します。指定しない場合の既定値は `{}` です。
 
-`commitChangeset`ミドルウェアでメタデータオブジェクトをアップデートすることができます。 `context.unit.metadata`は、ドキュメントの現在のメタデータから始まり、`context.changeset.metadata`が`{}`として起動します。 それらのタイプ、`UnitMetadata`と`ChangesetMetadata`、`Record<string, unknown>`のエイリアスです。 フィールド値はJSON-serializableでなければなりません。
+changeset 送信時は、`commitChangeset` Middleware で両方の metadata を同時に更新できます。`context.unit.metadata` はドキュメントの現在の値で初期化され、`context.changeset.metadata` は `{}` で初期化されます。型はそれぞれ `UnitMetadata` と `ChangesetMetadata` で、いずれも `Record<string, unknown>` です。フィールドの値は JSON シリアライズ可能である必要があります。
 
-`await next()`を呼び出す前にメタデータを更新します。次の例では、ドキュメントの最後のエディタと投稿のソースを記録します。
+更新は `await next()` を呼び出す前に完了させてください。次の例では、ドキュメントの最終編集者を更新し、今回の送信元を記録しています。
 
 ```ts
 service.use("commitChangeset", async (context, next) => {
@@ -177,18 +195,18 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-Service は更新後の 2 つのオブジェクトを丸ごと Adapter に渡し、変更セットと一緒に保存します。
+Service は更新後の 2 つのオブジェクト全体を Adapter に渡し、今回の送信と一緒に保存します。
 
-- **リビジョンの競合**：再試行時には、最新の Unit メタデータと空の変更セットメタデータを使って `commitChangeset` Middleware を再実行します。
-- **同じ送信の再試行**：すでに成功した送信については、元の変更セットのメタデータを返します。
+- **バージョン競合**：Service が再試行する際は、最新の Unit metadata と空の changeset metadata で `commitChangeset` Middleware を再実行します。
+- **重複送信**：同じ送信がすでに成功している場合、Service は元の changeset の metadata を返します。
 
-ドキュメントのメタデータは Adapter の `getUnit()` が返すレコードの `metadata` で読み取れます。今回の送信分は `submitChangeset()` の成功結果の `changeset.metadata` を参照してください。過去の送信分は `getChangesets()` の戻り値にある `changesets` 配列の各要素の `metadata` から取得できます。
+ドキュメントの metadata を読み取るには、Adapter の `getUnit()` を呼び出して返却レコードの `metadata` を参照します。今回の送信分の metadata は `submitChangeset()` の成功結果に含まれる `changeset.metadata` から取得できます。過去の送信分を確認する場合は `getChangesets()` を呼び出し、返却される `changesets` 配列の各要素の `metadata` を参照してください。
 
-組み込みのSQLiteまたはPostgreSQLアダプタでは、文書とチェンジセットのメタデータもSQLで直接取得できます。そのアダプタのスキーマで定義されたテーブルと列名を使用してください。
+組み込みの SQLite または PostgreSQL Adapter を使用している場合は、SQL でドキュメントや changeset の metadata を直接クエリすることもできます。具体的なテーブル名やカラム名は、該当 Adapter のデータベーススキーマを参照してください。
 
 ## Event の実行モデル
 
-Service は `on()` でプロセス内リスナーを登録し、破棄可能な購読を受け取ります。
+Service は `on()` でプロセス内 Listener を登録し、解除可能な購読オブジェクトを返します。
 
 ```ts
 const subscription = service.on("changesetCommitted", async (event) => {
@@ -201,31 +219,35 @@ const subscription = service.on("changesetCommitted", async (event) => {
 subscription.dispose();
 ```
 
-同じイベントのリスナーは、登録順に順次実行され、各SDKはそれぞれ待っています。 リスナーエラーは、既に定義されたドメイン結果からログオンおよび隔離されます。 たとえば、`changesetCommitted`リスナーに失敗したため、アダプターが既に保存されている変更セットをロールバックしません。
+同じ Event の Listener は登録順に順次実行され、SDK は前の Listener の完了を待ってから次を実行します。Listener がスローしたエラーはログに記録されたうえで隔離され、すでに確定済みのドメイン結果がロールバックされることはありません。
 
-イベントは、インプロセス、回復可能、または非クリティカルフォローアップ作業に適しています。 彼らは、データベースコミットと共有されたトランザクション境界ではなく、外部システムへの配送を保証するものではありません。
+Event は、プロセス内で完結し、再構築可能または非クリティカルな後続処理に適しています。データベースのコミットとトランザクション境界を共有するものではなく、外部システムへの確実な配信も保証しません。
 
-## 基本 Service の Events
+## コア Service の Event
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
 | Event | 確定した事実 | 主な用途 |
 | --- | --- | --- |
-| `unitCreated` | Unit と初期データを作成済み | ローカル一覧キャッシュや派生インデックス |
-| `changesetCommitted` | Adapter が変更セットを保存し、リビジョンを更新した | 配信、メトリクス、派生インデックス |
-| `unitsDeleted` | Adapter が一括削除を確定済み | プロセス内の関連状態の消去 |
-| `unitsRecovered` | Adapter が一括復元を確定済み | プロセス内派生状態の復元 |
+| `unitCreated` | Unit と初期データが作成された | ローカル一覧キャッシュの更新、派生インデックスの構築 |
+| `changesetCommitted` | Adapter が変更セットを保存し、リビジョンを更新した | ブロードキャスト、メトリクス、派生インデックス |
+| `unitsDeleted` | 削除バッチが Adapter により確定された | プロセス内の関連状態のクリーンアップ |
+| `unitsRecovered` | 復元バッチが Adapter により確定された | プロセス内の派生状態の復元 |
 
-`unitCreated` のリスナーでは `event.record.metadata` からドキュメントのメタデータを、`changesetCommitted` のリスナーでは `event.changeset.metadata` から今回の送信のメタデータを取得できます。
+</div>
 
-Endpoint は、同じサービスで `changesetCommitted` に耳を傾け、現在のプロセスでユニットに参加したクライアントに確認された変更をブロードキャストします。 pub/sub アダプターが構成されると、放送はすべてのノードにも到達します。エンドポイントは、明示的な残量、接続解除、エンドポイント処理の `memberLeftUnit` でも、エンドポイントの処理も公開します。
+`unitCreated` リスナーでは `event.record.metadata` からドキュメントの metadata を、`changesetCommitted` リスナーでは `event.changeset.metadata` から今回の送信の metadata を読み取れます。
 
-## 拡張モジュールは独自の拡張ポイントを持つ
+Endpoint は同一 Service 上の `changesetCommitted` を購読し、確定済みの changeset を現在のプロセス内で該当 Unit に参加している Client へブロードキャストします。pub/sub アダプターが構成されている場合、ブロードキャストは他ノードにも到達します。また、Endpoint 自身も `memberLeftUnit` を提供しており、メンバーの明示的な退出、切断、Endpoint の破棄を監視できます。
 
-History、Thread Comment、Worktree は基本 Collaboration Service の Middleware や Events を継承しません。
+## 拡張モジュールの拡張ポイント [#extension-modules]
 
-- History は `getHistoryList`、`listHistoryCreators`、`getHistoryChangesets` の読み取り Middleware を提供します。
-- Comment は追加、返信、編集、削除、解決、一覧の Middleware と `commentCommitted` を提供します。
-- Worktree はライフサイクルと下書き read/submit/commit の Middleware、および作成、状態、マージ、下書きコミットの Events を提供します。
+各共同編集拡張モジュールも同一の Middleware と Event の実行モデルを踏襲しており、所属するサービスと Action ごとに独立したチェーンを持ちます。拡張モジュールを有効化する際は、対応するページでルート、Action 一覧、拡張ポイントを確認してください。
 
-各モジュールごとにルールをインストールします。 コアサービスのログ、テナント、または認証ミドルウェアは、これらのモジュールを自動的にカバーしません。
+- [バージョン履歴 · ルートと Middleware](/server/collaboration/extensions/history#middleware)
+- [スレッドコメント · ルートと Middleware](/server/collaboration/extensions/comments#middleware)
+- [ファイルストレージ · ルートと Middleware](/server/collaboration/extensions/file-storage#middleware)
+- [Office インポート・エクスポート · ルートと Middleware](/server/collaboration/extensions/exchange#middleware)
+- [Worktree · ルートと Middleware](/server/collaboration/extensions/worktree#middleware)
 
-既存のユーザーや ACL をこれらの境界に対応付ける具体例は[本人確認と認可](/server/collaboration/identity-and-authorization)に進んでください。
+上記の Middleware 境界を使ってアプリケーション既存の認証・ACL システムを接続する手順については、[本人確認と認可](/server/collaboration/identity-and-authorization)を参照してください。

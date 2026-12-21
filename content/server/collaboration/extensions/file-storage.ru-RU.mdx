@@ -1,0 +1,172 @@
+---
+icon: HardDrive
+title: Хранение файлов
+description: Изучите архитектуру раздельного хранения, прямые и прокси-ссылки скачивания и границы Middleware для хранения файлов.
+---
+
+Модуль хранения файлов управляет изображениями и вложениями документов, а также временными файлами импорта и экспорта для приложений на базе [ядра совместной работы](/server/collaboration/quick-start): в данных документа хранится только ID файла, чтобы снимки и changeset не раздувались из-за встроенных base64-изображений. Серверные пакеты и адаптеры хранения полностью открыты под лицензией **Apache-2.0**, исходный код размещён в [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community).
+
+<Callout title="Запускаемый пример">
+  Выполните `pnpm example:file-service` в корне репозитория [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/file-service) для локального запуска (исходный код: [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/server/main.ts) и [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts)).  
+  Если вы уже знакомы с архитектурой, переходите сразу к [шагам интеграции](#integration) или [настройке Middleware прав доступа](#authorization).
+</Callout>
+
+## Архитектура и границы [#architecture]
+
+Сервис хранения файлов работает в том же серверном процессе, что и ядро совместной работы: разделяет с ним Node Transport, но поддерживает собственные Endpoint, Service и слой хранения. Сервис разделяет метаданные и содержимое файлов на два независимых контракта хранения и в зависимости от возможностей хранилища возвращает либо прямую подписанную ссылку объектного хранилища, либо путь прокси-скачивания через сервер.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Браузер<br/>Правка · Вложения\"]\n\n    subgraph Server[\"Бэкенд приложения (один процесс)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Аутентификация · Роутинг\"]\n\n        subgraph Endpoints[\"Уровень Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Уровень Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"Совместная работа · Ссылки\"| CE\n        Transport -->|\"Загрузка · Подпись · Скачивание\"| FE\n        CE --> CS\n        FE --> FS\n    end\n\n    subgraph Storage[\"Слой хранения\"]\n        CDB[(\"Core Adapter<br/>Документы и ID файлов\")]\n        FDB[(\"Metadata Adapter<br/>Метаданные файлов\")]\n        Blob[(\"Blob Store<br/>Бинарное содержимое\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    Browser -.->|\"Прямая ссылка (опц.)\"| Blob\n    CS --> CDB\n    FS --> FDB\n    FS --> Blob"} />
+
+1. **Разделение ссылок и содержимого, метаданных и бинарных данных**: в документе сохраняется только `fileID`, а фактические файлы читаются и записываются через File Service. Метаданные (`IFileDatabaseAdapter`) и содержимое (`IFileBlobStore`) независимы и комбинируются под вашу инфраструктуру (например, PostgreSQL для метаданных и S3-совместимое объектное хранилище для содержимого).
+2. **Прямая ссылка или прокси-скачивание по возможностям хранилища**: при загрузке файла клиент сначала обращается к `sign-url` за адресом скачивания. Если `IFileBlobStore` поддерживает подписанные прямые ссылки (например, `S3FileBlobStore` с параметром `directUrl`), возвращается прямая ссылка на объектное хранилище для скачивания браузером напрямую; иначе возвращается путь серверного прокси, потоково отдающий файл через маршрут `download`.
+3. **Разделение пользовательских операций и внутренних серверных вызовов**: `UniverFileEndpoint` вызывает методы `upload`, `signUrl` и `openDownload` для конечных пользователей, проверяя принадлежность источника и выполняя Middleware; методы `createFile`, `getFile`, `openFile`, `deleteFile`, `listFiles` и `cleanupExpiredFiles` предназначены только для внутреннего серверного кода (например, сервиса импорта/экспорта или задач очистки), не запускают Middleware и не должны напрямую открываться HTTP-клиентам.
+
+## Маршруты и Middleware [#middleware]
+
+`UniverFileEndpoint` сопоставляет 3 HTTP-маршрута с независимыми цепочками Middleware в `UniverFileService` (без зарегистрированных Middleware выполняется напрямую; для отказа выбрасывается `FileError("PERMISSION_DENIED", ...)`):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP-маршрут | Middleware Action | Назначение и ключевые правила |
+| --- | --- | --- |
+| `POST /universer-api/stream/file/upload` | `upload` | Потоковая загрузка файла, выполняется до чтения байтов; проверка прав редактирования целевого Unit, квот и ограничений частоты |
+| `GET /universer-api/file/:fileID/sign-url` | `signUrl` | Получение адреса скачивания файла; проверка прав чтения целевого Unit (покрывает развёртывания с прямыми ссылками объектного хранилища) |
+| `GET /universer-api/file/:fileID/download` | `download` | Серверное прокси-скачивание, выполняется до открытия потока содержимого; проверка прав чтения, согласованная с `signUrl` (покрывает локальное и прокси-скачивание) |
+
+</div>
+
+Файлы разделяются по `FileSource` (экспортируется из `@univerjs-pro/collaboration-file-service`, соответствует `@univerjs/protocol`) по значению поля принадлежности `assign` и жизненному циклу очистки:
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-44 [&_td:last-child]:min-w-56">
+
+| `FileSource` | Значение `assign` | Правила принадлежности и жизненный цикл |
+| --- | --- | --- |
+| `HttpImport` (1), `HttpExport` (2) | При загрузке принудительно устанавливается в `userID` загрузившего | Service разрешает доступ только при `assign === userID`; временные файлы, автоматически очищаются по истечении срока |
+| `UnitEmbedded` (3) | Целевой `unitID` (обязателен при загрузке) | Постоянные файлы; приложение проверяет права к Unit по `assign` в Middleware; не удаляются автоматически при удалении Unit |
+| Прочие значения | Сохраняется как есть | Постоянные файлы; приложение самостоятельно задаёт проверки и политику очистки в Middleware |
+
+</div>
+
+## Шаги интеграции [#integration]
+
+### 1. Сборка на сервере
+
+Установите серверные пакеты File и адаптеры хранения (все пакеты `@univerjs/*` и `@univerjs-pro/*` в приложении должны принадлежать к одному релизу):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local
+```
+
+Соберите `UniverFileService` поверх существующего `transport` и зарегистрируйте Endpoint:
+
+```ts
+import { resolve } from "node:path";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// Может использовать тот же файл SQLite, что и ядро; таблицы независимы
+const fileDatabase = new SQLiteFileDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const blobStore = new LocalFileBlobStore({
+  directory: resolve("./data/files"),
+});
+
+const fileService = new UniverFileService({
+  database: fileDatabase,
+  blobStore,
+});
+
+// По умолчанию размер загрузки не ограничен, таймаут — 10 минут; в production рекомендуется явно задать лимиты (maxUploadBytes считается по фактически прочитанным байтам после распаковки)
+const fileEndpoint = new UniverFileEndpoint(fileService, {
+  maxUploadBytes: 20 * 1024 * 1024,
+  uploadTimeoutMs: 60_000,
+});
+
+transport.register(fileEndpoint);
+```
+
+- **Несколько узлов и тестовое хранилище**: для многоузлового развёртывания замените метаданные на `@univerjs-pro/collaboration-file-database-postgres` (инициализация через `PostgresFileDatabaseAdapter.create()`), а бинарное хранилище — на `@univerjs-pro/collaboration-file-blob-s3` (`S3FileBlobStore` с опцией `directUrl` для выдачи прямых ссылок); оба параметра `database` и `blobStore` обязательны — для тестов используйте `MemoryFileDatabaseAdapter` и `MemoryFileBlobStore` из `@univerjs-pro/collaboration-file-memory`.
+- **Очистка временных файлов**: по умолчанию `UniverFileService` каждые 60 минут автоматически удаляет файлы `HttpImport` / `HttpExport` старше 2 часов; параллельный запуск на нескольких узлах идемпотентен. Чтобы передать расписание планировщику приложения, укажите `cleanup: false` и периодически вызывайте `fileService.cleanupExpiredFiles()`.
+- **Порядок регистрации и остановки**: если одновременно подключён серверный [Импорт и экспорт Office](/server/collaboration/extensions/exchange), регистрируйте `UniverFileEndpoint` раньше `UniverExchangeEndpoint`, чтобы `transport.dispose()` при обратном освобождении сначала остановил запросы Exchange. При остановке освобождайте компоненты в порядке, обратном сборке:
+
+```ts
+await transport.dispose();
+await fileService.dispose();
+await fileDatabase.dispose();
+await blobStore.dispose();
+```
+
+### 2. Настройка Middleware прав доступа [#authorization]
+
+`upload`, `signUrl` и `download` поддерживают независимые цепочки Middleware (полную таблицу см. в разделе [Маршруты и Middleware](#middleware)). При отказе модуль File выбрасывает `FileError("PERMISSION_DENIED", ...)`; прямые ссылки объектного хранилища проходят через `signUrl`, а прокси-скачивание — через `download`, поэтому проверку прав чтения необходимо регистрировать на обоих Action:
+
+```ts
+import { FileError, FileSource } from "@univerjs-pro/collaboration-file-service";
+
+// acl — сервис проверки прав вашего приложения
+fileService.use("upload", async (context, next) => {
+  if (
+    context.request.source === FileSource.UnitEmbedded &&
+    !(await acl.canEdit(context.userID, context.request.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "Cannot upload to this Unit");
+  }
+  await next();
+});
+
+const requireFileRead = async (
+  context: {
+    readonly userID: string;
+    readonly record: { readonly source: number; readonly assign: string };
+  },
+  next: () => Promise<void>,
+) => {
+  if (
+    context.record.source === FileSource.UnitEmbedded &&
+    !(await acl.canRead(context.userID, context.record.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "File is not accessible");
+  }
+  await next();
+};
+
+fileService.use("signUrl", requireFileRead);
+fileService.use("download", requireFileRead);
+```
+
+Если в приложении используются пользовательские значения `FileSource`, добавьте соответствующие ветки в те же Middleware; полные паттерны ACL см. в [Идентификация и авторизация](/server/collaboration/identity-and-authorization), а механизм Middleware — в [Middleware и Events](/server/collaboration/middleware-and-events).
+
+### 3. Подключение на стороне браузера [#web-file-storage]
+
+Добавьте 3 адреса файловых маршрутов в существующую конфигурацию `UniverCollaborationClientPlugin`, чтобы клиентский сервис изображений и вложений работал через перечисленные HTTP-маршруты:
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+
+// В createUniver({ plugins: [...] }) дополните существующий UniverCollaborationClientPlugin адресами файлов
+// baseURL — префикс API ядра совместной работы (например, `${location.origin}/universer-api`)
+plugins: [
+  // ...существующие плагины
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...существующая конфигурация ядра совместной работы
+      uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+      signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+      downloadEndpointUrl: `${location.origin}/`,
+    },
+  ],
+]
+```
+
+- **Отключение локального base64-сервиса изображений**: при включении хранения файлов в приложении должен остаться только `IImageIoService`, предоставляемый клиентом совместной работы. При использовании пресетов передайте `{ collaboration: true }` в `UniverSheetsDrawingPreset` / `UniverDocsDrawingPreset`; в режиме плагинов передайте `{ override: [[IImageIoService, null]] }` при регистрации `UniverDrawingPlugin` (`IImageIoService` импортируется из `@univerjs/core`).
+- **Аутентификация при загрузке изображений**: браузерные запросы `<img>` не отправляют пользовательский заголовок `Authorization` и передают Cookie только в пределах одного источника (same-origin). Для кросс-доменных Cookie или чистых Bearer Token используйте объектное хранилище с подписанными прямыми ссылками (например, `@univerjs-pro/collaboration-file-blob-s3`) либо смонтируйте файловые маршруты под тем же origin через обратный прокси.
+- **Настройка фронтенда по продуктам**: установку плагинов изображений, пресеты и стили для Sheets, Docs и других типов документов см. в руководствах продуктов (например, [Изображения Sheets](/guides/sheets/features/images), [Изображения Docs](/guides/docs/features/images)) и в полном примере [examples/file-service/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts).

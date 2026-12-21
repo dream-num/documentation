@@ -1,36 +1,38 @@
 ---
 icon: ShieldCheck
 title: Identité et autorisations
-description: Raccordez votre système d’authentification et d’autorisation via les Middleware Transport, Endpoint et Service.
+description: Raccordez le système d’authentification et d’autorisation existant de votre application via les Middleware Transport, Endpoint et Service.
 ---
 
-Le Univer Collaboration SDK ne définit pas les utilisateurs, les rôles ou un modèle ACL. Une application établit une identité de confiance dans le Middleware Transport et protège ensuite les Sessions en temps réel et les données de collaboration faisant autorité avec Endpoint et Service Middlesware.
-
-Cette page applique [Middleware et événements](/server/collaboration/middleware-and-events) à une tâche concrète : intégrer l'identité et l'autorisation par Middleware.
+Le Univer Collaboration SDK ne définit ni utilisateurs, ni rôles, ni modèle ACL. L’application établit une identité de confiance dans un Middleware Transport, puis applique son ACL à chaque frontière d’opération via les Middleware Endpoint et Service. Pour le modèle d’exécution des chaînes de Middleware, les points d’extension généraux et `metadata`, consultez [Middleware et Event](/server/collaboration/middleware-and-events).
 
 ## Exemple exécutable [#runnable-example]
 
-Pour essayer d’abord le comportement des permissions, exécutez `pnpm example:permissions` à la racine du dépôt [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions), ouvrez `http://127.0.0.1:3010` et passez d’un compte intégré à l’autre :
+Pour tester d’abord le comportement des permissions, exécutez `pnpm example:permissions` à la racine du dépôt [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions), ouvrez `http://127.0.0.1:3010` et changez de compte intégré :
 
-1. Avec Bob (éditeur), modifiez une cellule.
-2. Passez à Casey (lecture seule) et vérifiez que la modification est visible mais non modifiable.
+1. Modifiez une cellule avec Bob (éditeur).
+2. Passez à Casey (lectrice) et vérifiez que la modification est visible mais non modifiable.
 3. Passez à Dana (sans accès) et vérifiez que le document ne s’ouvre pas.
 
-Si vous préférez d’abord comprendre le fonctionnement de l’intégration, commencez par le modèle d’identité et les frontières d’autorisation ci-dessous.
+Si vous préférez d’abord comprendre le principe d’intégration, commencez directement par le modèle d’identité et les frontières d’autorisation ci-dessous.
 
 ## Modèle d’identité
 
-| Identifiant | Fournisseur | Signification et vie |
-| --- | --- | --- |
-| `userID` | Application | Identité métier stable et auteur des jeux de modifications confirmés |
-| `memberID` | Endpoint | ID du membre en ligne pour une Session WebSocket ; change après reconnexion |
-| `sid + reqId` | Client | Identité d’une soumission de modifications, stable lors des nouvelles tentatives |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap">
 
-les champs de profil d'utilisateur soumis par le navigateur, `memberID`, et les révisions ne peuvent pas se substituer à l'authentification de l'application. `context.userID`.
+| Identifiant   | Fourni par  | Signification et cycle de vie                                                |
+| ------------- | ----------- | ---------------------------------------------------------------------------- |
+| `userID`      | Application | Identité métier stable, également auteur des changesets confirmés            |
+| `memberID`    | Endpoint    | ID du membre en ligne pour la Session WebSocket courante ; change à la reconnexion |
+| `sid + reqId` | Client      | Identité d’idempotence d’une soumission de changeset ; inchangée lors des nouvelles tentatives |
 
-## Établir l’identité dans les Middleware Transport
+</div>
 
-Le Transport exécute Middleware pour chaque requête HTTP Collaboration. Une application peut lire un cookie, une session ou un jeton porteur et joindre le résultat authentifié au Contexte :
+Les informations de profil envoyées par le navigateur, `memberID` et la révision ne peuvent pas remplacer l’authentification applicative. L’application doit associer sa propre clé primaire utilisateur stable à `context.userID`.
+
+## Établir l’identité dans un Middleware Transport
+
+À chaque requête HTTP collaborative reçue, le Transport exécute ses Middleware. L’application peut lire un Cookie, une Session ou un Bearer Token et attacher le résultat authentifié au Context :
 
 ```ts
 transport.use(async (context, next) => {
@@ -45,7 +47,7 @@ transport.use(async (context, next) => {
 });
 ```
 
-Lorsque l'authentification échoue, mettre fin à la réponse HTTP sans appeler `next()` :
+En cas d’échec d’authentification, terminez directement la réponse HTTP sans appeler `next()` :
 
 ```ts
 transport.use(async (context, next) => {
@@ -61,40 +63,46 @@ transport.use(async (context, next) => {
 });
 ```
 
-Le SDK n’impose ni noms de Cookie, ni formats de jeton, ni tables utilisateur, ni parcours de connexion.
+Le SDK n’impose aucun nom de Cookie, format de jeton, schéma de table utilisateur ni parcours de connexion.
 
-## Transmission de l’identité à une Session WebSocket
+## Comment l’identité est transmise à la Session WebSocket
 
-Le chemin WebSocket ne fait pas confiance aux champs utilisateurs dans les charges utiles du client. L'Endpoint transporte un contexte HTTP authentifié dans une session en temps réel au moyen d'un ticket de session unique:
+Le canal WebSocket ne fait pas confiance aux champs utilisateur présents dans les charges utiles du client. L’Endpoint transfère le Context HTTP authentifié vers la Session temps réel à l’aide d’un Session Ticket à usage unique :
 
 ```text
 Requête HTTP de Session Ticket
-  → authentification par les Middleware Transport
-  → l’Endpoint stocke { userID, customData }
-  → renvoie un ticket opaque à usage unique
-  → l’ouverture WebSocket consomme le ticket
-  → crée la Session { userID, memberID, customData }
+  → Le Middleware Transport vérifie l’identité
+  → L’Endpoint enregistre { userID, customData }
+  → Renvoie un ticket opaque à usage unique
+  → L’ouverture WebSocket consomme le ticket
+  → Crée la Session { userID, memberID, customData }
 ```
 
-La chaîne de tickets ne contient ni `userID` ni `customData`. `memberID` n'identifie que la connexion actuelle, et ce n'est pas un titre d'identité indépendant. Dans un déploiement multi-nœuds avec une billetterie partagée, le `customData` stocké est sérialisé, de sorte qu'il doit rester jSON-sérializable.
+La chaîne du ticket ne contient ni `userID` ni `customData`. `memberID` n’identifie que la connexion courante et ne constitue pas un justificatif d’identité autonome. En déploiement multi-nœuds avec stockage partagé des tickets, le `customData` stocké est sérialisé et doit donc être sérialisable en JSON.
 
-## Autoriser à la bonne frontière
+## Appliquer l’autorisation à la bonne frontière [#authorization-boundaries]
 
-| Comportement à protéger | Middleware |
-| --- | --- |
-| Entrée HTTP de collaboration | Transport `use()` |
-| Connexion WebSocket | Endpoint `connect` |
-| Entrée dans une Room d’Unit | Endpoint `joinUnit` |
-| Lecture des instantanés, blocs ou jeux de modifications | Service `readUnitData` |
-| Soumission de modifications de contenu | Service `submitChangeset` |
-| Permissions de contenu et plages protégées | Service `commitChangeset` |
-| Création d’une Unit | Service `createUnit` |
-| Suppression d’Units | Service `deleteUnits` |
-| Restauration d’Units | Service `recoverUnits` |
+Le Collaboration SDK sépare authentification et autorisation métier en couches : le Middleware Transport établit un `userID` de confiance, tandis que les Middleware Endpoint et Service appliquent l’ACL applicative à chaque frontière d’opération. Chaque Action de chaque module maintient sa propre chaîne de Middleware indépendante ; un Action sans Middleware enregistré exécute directement l’opération cible. Enregistrez explicitement votre politique ACL sur tous les Action pertinents des modules activés pour constituer une frontière d’autorisation serveur complète.
 
-Endpoint `joinUnit` contrôle uniquement si une session peut entrer dans une salle en temps réel. Les instantanés et les changements manquants peuvent être lus directement sur HTTP, de sorte qu'un contrôle JOIN ne peut pas remplacer `readUnitData`. De même, une interface utilisateur client en lecture seule est un indice de produit et ne remplace pas la politique `submitChangeset` sur le serveur.
+<div className="[&_code]:whitespace-nowrap [&_td:last-child]:whitespace-nowrap">
 
-## Protéger la lecture, JOIN et l’édition
+| Comportement à protéger                                   | Middleware correspondant  |
+| --------------------------------------------------------- | ------------------------- |
+| Point d’entrée HTTP collaboratif                          | Transport `use()`         |
+| Établissement de connexion WebSocket                      | Endpoint `connect`        |
+| Entrée dans une Unit Room                                 | Endpoint `joinUnit`       |
+| Lecture d’un Snapshot, d’un Block ou d’un Changeset       | Service `readUnitData`    |
+| Soumission de modifications de contenu                    | Service `submitChangeset` |
+| Vérification des permissions de contenu et plages protégées | Service `commitChangeset` |
+| Création d’une Unit                                       | Service `createUnit`      |
+| Suppression d’Units                                       | Service `deleteUnits`     |
+| Restauration d’Units                                      | Service `recoverUnits`    |
+
+</div>
+
+`joinUnit` sur l’Endpoint détermine uniquement si une Session peut rejoindre la Room temps réel. Les snapshots et changesets manquants pouvant être lus directement en HTTP, un contrôle sur JOIN ne remplace pas `readUnitData`. De même, une interface client en lecture seule n’est qu’un indice produit et ne remplace pas la politique serveur sur `submitChangeset`.
+
+## Protéger la lecture, le JOIN et l’édition
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -125,13 +133,13 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-Cette règle exige un droit de modification pour chaque changeset. Si les lecteurs peuvent commenter, utilisez `isCommentOnlyChangeset()` comme dans l’[exemple côté serveur](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts) pour autoriser séparément les ancres de commentaires.
+Cette politique exige un droit d’édition pour tous les changesets. Si les lecteurs sont également autorisés à commenter, référez-vous à l’[implémentation serveur de l’exemple](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts) et utilisez `isCommentOnlyChangeset()` pour identifier les changesets purement dédiés aux commentaires avant de vérifier le droit de commentaire.
 
-### Vérifications des permissions de contenu
+### Vérification des permissions de contenu
 
-`submitChangeset` gère l’autorisation d’édition au niveau de l’Unit. Pour vérifier des permissions de contenu plus fines telles que la protection de feuille ou de plage, activez `enableUnitPermissionAnalysis: true` lors de la création de `UniverCollabService`.
+`submitChangeset` assure l’autorisation d’édition au niveau de l’Unit ; pour contrôler des permissions de contenu plus fines telles que la protection de feuille ou de plage, activez `enableUnitPermissionAnalysis: true` lors de la création de `UniverCollabService`.
 
-Cette option analyse uniquement les permissions requises par le changeset ; **elle ne rejette jamais une soumission automatiquement**. Le Service place le résultat dans `context.requiredUnitPermissions` du Middleware `commitChangeset`, où l’application vérifie chaque entrée par rapport à son ACL et lève `CollabError("PERMISSION_DENIED", ...)` en cas de refus :
+Cette option analyse uniquement les permissions requises par le changeset et **ne rejette pas automatiquement la soumission**. Le Service place le résultat de l’analyse dans `context.requiredUnitPermissions` du Middleware `commitChangeset`, où l’application vérifie chaque entrée par rapport à son ACL et lève `CollabError("PERMISSION_DENIED", ...)` en cas de refus :
 
 ```ts
 import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
@@ -151,11 +159,11 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-Les champs `objectType` et `action` correspondent aux énumérations `UnitObject` et `UnitAction` de `@univerjs/protocol`. Consultez l’[exemple de permissions au niveau des objets](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions) pour voir l’utilisation.
+Les champs `objectType` et `action` de chaque entrée correspondent aux énumérations `UnitObject` et `UnitAction` de `@univerjs/protocol`. Consultez l’[exemple de permissions au niveau des objets](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions) pour voir un cas complet.
 
 ## Protéger le cycle de vie des Units
 
-Le protocole de collaboration ouvre des unités qui existent déjà. -Créer document-- est normalement une API d'application qui écrit un enregistrement de produit et une ACL avant qu'elle n'appelle `createUnitFromData()` ou `createUnitFromSnapshot()`. Le cycle de vie nécessite également la protection du service Middleware :
+Le protocole collaboratif ouvre des Units déjà existantes. La « création de document » passe généralement par l’API propre de l’application, qui enregistre d’abord les métadonnées produit et l’ACL avant d’appeler `createUnitFromData()` ou `createUnitFromSnapshot()`. Ce cycle de vie doit lui aussi être protégé par des Middleware Service :
 
 ```ts
 service.use("createUnit", async (context, next) => {
@@ -175,11 +183,11 @@ service.use("deleteUnits", async (context, next) => {
 });
 ```
 
-Protégez `recoverUnits` séparément. Un utilisateur qui avait une fois la permission de supprimer ne conserve pas nécessairement la permission de récupération.
+Protégez `recoverUnits` séparément : un utilisateur ayant eu le droit de supprimer ne conserve pas nécessairement le droit de restaurer.
 
-## Réutiliser les recherches via customData
+## Réutiliser les résultats de requête via customData
 
-Middleware dans le même service d'appel peut utiliser `customData` pour éviter les requêtes dupliquées:
+Les Middleware d’un même appel Service peuvent partager le résultat d’une vérification via `customData` afin d’éviter les requêtes redondantes :
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -193,31 +201,30 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-`customData` appartient uniquement à l'appel ou à la session en cours et n'est pas maintenu automatiquement. Les rôles, les ACL et les relations locataires restent dans le stockage des applications.
+`customData` n’appartient qu’à l’appel ou à la Session en cours et n’est pas persisté automatiquement. Les rôles, les ACL et les relations de locataire restent dans le stockage de l’application.
 
-## Des politiques distinctes pour les extensions
+## Configurer les politiques d’autorisation des modules d’extension [#extension-modules]
 
-History, Thread Comment, Worktree, File et Exchange disposent chacun de leur propre middleware de service :
+History, Thread Comment, Worktree, File et Office Exchange s’exécutent chacun comme un service indépendant et appliquent les autorisations via leurs propres Middleware. Lorsque vous activez ces modules, réutilisez le même service ACL applicatif et enregistrez vos politiques sur les Action correspondants des modules activés, sans créer de modèle de permissions distinct.
 
-- La liste d'historiques et les modifications doivent vérifier que l'appelant peut lire l'unité.
-- La liste des commentaires devrait vérifier l'accès à la lecture, tout en ajoutant, en répondant, en modifiant et en supprimant la politique des commentaires.
-- Worktree nécessite des vérifications distinctes de la visibilité, des modifications de projet, des modifications d'état et de la fusion.
-- Un Worktree fusionne dans le coffre passe toujours par le coffre Service Middleware.
-- Fichier `upload` doit vérifier l'accès à l'unité cible, tandis que `signUrl` et `download` vérifient l'accès en lecture.
-- Échangez `import` et `export` sont l'endroit approprié pour les contrôles des quotas et pour les contrôles d'accès à l'unité source; la création de l'unité importée et la lecture de l'Unité exportée passent toujours par le Middleware de service de base.
+À l’exception du module File qui lève `FileError("PERMISSION_DENIED", ...)`, le cœur collaboratif ainsi que History, Comment, Worktree et Exchange renvoient tous l’erreur standard de refus d’accès en levant `CollabError("PERMISSION_DENIED", ...)`. Les Action à protéger et les exemples de code pour chaque extension figurent dans les pages dédiées :
 
-Les règles installées sur le service de collaboration de base ne protègent pas automatiquement ces modules. Le même service de politique d'application devrait être réutilisé plutôt qu'un modèle de données ACL séparé construit pour chaque extension.
+- [Historique des versions](/server/collaboration/extensions/history#authorization) : protéger les trois Action de lecture `getHistoryList`, `listHistoryCreators` et `getHistoryChangesets`.
+- [Commentaires](/server/collaboration/extensions/comments#authorization) : protéger la lecture, l’écriture et la suppression des commentaires.
+- [Stockage de fichiers](/server/collaboration/extensions/file-storage#authorization) : protéger `upload`, `signUrl` et `download` pour les fichiers `UnitEmbedded`.
+- [Import et export Office](/server/collaboration/extensions/exchange#authorization) : protéger les tâches d’import/export, les quotas ainsi que l’accès aux Units sources et aux snapshots.
+- [Worktree](/server/collaboration/extensions/worktree#authorization) : protéger le cycle de vie des Worktrees, la collaboration sur brouillon et l’admission dans les salles de brouillon.
 
 ## Définir l’utilisateur courant côté client
 
-`UserManagerService.setCurrentUser()` définit l'identifiant utilisateur, le nom et l'avatar pour l'instance Univer actuelle, et les composants frontend lisent ces valeurs à partir de là. Le filtre --Concern me-- du panneau de commentaires, par exemple, utilise cet identifiant utilisateur pour afficher les commentaires qui impliquent l'utilisateur courant.
+`UserManagerService.setCurrentUser()` définit l’ID utilisateur, le nom et l’avatar de l’instance Univer courante ; les composants frontend y lisent ces valeurs. Par exemple, le filtre « Me concernant » du panneau de commentaires s’appuie sur cet ID utilisateur pour afficher les commentaires impliquant l’utilisateur courant.
 
-Appelez-le après la création de l'instance Univer et avant que le document ne soit chargé :
+Appelez cette méthode après la création de l’instance Univer et avant le chargement du document :
 
 ```ts
 import { UserManagerService } from "@univerjs/core";
 
-// currentUser is your application profile; id/name/avatar are example field names.
+// currentUser correspond au profil utilisateur récupéré par votre application ; id/name/avatar sont des noms de champs d’exemple.
 univer
   .__getInjector()
   .get(UserManagerService)
@@ -228,4 +235,4 @@ univer
   });
 ```
 
-Cartez l'identifiant utilisateur stable de l'application sur `userID` et gardez-le identique à celui authentifié `context.userID` sur le serveur. Les noms de membres et les avatars partagés pendant la collaboration sont définis dans le Middleware `connect` du serveur, comme décrit dans [Présence](/server/collaboration/presence).
+Associez l’ID utilisateur stable de votre application à `userID` et veillez à ce qu’il corresponde au `context.userID` authentifié côté serveur. Le nom et l’avatar des membres partagés pendant la collaboration sont définis dans le Middleware serveur `connect` ; voir [Présence et curseurs collaboratifs](/server/collaboration/presence).

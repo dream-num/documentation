@@ -1,26 +1,34 @@
 ---
 icon: Workflow
-title: Middleware 與 Events
-description: 使用通用 Middleware 和 Events 擴充 Transport、Endpoint、Service 與協同擴充模組。
+title: Middleware 與 Event
+description: 了解 Middleware 與 Event 執行模型，以及核心協同的擴充點、customData 與 metadata。
 ---
 
-Middleware 與 Event 是 Collaboration SDK 的通用擴充套件點。身分與權限透過 Middleware 接入。操作執行前需要校驗或限制時使用 Middleware，狀態確認後需要記錄變化或觸發後續處理時使用 Event。兩者都可用於日誌、請求追蹤、指標採集和派生資料更新。
+Middleware 與 Event 是 Collaboration SDK 的兩類通用擴充點。操作執行期間需要攔截、校驗或補充上下文時使用 Middleware；狀態確認之後需要記錄變化或觸發後續處理時使用 Event。兩者都可用於日誌、請求追蹤、指標採集、身分與權限接入以及衍生資料更新。
 
 ## 兩種擴充時機
 
-| | Middleware | Event |
-| --- | --- | --- |
-| 執行時機 | 操作期間 | 狀態變化確認之後 |
-| 能否參與或拒絕操作 | 能 | 不能 |
-| 能否補充呼叫 Context | 能 | 讀取 Event 攜帶的 Context 和結果 |
-| 監聽器失敗 | 可能使目前操作失敗 | 與已確定的領域結果隔離 |
-| 典型用途 | 身分、授權、驗證、日誌、計時 | 衍生索引、快取、指標、程序內通知 |
+<div className="[&_td:first-child]:whitespace-nowrap">
 
-判斷方式如下：需要決定操作能否繼續時使用 Middleware；只需確認某個狀態變化已經發生時使用 Event。
+|                      | Middleware                       | Event                            |
+| -------------------- | -------------------------------- | -------------------------------- |
+| 執行時機             | 一次操作執行過程中               | 狀態變化確認之後                 |
+| 能否參與或拒絕操作   | 可以                             | 不可以                           |
+| 能否補充呼叫 Context | 可以                             | 讀取 Event 攜帶的 Context 和結果 |
+| Listener 失敗        | 可能使目前操作失敗               | 被隔離，不改變已經確定的領域結果 |
+| 典型用途             | 身分、權限、業務校驗、日誌、計時 | 衍生索引、快取、指標、程序內通知 |
+
+</div>
+
+需要決定操作能否繼續時使用 Middleware；只需回應已經確認的狀態變化時使用 Event。
 
 ## Middleware 執行模型
 
-同一個 Action 的 Middleware 按註冊順序組成非同步鏈。`await next()` 進入下一個 Middleware，SDK 操作在最內層執行：
+一次協同請求按層依序穿過 Transport、Endpoint 與 Service 的 Middleware 鏈；狀態確認後，再按註冊順序觸發對應的 Event：
+
+<Mermaid chart={"flowchart LR\n    Req[\"請求 / 呼叫\"] --> TM[\"Transport Middleware<br/>HTTP · Upgrade\"]\n    TM --> M1[\"Action Middleware 1<br/>前置邏輯\"]\n    M1 -->|\"await next()\"| M2[\"Action Middleware 2<br/>前置邏輯\"]\n    M2 -->|\"await next()\"| Core[\"SDK 核心操作\"]\n    Core --> M2B[\"後置邏輯\"]\n    M2B --> M1B[\"後置邏輯\"]\n    Core -.->|\"狀態確認後\"| Ev[\"Event Listeners\"]"} />
+
+同一個 Action 的 Middleware 按註冊順序組成非同步鏈，`await next()` 進入下一層，最內層執行 SDK 操作：
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -35,19 +43,25 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-Middleware 可以讀取該 Action 的 request，透過 `customData` 共享本次呼叫內的資料，在 `next()` 之前檢查輸入或查詢業務系統，並在 `next()` 返回後記錄耗時或結果。丟擲 `CollabError` 可以拒絕一次預期內的協同操作。
+Middleware 可以讀取該 Action 的 `request`，透過 `customData` 共享單次呼叫內的資料，在 `next()` 之前校驗輸入或查詢業務系統，在 `next()` 之後記錄耗時或結果。
 
-Transport 的 HTTP Middleware 可以直接結束 HTTP response，而不呼叫 `next()`。Service 和 Endpoint 的 Middleware 如需拒絕操作，應丟擲明確的錯誤，而不是靜默跳過 `next()`。
+每個模組和每個 Action 各自維護獨立的 Middleware 鏈；當某個 Action 未註冊 Middleware 時，呼叫會直接進入最內層的 SDK 操作。需要攔截、稽核或授權的操作，按模組和 Action 明確註冊對應 Middleware。
+
+Transport 的 HTTP Middleware 可以直接結束 HTTP response 而不呼叫 `next()`。Endpoint 與 Service 的 Middleware 如需拒絕操作，應拋出明確的錯誤（例如 `CollabError`），而不是靜默跳過 `next()`。
 
 ## Transport Middleware
 
-`transport.use()` 註冊普通 HTTP Middleware，按註冊順序執行。呼叫 `await next()` 可繼續處理，也可以直接結束響應。WebSocket 握手由 `transport.useUpgrade()` 處理。
+`transport.use()` 註冊一般 HTTP Middleware，按註冊順序執行；WebSocket 握手由 `transport.useUpgrade()` 處理。
 
-以下範例先記錄 HTTP 耗時，再認證請求並設定可信的 `userID`，最後註冊 Collaboration Endpoint：
+以下範例記錄每個 HTTP 請求的耗時與路由範本，並為本次請求附加 `traceID`，再註冊 Collaboration Endpoint：
 
 ```ts
+import { randomUUID } from "node:crypto";
+
 transport.use(async (context, next) => {
   const start = performance.now();
+  context.customData.traceID = readTraceID(context.incomingMessage) ?? randomUUID();
+
   context.response.once("finish", () => {
     recordHttpDuration({
       method: context.incomingMessage.method,
@@ -56,39 +70,35 @@ transport.use(async (context, next) => {
       durationMs: performance.now() - start,
     });
   });
-  await next();
-});
 
-transport.use(async (context, next) => {
-  const user = await authenticate(context.incomingMessage);
-  if (!user) {
-    context.response.statusCode = 401;
-    context.response.end("Authentication required");
-    return;
-  }
-  context.userID = user.userId;
   await next();
 });
 
 transport.register(collaborationEndpoint);
 ```
 
-`recordHttpDuration` 和 `authenticate` 由應用提供。Endpoint 使用前序 Middleware 設定的 `userID`。耗時觀測位於認證之前，因此被拒絕的請求同樣會被記錄。
+`readTraceID` 與 `recordHttpDuration` 由應用提供。`context.route?.path` 是匹配到的完整路由範本，執行到 Endpoint 時可用；透過 response 的 `finish` 事件可以觀測回應完成，路由匹配前被拒絕的請求和未知路徑記為 `unmatched`。
 
-`context.route?.path` 是匹配到的完整路由模板，執行到 Endpoint 時才可用。透過 response 的 `finish` 事件可以觀測響應何時完成。路由匹配之前被拒絕的請求以及未知路徑均記為 `unmatched`。
+在 Transport Middleware 中校驗登入態並建立可信 `context.userID` 的完整做法，見[身分與權限](/server/collaboration/identity-and-authorization)。
 
 ## Endpoint Middleware
 
-Endpoint Middleware 作用於即時 Session 與 Presence 操作：
+`UniverCollabEndpoint` 的 Middleware 作用於即時 Session 與 Presence 操作：
 
-| Action | 執行時機 | 常見用途 |
-| --- | --- | --- |
-| `connect` | 票證消耗及 Session 建立後、HELLO 前 | 連線策略、成員顯示名稱與頭像 |
-| `joinUnit` | Session 加入 Unit Room 前 | 房間准入與 Unit 可見性 |
-| `receivePresence` | 已 JOIN Session 的 Presence 到達後、廣播前 | 驗證與 Presence 篩選 |
-| `sendPresence` | 向每個 Room 成員傳送 Presence 前 | 按接收者篩選 Presence |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action            | 觸發時機                                     | 常見用途                     |
+| ----------------- | -------------------------------------------- | ---------------------------- |
+| `connect`         | Ticket 已消費、Session 已建立，處理 HELLO 前 | 連線策略、補充成員名稱與頭像 |
+| `joinUnit`        | Session 加入 Unit Room 前                    | Room 准入、Unit 可見性檢查   |
+| `receivePresence` | 已 JOIN Session 的 Presence 到達後、廣播前   | 校驗、限流、篩選 Presence    |
+| `sendPresence`    | Presence 發給某個 Room 成員前                | 按接收者篩選 Presence        |
+
+</div>
 
 ```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
 endpoint.use("receivePresence", async (context, next) => {
   if (JSON.stringify(context.payload).length > 8_000) {
     throw new CollabError("INVALID_REQUEST", "Presence payload is too large");
@@ -97,24 +107,32 @@ endpoint.use("receivePresence", async (context, next) => {
 });
 ```
 
-Endpoint 的 `session.userID` 和 `session.customData` 來自簽發 Session Ticket 的 HTTP 請求。Endpoint 為目前 WebSocket Session 建立 `memberID`，重新連線後會改變。
+Endpoint 中的 `context.session.userID` 與 `context.session.customData` 來自簽發 Session Ticket 的 HTTP 請求；`memberID` 由 Endpoint 為目前 WebSocket Session 產生，重連後會改變。
 
 ## Service Middleware
 
-Service Middleware 作用於權威協同資料的生命週期：
+`UniverCollabService` 的 Middleware 作用於權威協同資料的生命週期：
 
-| Action | 邊界 | 常見用途 |
-| --- | --- | --- |
-| `readUnitData` | 讀取快照、區塊或變更集前 | 讀取策略、租戶檢查、稽核 |
-| `createUnit` | 原子建立 Unit 前 | 類型檢查、建立策略、業務規則 |
-| `deleteUnits` | 寫入批次刪除前 | 刪除策略與逐 Unit 檢查 |
-| `recoverUnits` | 寫入批次還原前 | 還原策略與稽核 |
-| `submitChangeset` | 收到提交後，在去重與 OT 之前 | 檢查編輯權限或限制單次提交大小 |
-| `applyChangeset` | OT 完成後，在套用變更集之前 | 在套用前校驗轉換後的操作 |
-| `commitChangeset` | 變更集已套用至候選狀態，Adapter 尚未寫入時 | 檢查內容權限，設定要隨本次提交儲存的 metadata |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action            | 操作邊界                                      | 常見用途                                   |
+| ----------------- | --------------------------------------------- | ------------------------------------------ |
+| `readUnitData`    | 讀取 snapshot、block 或 changeset 前          | 讀取規則、租戶隔離、稽核                   |
+| `createUnit`      | 原子建立 Unit 前                              | 類型校驗、建立權限、初始 metadata          |
+| `deleteUnits`     | 刪除批次寫入 Adapter 前                       | 刪除規則、逐 Unit 校驗                     |
+| `recoverUnits`    | 還原批次寫入 Adapter 前                       | 還原規則、稽核                             |
+| `submitChangeset` | 收到提交後，去重和 OT 之前                    | 編輯權限、限制提交大小、入口日誌           |
+| `applyChangeset`  | OT 完成後，將 changeset 套用到文件之前        | 校驗轉換後的操作                           |
+| `commitChangeset` | changeset 已套用到候選狀態，Adapter 寫入之前  | 內容權限校驗、設定隨本次提交儲存的 metadata |
+
+</div>
+
+單次 changeset 提交依序經過三個階段；發生 revision 衝突時，`applyChangeset` 與 `commitChangeset` 會以新的 `attempt` 重新執行：
+
+<Mermaid chart={"flowchart LR\n    S[\"submitChangeset<br/>每次提交一次\"] --> OT[\"去重與 OT\"]\n    OT --> A[\"applyChangeset<br/>套用前校驗\"]\n    A --> Apply[\"套用到候選狀態\"]\n    Apply --> C[\"commitChangeset<br/>內容權限 · metadata\"]\n    C --> CAS[\"Adapter CAS 寫入\"]\n    CAS -.->|\"revision 衝突重試\"| OT"} />
 
 ```ts
-// 1. 去重與 OT 之前
+// 1. 去重和 OT 之前
 service.use("submitChangeset", async (context, next) => {
   console.log("submitChangeset", {
     userID: context.userID, // 使用者 ID
@@ -147,27 +165,27 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-`submitChangeset` 每次邏輯提交只執行一次。revision 發生競爭時，`applyChangeset` 和 `commitChangeset` 可能以新的 `attempt` 重新執行。這兩個階段的 Middleware 必須可重試，不能直接傳送不可撤銷的外部訊息，也不能執行一次性扣費。
+`submitChangeset` 每次邏輯提交只執行一次；`applyChangeset` 與 `commitChangeset` 必須保持重試安全，不能直接傳送不可撤銷的外部通知或執行一次性扣費。
 
-## customData 範圍
+## customData 的作用域
 
-`customData` 用於在同一次呼叫中共享上下文。呼叫端可傳入資料，Middleware 也可在執行時補充，供後續 Middleware、Database Adapter 和相關 Event 讀取。常見用途包括：
+`customData` 用於在同一次呼叫中共享上下文。呼叫方可以傳入初始資料，Middleware 也可以在處理過程中補充，供後續 Middleware、Database Adapter 與相關 Event 讀取。常見用途包括：
 
-- 傳遞租戶 ID、追蹤 ID 或本次請求的 logger。
-- 重複使用本次呼叫中的權限查詢結果。
+- 傳遞租戶 ID、trace ID 或本次請求使用的 logger。
+- 重用本次呼叫中的權限查詢結果。
 - 記錄計時起點或稽核標籤。
 
-內建 Database Adapter 不會持久化 `customData`。如果需要將某些欄位隨文件或 changeset 一起儲存，請參見[持久化 metadata](#persistent-metadata)。
+內建 Database Adapter 不會持久化 `customData`。如果需要將欄位隨文件或 changeset 一起儲存，見[持久化 metadata](#persistent-metadata)。
 
 ## 持久化 metadata [#persistent-metadata]
 
-`metadata` 用於儲存應用程式自訂的資料。`UnitRecord.metadata` 隨文件儲存，`ChangesetRecord.metadata` 隨單次提交儲存。
+`metadata` 用於儲存應用自訂的資料。`UnitRecord.metadata` 隨文件儲存，`ChangesetRecord.metadata` 隨單次提交儲存。
 
-建立文件時，可在 `createUnitFromData()` 或 `createUnitFromSnapshot()` 的輸入中傳入 `metadata`，也可在 `createUnit` middleware 中設定 `context.unit.metadata`。預設值為 `{}`。
+建立文件時，可以在 `createUnitFromData()` 或 `createUnitFromSnapshot()` 的輸入中傳入 `metadata`，也可以在 `createUnit` Middleware 中設定 `context.unit.metadata`。未提供時預設為 `{}`。
 
-提交變更集時，可在 `commitChangeset` middleware 中更新兩個 metadata 物件。`context.unit.metadata` 的初始值為文件目前的 metadata，`context.changeset.metadata` 則從 `{}` 開始。兩者的型別分別是 `UnitMetadata` 和 `ChangesetMetadata`，都是 `Record<string, unknown>` 的別名。欄位值須能序列化為 JSON。
+提交 changeset 時，可以在 `commitChangeset` Middleware 中同時更新兩份 metadata。`context.unit.metadata` 初始為文件目前的值，`context.changeset.metadata` 初始為 `{}`。兩者的型別分別為 `UnitMetadata` 和 `ChangesetMetadata`，都是 `Record<string, unknown>`，欄位值須可序列化為 JSON。
 
-在 `await next()` 前完成修改。以下範例更新文件的最近編輯者，並記錄本次提交的來源。
+在 `await next()` 前完成修改。以下範例更新文件的最近編輯者，並記錄本次提交的來源：
 
 ```ts
 service.use("commitChangeset", async (context, next) => {
@@ -177,18 +195,18 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-Service 將更新後的兩個完整物件傳給 Adapter，隨本次提交一併儲存。
+Service 將修改後的兩個完整物件傳給 Adapter，隨本次提交一起儲存：
 
-- **版本衝突**：Service 重試時會用最新的 Unit metadata 和空的變更集 metadata 重新執行 `commitChangeset` middleware。
-- **重複提交**：若同一筆提交已成功，Service 會傳回原變更集的 metadata。
+- **版本衝突**：Service 重試時，會用最新的 Unit metadata 和空的 changeset metadata 重新執行 `commitChangeset` Middleware。
+- **重複提交**：如果同一次提交已經成功，Service 會回傳原 changeset 的 metadata。
 
-要讀取文件的 metadata，可呼叫 Adapter 的 `getUnit()`，讀取傳回記錄的 `metadata`。本次提交成功後，可從 `submitChangeset()` 的結果讀取 `changeset.metadata`。查詢先前的提交時，`getChangesets()` 傳回的 `changesets` 陣列中每個項目都包含 `metadata`。
+讀取文件的 metadata 時，呼叫 Adapter 的 `getUnit()`，取回傳記錄的 `metadata`。讀取本次提交的 metadata 時，取 `submitChangeset()` 成功結果中的 `changeset.metadata`。查看以往提交時，呼叫 `getChangesets()`，回傳的 `changesets` 陣列中每一項都包含 `metadata`。
 
-使用內建 SQLite 或 PostgreSQL Adapter 時，也可以直接用 SQL 查詢文件或 changeset 的 metadata。具體表名和欄位名以該 Adapter 的資料庫結構為準。
+使用內建 SQLite 或 PostgreSQL Adapter 時，也可以直接用 SQL 查詢文件或 changeset 的 metadata，具體資料表名與欄位名以該 Adapter 的資料庫結構為準。
 
 ## Event 執行模型
 
-Service 透過 `on()` 註冊程序內 Listener，該方法返回一個可釋放的訂閱：
+Service 透過 `on()` 註冊程序內 Listener，回傳一個可釋放的訂閱：
 
 ```ts
 const subscription = service.on("changesetCommitted", async (event) => {
@@ -201,31 +219,35 @@ const subscription = service.on("changesetCommitted", async (event) => {
 subscription.dispose();
 ```
 
-同一個 Event 的 Listener 按註冊順序依次執行，SDK 會等待前一個 Listener 完成後再執行下一個。Listener 的錯誤會被記錄並隔離，不會影響已經確定的領域結果。例如，`changesetCommitted` 的 Listener 失敗時，Adapter 已儲存的 changeset 不會被回滾。
+同一個 Event 的 Listener 按註冊順序依序執行，SDK 會等待前一個 Listener 完成後再執行下一個。Listener 拋出的錯誤會被記錄並隔離，不會回滾已經確認的領域結果。
 
-Event 因此適合程序內、可恢復或非關鍵的後續處理。它不與資料庫 commit 共享事務邊界，也不保證外部系統收到通知。
+Event 適合程序內、可恢復或非關鍵的後續處理；它不與資料庫 commit 共享交易邊界，也不保證向外部系統可靠投遞。
 
-## 核心 Service Events
+## Core Service Event
 
-| Event | 已確認事實 | 典型用途 |
-| --- | --- | --- |
-| `unitCreated` | Unit 與初始資料已建立 | 本機目錄快取或衍生索引 |
-| `changesetCommitted` | Adapter 已儲存變更集並更新版本號 | 廣播、指標、衍生索引 |
-| `unitsDeleted` | Adapter 已確認批次刪除 | 清除程序內相關狀態 |
-| `unitsRecovered` | Adapter 已確認批次還原 | 還原程序內衍生狀態 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-在 `unitCreated` 監聽器中，可從 `event.record.metadata` 讀取文件的 metadata。在 `changesetCommitted` 監聽器中，可從 `event.changeset.metadata` 讀取本次提交的 metadata。
+| Event                | 已確認的事實                    | 典型用途                       |
+| -------------------- | ------------------------------- | ------------------------------ |
+| `unitCreated`        | Unit 及其初始資料已建立         | 更新本機目錄快取、建立衍生索引 |
+| `changesetCommitted` | Adapter 儲存變更集並更新版本號  | 廣播、指標、衍生索引           |
+| `unitsDeleted`       | 刪除批次已由 Adapter 確認       | 清理程序內關聯狀態             |
+| `unitsRecovered`     | 還原批次已由 Adapter 確認       | 還原本機衍生狀態               |
 
-Endpoint 監聽同一個 Service 上的 `changesetCommitted`，把確認後的 changeset 廣播給當前程序中已 JOIN 該 Unit 的 Client；配置了 pub/sub 介面卡時，廣播也會到達其他節點。Endpoint 自身還提供 `memberLeftUnit`，用於觀察成員主動離開、斷線以及 Endpoint 釋放。
+</div>
 
-## 擴充模組具有獨立擴充點
+在 `unitCreated` 監聽器中透過 `event.record.metadata` 讀取文件 metadata；在 `changesetCommitted` 監聽器中透過 `event.changeset.metadata` 讀取本次提交的 metadata。
 
-History、Thread Comment 與 Worktree 不會自動繼承主 Collaboration Service 的 Middleware 或 Event：
+Endpoint 監聽同一個 Service 上的 `changesetCommitted`，將確認後的 changeset 廣播給目前程序中已 JOIN 該 Unit 的 Client；設定了 pub/sub 配接器時，廣播也會到達其他節點。Endpoint 自身還提供 `memberLeftUnit`，用於觀察成員主動離開、斷線以及 Endpoint 釋放。
 
-- History 為 `getHistoryList`、`listHistoryCreators`、`getHistoryChangesets` 提供讀取 Middleware；
-- Comment 提供 add、reply、edit、delete、solve、list 的 Middleware，以及 `commentCommitted`；
-- Worktree 提供生命週期和 draft read/submit/commit 的 Middleware，以及建立、狀態、合入和 draft commit 相關的 Event。
+## 擴充模組的擴充點 [#extension-modules]
 
-每個啟用的模組都需要單獨安裝規則。主 Service 上的日誌、tenant 或權限 Middleware 不會自動覆蓋這些模組。
+各個協同擴充模組沿用同一套 Middleware 與 Event 執行模型，按所屬服務和 Action 各自維護獨立的鏈。啟用某個擴充模組時，在對應文件查看其路由、Action 列表與擴充點：
 
-如需將已有的使用者與 ACL 系統對映到這些通用 Middleware 邊界，請閱讀[身分與權限](/server/collaboration/identity-and-authorization)。
+- [版本歷史 · 路由與 Middleware](/server/collaboration/extensions/history#middleware)
+- [批註評論 · 路由與 Middleware](/server/collaboration/extensions/comments#middleware)
+- [檔案儲存 · 路由與 Middleware](/server/collaboration/extensions/file-storage#middleware)
+- [Office 匯入匯出 · 路由與 Middleware](/server/collaboration/extensions/exchange#middleware)
+- [Worktree · 路由與 Middleware](/server/collaboration/extensions/worktree#middleware)
+
+如需基於上述 Middleware 邊界接入應用已有的認證與 ACL 系統，請閱讀[身分與權限](/server/collaboration/identity-and-authorization)。

@@ -1,26 +1,34 @@
 ---
 icon: Workflow
 title: Middleware and Events
-description: Extend the Transport, Endpoint, Service, and collaboration extension modules with general-purpose Middleware and Events.
+description: Understand the Middleware and Event execution model, core collaboration extension points, customData, and metadata.
 ---
 
-Middleware and Events are the general-purpose extension points of the Collaboration SDK. Identity and authorization are integrated through Middleware. Middleware validates or restricts an operation before it runs; Events record changes or trigger follow-up work after a state change is confirmed. Both support logging, request tracing, metrics, and derived-state updates.
+Middleware and Events are the two general-purpose extension points of the Collaboration SDK. Use Middleware when you need to intercept, validate, or enrich context during an operation; use Events when you need to record changes or trigger follow-up work after state is confirmed. Both support logging, request tracing, metrics collection, identity and authorization integration, and derived-data updates.
 
 ## Two extension moments
+
+<div className="[&_td:first-child]:whitespace-nowrap">
 
 |                                            | Middleware                                           | Event                                                      |
 | ------------------------------------------ | ---------------------------------------------------- | ---------------------------------------------------------- |
 | Runs                                       | During an operation                                  | After a state change is confirmed                          |
 | Can participate in or reject the operation | Yes                                                  | No                                                         |
 | Can enrich call Context                    | Yes                                                  | Reads the Context and result carried by the Event          |
-| Listener failure                           | May fail the current operation                       | Is isolated from the already-determined domain result      |
+| Listener failure                           | May fail the current operation                       | Isolated; does not alter the confirmed domain result       |
 | Typical uses                               | Identity, authorization, validation, logging, timing | Derived indexes, caches, metrics, in-process notifications |
 
-Use Middleware when you must decide whether an operation can continue. Use an Event when you need only to observe that a state change has already occurred.
+</div>
+
+Use Middleware when you need to decide whether an operation can proceed; use an Event when you only need to react to a confirmed state change.
 
 ## Middleware execution model
 
-Middleware for the same Action forms an asynchronous chain in registration order. `await next()` enters the next Middleware, and the SDK operation runs at the innermost point:
+A collaboration request passes layer by layer through the Transport, Endpoint, and Service Middleware chains; once state is confirmed, the corresponding Events fire in registration order:
+
+<Mermaid chart={"flowchart LR\n    Req[\"Request / Call\"] --> TM[\"Transport Middleware<br/>HTTP · Upgrade\"]\n    TM --> M1[\"Action Middleware 1<br/>Pre-logic\"]\n    M1 -->|\"await next()\"| M2[\"Action Middleware 2<br/>Pre-logic\"]\n    M2 -->|\"await next()\"| Core[\"SDK core operation\"]\n    Core --> M2B[\"Post-logic\"]\n    M2B --> M1B[\"Post-logic\"]\n    Core -.->|\"After state confirmed\"| Ev[\"Event Listeners\"]"} />
+
+Middleware for the same Action forms an asynchronous chain in registration order, where `await next()` enters the next layer and the innermost layer runs the SDK operation:
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -35,19 +43,25 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-A Middleware can read the Action-specific request, share call-local data through `customData`, inspect input or query application systems before `next()`, and record duration or results after `next()` returns. Throwing a `CollabError` rejects an expected collaboration operation.
+Middleware can read the Action's `request`, share per-call data via `customData`, validate inputs or query application systems before `next()`, and record duration or outcomes after `next()`.
 
-Transport HTTP Middleware may end the HTTP response without calling `next()`. Service and Endpoint Middleware should reject with an explicit error instead of silently skipping `next()`.
+Each module and each Action maintains its own independent Middleware chain; when no Middleware is registered for an Action, calls enter the innermost SDK operation directly. Register Middleware explicitly by module and Action for every operation you need to intercept, audit, or authorize.
+
+Transport HTTP Middleware can end the HTTP response directly without calling `next()`. When Endpoint or Service Middleware rejects an operation, it should throw an explicit error (such as `CollabError`) rather than silently skipping `next()`.
 
 ## Transport Middleware
 
-`transport.use()` registers ordinary HTTP Middleware, executed in registration order. Call `await next()` to continue processing, or end the response directly. `transport.useUpgrade()` handles WebSocket handshakes.
+`transport.use()` registers standard HTTP Middleware executed in registration order; WebSocket handshakes are handled by `transport.useUpgrade()`.
 
-The following example records HTTP duration, authenticates the request and sets a trusted `userID`, then registers the Collaboration Endpoint:
+The following example records duration and route template for each HTTP request, attaches a `traceID` to the request, and then registers the Collaboration Endpoint:
 
 ```ts
+import { randomUUID } from "node:crypto";
+
 transport.use(async (context, next) => {
   const start = performance.now();
+  context.customData.traceID = readTraceID(context.incomingMessage) ?? randomUUID();
+
   context.response.once("finish", () => {
     recordHttpDuration({
       method: context.incomingMessage.method,
@@ -56,39 +70,35 @@ transport.use(async (context, next) => {
       durationMs: performance.now() - start,
     });
   });
-  await next();
-});
 
-transport.use(async (context, next) => {
-  const user = await authenticate(context.incomingMessage);
-  if (!user) {
-    context.response.statusCode = 401;
-    context.response.end("Authentication required");
-    return;
-  }
-  context.userID = user.userId;
   await next();
 });
 
 transport.register(collaborationEndpoint);
 ```
 
-The application supplies `recordHttpDuration` and `authenticate`. The Endpoint uses the `userID` set by earlier Middleware. The duration observer runs before authentication, so rejected requests are recorded as well.
+`readTraceID` and `recordHttpDuration` are supplied by the application. `context.route?.path` is the full matched route template, available once execution reaches the Endpoint. Use the response `finish` event to observe response completion; requests rejected before routing and unknown paths are recorded as `unmatched`.
 
-`context.route?.path` is the full matched route template, available once execution reaches the Endpoint. Use the response `finish` event to measure when the response completes. Rejections before routing and unknown paths are recorded as `unmatched`.
+For verifying login sessions and establishing a trusted `context.userID` in Transport Middleware, see [Identity and authorization](/server/collaboration/identity-and-authorization).
 
 ## Endpoint Middleware
 
-Endpoint Middleware covers realtime Session and Presence operations:
+`UniverCollabEndpoint` Middleware covers realtime Session and Presence operations:
 
-| Action            | Runs                                                           | Common uses                                       |
-| ----------------- | -------------------------------------------------------------- | ------------------------------------------------- |
-| `connect`         | After ticket consumption and Session creation, before HELLO    | Connection policy, member display name and avatar |
-| `joinUnit`        | Before a Session joins a Unit Room                             | Room admission and Unit visibility                |
-| `receivePresence` | After Presence arrives from a joined Session, before broadcast | Validation and Presence filtering                 |
-| `sendPresence`    | Before Presence is sent to each Room member                    | Per-recipient Presence filtering                  |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action            | Trigger point                                               | Common uses                                         |
+| ----------------- | ----------------------------------------------------------- | --------------------------------------------------- |
+| `connect`         | Ticket consumed, Session created, before handling HELLO     | Connection policy, enriching member name and avatar |
+| `joinUnit`        | Before a Session joins a Unit Room                          | Room admission, Unit visibility check               |
+| `receivePresence` | After Presence arrives from a joined Session, before broadcast | Validation, rate limiting, Presence filtering     |
+| `sendPresence`    | Before Presence is sent to a Room member                    | Per-recipient Presence filtering                    |
+
+</div>
 
 ```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
 endpoint.use("receivePresence", async (context, next) => {
   if (JSON.stringify(context.payload).length > 8_000) {
     throw new CollabError("INVALID_REQUEST", "Presence payload is too large");
@@ -97,77 +107,85 @@ endpoint.use("receivePresence", async (context, next) => {
 });
 ```
 
-The Endpoint's `session.userID` and `session.customData` come from the HTTP request that issued the Session Ticket. The Endpoint creates `memberID` for the current WebSocket Session, and this identifier changes after reconnection.
+In the Endpoint, `context.session.userID` and `context.session.customData` come from the HTTP request that issued the Session Ticket; `memberID` is generated by the Endpoint for the current WebSocket Session and changes after reconnection.
 
 ## Service Middleware
 
-Service Middleware covers the lifecycle of authoritative collaboration data:
+`UniverCollabService` Middleware covers the lifecycle of authoritative collaboration data:
 
-| Action            | Boundary                                                     | Common uses                                |
-| ----------------- | ------------------------------------------------------------ | ------------------------------------------ |
-| `readUnitData`    | Before reading snapshots, blocks, or changesets              | Read policy, tenant checks, audit          |
-| `createUnit`      | Before atomically creating a Unit                            | Type checks, create policy, business rules |
-| `deleteUnits`     | Before writing a delete batch                                | Delete policy and per-Unit checks          |
-| `recoverUnits`    | Before writing a recovery batch                              | Recovery policy and audit                  |
-| `submitChangeset` | After the Service receives a submission, before deduplication and OT | Check edit permissions or limit the size of the submission |
-| `applyChangeset`  | After OT, before applying the changeset to the document | Validate the transformed operations before they are applied |
-| `commitChangeset` | After applying the changeset to the candidate state, before the Adapter writes it to storage | Check content permissions, and set metadata to save with the submission |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action            | Operation boundary                                                              | Common uses                                                      |
+| ----------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `readUnitData`    | Before reading snapshots, blocks, or changesets                                 | Read policy, tenant isolation, audit                             |
+| `createUnit`      | Before atomically creating a Unit                                               | Type checks, creation permissions, initial metadata              |
+| `deleteUnits`     | Before writing a delete batch to the Adapter                                    | Delete rules, per-Unit checks                                    |
+| `recoverUnits`    | Before writing a recovery batch to the Adapter                                  | Recovery rules, audit                                            |
+| `submitChangeset` | After receiving a submission, before deduplication and OT                       | Edit permissions, submission size limits, entry logging          |
+| `applyChangeset`  | After OT completes, before applying the changeset to the document               | Validate transformed operations                                  |
+| `commitChangeset` | After applying the changeset to candidate state, before writing to the Adapter  | Content permission checks, setting metadata saved with the commit |
+
+</div>
+
+A single changeset submission passes through three stages in sequence; when a revision conflict occurs, `applyChangeset` and `commitChangeset` rerun with a new `attempt`:
+
+<Mermaid chart={"flowchart LR\n    S[\"submitChangeset<br/>Once per submission\"] --> OT[\"Dedup & OT\"]\n    OT --> A[\"applyChangeset<br/>Pre-apply validation\"]\n    A --> Apply[\"Apply to candidate state\"]\n    Apply --> C[\"commitChangeset<br/>Content perms · metadata\"]\n    C --> CAS[\"Adapter CAS write\"]\n    CAS -.->|\"Retry on revision conflict\"| OT"} />
 
 ```ts
 // 1. Before deduplication and OT
 service.use("submitChangeset", async (context, next) => {
   console.log("submitChangeset", {
     userID: context.userID, // User ID
-    unitID: context.request.changeset.unitID, // Client's original submission (pre-OT)
+    unitID: context.request.changeset.unitID, // Client's original changeset (before OT)
     baseRev: context.request.changeset.baseRev, // Revision the client based this submission on
   });
   await next();
 });
 
-// 2. After OT, before applying to the document
+// 2. After OT completes, before applying to the document
 service.use("applyChangeset", async (context, next) => {
   console.log("applyChangeset", {
-    attempt: context.attempt, // Increments on revision conflict retry
-    currentRevision: context.currentRevision, // Current head revision after OT
-    // OT-transformed changeset aligned to currentRevision (context.request.changeset is the pre-OT submission)
+    attempt: context.attempt, // Increments on revision conflict retries
+    currentRevision: context.currentRevision, // Latest revision after OT alignment
+    // OT-transformed changeset aligned to currentRevision (context.request.changeset is the original pre-OT submission)
     mutations: context.changeset.mutations.length,
   });
   await next();
 });
 
-// 3. After applying to the candidate state, before storage commit
+// 3. Applied to candidate state, before persisting to storage
 service.use("commitChangeset", async (context, next) => {
   console.log("commitChangeset", {
-    attempt: context.attempt, // Increments on revision conflict retry
+    attempt: context.attempt, // Increments on revision conflict retries
     expectedHeadRevision: context.expectedHeadRevision, // Revision expected by the storage CAS write
-    revision: context.changeset.revision, // Transformed changeset to be persisted
-    requiredPermissions: context.requiredUnitPermissions.length, // Populated when enableUnitPermissionAnalysis is true
+    revision: context.changeset.revision, // Transformed changeset ready to be persisted
+    requiredPermissions: context.requiredUnitPermissions.length, // Populated when enableUnitPermissionAnalysis is enabled
   });
   await next();
 });
 ```
 
-`submitChangeset` runs once for each logical submission. Revision contention may cause `applyChangeset` and `commitChangeset` to run again with a new `attempt`. Middleware at those stages must be retry-safe and must not send irreversible external messages or perform one-time charges directly.
+`submitChangeset` runs once per logical submission; `applyChangeset` and `commitChangeset` must remain retry-safe and must not send irreversible external notifications or perform one-time charges directly.
 
 ## customData scope
 
-`customData` carries context within a single call. The caller can supply data, and Middleware can add to it for later Middleware, the Database Adapter, and related Events to read. Typical uses include:
+`customData` shares context within a single call. The caller can pass initial data, and Middleware can enrich it during processing for downstream Middleware, the Database Adapter, and related Events to read. Typical uses include:
 
-- Passing a tenant ID, a trace ID, or the logger for the request.
-- Reusing permission lookup results within the call.
-- Recording a start time or an audit label.
+- Passing a tenant ID, trace ID, or per-request logger.
+- Reusing permission lookup results within the same call.
+- Recording a start timestamp or audit tags.
 
-The built-in Database Adapters do not persist `customData`. To save fields together with a document or changeset, see [Persistent metadata](#persistent-metadata).
+Built-in Database Adapters do not persist `customData`. To save fields alongside a document or changeset, see [Persistent metadata](#persistent-metadata).
 
 ## Persistent metadata [#persistent-metadata]
 
 `metadata` stores application-defined data. `UnitRecord.metadata` is saved with the document, and `ChangesetRecord.metadata` is saved with each submission.
 
-When creating a document, pass `metadata` to `createUnitFromData()` or `createUnitFromSnapshot()`, or set `context.unit.metadata` in `createUnit` middleware. The default is `{}`.
+When creating a document, pass `metadata` in the input to `createUnitFromData()` or `createUnitFromSnapshot()`, or set `context.unit.metadata` in `createUnit` Middleware. It defaults to `{}` when omitted.
 
-When submitting a changeset, both metadata objects can be updated in `commitChangeset` middleware. `context.unit.metadata` starts with the document’s current metadata, and `context.changeset.metadata` starts as `{}`. Their types, `UnitMetadata` and `ChangesetMetadata`, are aliases of `Record<string, unknown>`. Field values must be JSON-serializable.
+When submitting a changeset, both metadata objects can be updated in `commitChangeset` Middleware. `context.unit.metadata` starts with the document's current value, and `context.changeset.metadata` starts as `{}`. Their types, `UnitMetadata` and `ChangesetMetadata`, are both `Record<string, unknown>`, and field values must be JSON-serializable.
 
-Update metadata before calling `await next()`. The following example records the document’s last editor and the source of the submission.
+Complete your modifications before `await next()`. The following example updates the document's last editor and records the source of the submission:
 
 ```ts
 service.use("commitChangeset", async (context, next) => {
@@ -177,18 +195,18 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-The Service passes both complete objects to the Adapter to save with the submission.
+The Service passes both complete objects to the Adapter to save together with the submission:
 
-- **Revision conflict.** When the Service retries, it reruns `commitChangeset` middleware with the latest Unit metadata and empty changeset metadata.
-- **Duplicate submission.** If the same submission already succeeded, the Service returns the original changeset’s metadata.
+- **Revision conflict**: When the Service retries, it reruns `commitChangeset` Middleware with the latest Unit metadata and an empty changeset metadata object.
+- **Duplicate submission**: If the same submission already succeeded, the Service returns the original changeset's metadata.
 
-To read document metadata, call the Adapter’s `getUnit()` and read `metadata` from the returned record. For the current submission, read `changeset.metadata` from the successful `submitChangeset()` result. For past submissions, call `getChangesets()`. Each item in the returned `changesets` array includes `metadata`.
+To read document metadata, call the Adapter's `getUnit()` and read `metadata` from the returned record. To read the current submission's metadata, read `changeset.metadata` from the successful `submitChangeset()` result. To inspect past submissions, call `getChangesets()`; each item in the returned `changesets` array includes `metadata`.
 
-With the built-in SQLite or PostgreSQL Adapter, document and changeset metadata can also be queried directly with SQL. Use the table and column names defined by that Adapter’s schema.
+When using the built-in SQLite or PostgreSQL Adapter, you can also query document or changeset metadata directly with SQL; refer to that Adapter's database schema for the exact table and column names.
 
 ## Event execution model
 
-Services register process-local listeners with `on()`, which returns a disposable subscription:
+The Service registers process-local Listeners via `on()`, returning a disposable subscription:
 
 ```ts
 const subscription = service.on("changesetCommitted", async (event) => {
@@ -201,31 +219,35 @@ const subscription = service.on("changesetCommitted", async (event) => {
 subscription.dispose();
 ```
 
-Listeners for the same Event run sequentially in registration order, and the SDK awaits each one. Listener errors are logged and isolated from the already-determined domain result. A failed `changesetCommitted` listener, for example, does not roll back a changeset that the Adapter has already stored.
+Listeners for the same Event run sequentially in registration order, and the SDK awaits each Listener before invoking the next. Errors thrown by a Listener are logged and isolated without rolling back the already-confirmed domain result.
 
-Events are appropriate for in-process, recoverable, or non-critical follow-up work. They are not a transaction boundary shared with the database commit, and they do not guarantee delivery to an external system.
+Events are suited for in-process, recoverable, or non-critical follow-up work; they do not share a transaction boundary with the database commit and do not guarantee reliable delivery to external systems.
 
 ## Core Service Events
 
-| Event                | Confirmed fact                                      | Typical use                          |
-| -------------------- | --------------------------------------------------- | ------------------------------------ |
-| `unitCreated`        | The Unit and initial data were created              | Local catalog cache or derived index |
-| `changesetCommitted` | The Adapter saved the changeset and advanced the revision | Broadcasts, metrics, derived indexes |
-| `unitsDeleted`       | The Adapter confirmed the deletion batch            | Clear process-local related state    |
-| `unitsRecovered`     | The Adapter confirmed the recovery batch            | Restore process-local derived state  |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-In a `unitCreated` listener, read the document metadata from `event.record.metadata`. In a `changesetCommitted` listener, read the submission metadata from `event.changeset.metadata`.
+| Event                | Confirmed fact                                          | Typical uses                                  |
+| -------------------- | ------------------------------------------------------- | --------------------------------------------- |
+| `unitCreated`        | Unit and its initial data were created                  | Update local catalog cache, build derived index |
+| `changesetCommitted` | Adapter saved the changeset and advanced the revision   | Broadcast, metrics, derived index             |
+| `unitsDeleted`       | Deletion batch was confirmed by the Adapter             | Clean up process-local related state          |
+| `unitsRecovered`     | Recovery batch was confirmed by the Adapter             | Restore process-local derived state           |
 
-The Endpoint listens to `changesetCommitted` on the same Service and broadcasts the confirmed changeset to clients that joined the Unit in the current process. When a pub/sub adapter is configured, the broadcast reaches every node as well. The Endpoint also exposes `memberLeftUnit` for explicit leave, disconnect, and Endpoint disposal.
+</div>
 
-## Extension modules have independent extension points
+In a `unitCreated` listener, read document metadata via `event.record.metadata`; in a `changesetCommitted` listener, read submission metadata via `event.changeset.metadata`.
 
-History, Thread Comment, and Worktree do not inherit Middleware or Events from the core Collaboration Service:
+The Endpoint listens to `changesetCommitted` on the same Service and broadcasts confirmed changesets to Clients joined to that Unit in the current process; when a pub/sub adapter is configured, broadcasts also reach other nodes. The Endpoint itself also provides `memberLeftUnit` for observing explicit member leaves, disconnects, and Endpoint disposal.
 
-- History provides read Middleware for `getHistoryList`, `listHistoryCreators`, and `getHistoryChangesets`;
-- Comment provides add, reply, edit, delete, solve, and list Middleware plus `commentCommitted`;
-- Worktree provides lifecycle and draft read/submit/commit Middleware plus creation, status, merge, and draft commit Events.
+## Extension module extension points [#extension-modules]
 
-Install rules separately for each enabled module. Logging, tenant, or authorization Middleware on the core Service does not cover these modules automatically.
+Each collaboration extension module follows the same Middleware and Event execution model, maintaining independent chains per service and Action. When enabling an extension module, consult its documentation for routes, Actions, and extension points:
 
-Continue with [Identity and authorization](/server/collaboration/identity-and-authorization) for a concrete mapping from existing users and ACLs to these general Middleware boundaries.
+- [Version history · Routes and Middleware](/server/collaboration/extensions/history#middleware)
+- [Thread comments · Routes and Middleware](/server/collaboration/extensions/comments#middleware)
+- [File storage · Routes and Middleware](/server/collaboration/extensions/file-storage#middleware)
+- [Office import and export · Routes and Middleware](/server/collaboration/extensions/exchange#middleware)
+- [Worktree · Routes and Middleware](/server/collaboration/extensions/worktree#middleware)
+
+To integrate your application's existing authentication and ACL system on top of these Middleware boundaries, read [Identity and authorization](/server/collaboration/identity-and-authorization).

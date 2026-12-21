@@ -1,12 +1,10 @@
 ---
 icon: ShieldCheck
-title: 身分與授權
-description: 透過 Transport、Endpoint 和 Service Middleware 接入既有驗證與授權系統。
+title: 身分與權限
+description: 使用 Transport、Endpoint 與 Service Middleware 接入應用已有的認證和授權系統。
 ---
 
-Univer Collaboration SDK 不定義使用者、角色，也不提供 ACL 模型。應用在 Transport Middleware 中建立可信身分，再透過 Endpoint 與 Service Middleware 保護即時 Session 和權威協同資料。
-
-本頁將 [Middleware 與 Event](/server/collaboration/middleware-and-events) 應用到一個具體場景：接入身分與權限。
+Univer Collaboration SDK 不定義使用者、角色或 ACL 模型。應用在 Transport Middleware 中建立可信身分，再透過 Endpoint 與 Service Middleware 在各個操作邊界執行應用 ACL。關於 Middleware 鏈的執行模型、通用擴充點與 `metadata`，見 [Middleware 與 Event](/server/collaboration/middleware-and-events)。
 
 ## 可執行範例 [#runnable-example]
 
@@ -16,17 +14,21 @@ Univer Collaboration SDK 不定義使用者、角色，也不提供 ACL 模型�
 2. 切換到 Casey（唯讀），確認能看到修改但無法編輯。
 3. 切換到 Dana（無權限），確認無法開啟文件。
 
-如果想先瞭解接入原理，可以直接從下面的身分模型與授權邊界開始閱讀。
+如果想先了解接入原理，可以直接從下面的身分模型和授權邊界開始閱讀。
 
 ## 身分模型
 
-| 識別碼 | 提供方 | 意義與生命週期 |
-| --- | --- | --- |
-| `userID` | 應用 | 穩定的業務身分，也是已確認變更集的作者 |
-| `memberID` | Endpoint | 一個 WebSocket Session 的線上成員 ID；重新連線後會改變 |
-| `sid + reqId` | 用戶端 | 變更集提交識別碼，在重試期間保持不變 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap">
 
-瀏覽器提交的使用者資料、`memberID` 和 revision 都不能代替應用認證。應用應將自身穩定的使用者主鍵對映到 `context.userID`。
+| 識別碼        | 由誰提供 | 含義與生命週期                                   |
+| ------------- | -------- | ------------------------------------------------ |
+| `userID`      | 應用     | 穩定的業務身分，也是 confirmed changeset 的作者  |
+| `memberID`    | Endpoint | 目前 WebSocket Session 的線上成員 ID，重連後改變 |
+| `sid + reqId` | Client   | Changeset 的提交冪等識別碼，重試時保持不變       |
+
+</div>
+
+瀏覽器提交的使用者資料、`memberID` 和 revision 都不能代替應用認證。應用應將自身穩定的使用者主鍵映射到 `context.userID`。
 
 ## 在 Transport Middleware 中建立身分
 
@@ -61,38 +63,44 @@ transport.use(async (context, next) => {
 });
 ```
 
-SDK 不規定 Cookie 名稱、Token 格式、使用者表結構或登入流程。
+SDK 不規定 Cookie 名稱、Token 格式、使用者資料表結構或登入流程。
 
 ## 身分如何進入 WebSocket Session
 
-WebSocket 路徑不信任客戶端 payload 中的使用者欄位。Endpoint 透過一次性 Session Ticket 將已認證的 HTTP Context 帶入即時 Session：
+WebSocket 路徑不信任用戶端 payload 中的使用者欄位。Endpoint 透過一次性 Session Ticket 將已認證的 HTTP Context 帶入即時 Session：
 
 ```text
-Session Ticket HTTP 請求
+Session Ticket HTTP request
   → Transport Middleware 驗證身分
   → Endpoint 儲存 { userID, customData }
-  → 傳回不透明的一次性票證
-  → WebSocket 開啟時消耗票證
+  → 回傳 opaque one-time ticket
+  → WebSocket open 消費 ticket
   → 建立 Session { userID, memberID, customData }
 ```
 
-Ticket 字串本身既不包含 `userID`，也不包含 `customData`。`memberID` 只標識當前連線，不能單獨作為身分憑據。多節點部署共用 Ticket 儲存時，儲存的 `customData` 會被序列化，因此必須保證它可以 JSON 序列化。
+Ticket 字串本身既不包含 `userID`，也不包含 `customData`。`memberID` 只識別目前連線，不能單獨作為身分憑證。多節點部署共用 Ticket 儲存時，儲存的 `customData` 會被序列化，因此必須保證它可以 JSON 序列化。
 
-## 在正確的邊界授權
+## 在正確邊界執行授權 [#authorization-boundaries]
 
-| 需要保護的行為 | Middleware |
-| --- | --- |
-| 協同 HTTP 入口 | Transport `use()` |
-| WebSocket 連線 | Endpoint `connect` |
-| 加入 Unit Room | Endpoint `joinUnit` |
-| 讀取快照、區塊或變更集 | Service `readUnitData` |
-| 提交內容編輯 | Service `submitChangeset` |
-| 內容權限與受保護範圍校驗 | Service `commitChangeset` |
-| 建立 Unit | Service `createUnit` |
-| 刪除 Unit | Service `deleteUnits` |
-| 還原 Unit | Service `recoverUnits` |
+Collaboration SDK 將身分認證與業務授權分層處理：Transport Middleware 負責建立可信的 `userID`，Endpoint 與 Service Middleware 負責在各個操作邊界執行應用 ACL。每個模組的每個 Action 維護獨立的 Middleware 鏈，未註冊 Middleware 的 Action 會直接執行目標操作。將同一套應用 ACL 策略明確註冊到所有已啟用模組的相關 Action，即可形成完整的服務端授權邊界。
 
-Endpoint 的 `joinUnit` 只決定 Session 能否進入即時 Room。Snapshot 和 missing changeset 可以直接透過 HTTP 讀取，因此 JOIN 檢查無法替代 `readUnitData`。同理，客戶端只讀 UI 只是產品層面的提示，不能替代伺服器端的 `submitChangeset` 策略。
+<div className="[&_code]:whitespace-nowrap [&_td:last-child]:whitespace-nowrap">
+
+| 要保護的行為                      | 對應 Middleware           |
+| --------------------------------- | ------------------------- |
+| Collaboration HTTP 入口           | Transport `use()`         |
+| WebSocket 建連                    | Endpoint `connect`        |
+| 加入 Unit Room                    | Endpoint `joinUnit`       |
+| 讀取 Snapshot、Block 或 Changeset | Service `readUnitData`    |
+| 提交內容修改                      | Service `submitChangeset` |
+| 內容權限與受保護區域校驗          | Service `commitChangeset` |
+| 建立 Unit                         | Service `createUnit`      |
+| 刪除 Unit                         | Service `deleteUnits`     |
+| 還原 Unit                         | Service `recoverUnits`    |
+
+</div>
+
+Endpoint 的 `joinUnit` 只決定 Session 能否進入即時 Room。Snapshot 和 missing changeset 可以直接透過 HTTP 讀取，因此 JOIN 檢查無法替代 `readUnitData`。同理，用戶端唯讀 UI 只是產品層面的提示，不能替代服務端的 `submitChangeset` 策略。
 
 ## 保護讀取、JOIN 與編輯
 
@@ -125,7 +133,7 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-上述策略對所有 changeset 都要求編輯權限。如果檢視者也可以留言，可參考[範例的伺服器實作](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)，用 `isCommentOnlyChangeset()` 識別僅含留言操作的變更集，再檢查留言權限。
+上面的策略對所有 changeset 都要求編輯權限。如果檢視者也可以評論，可參考[範例的服務端實作](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)，用 `isCommentOnlyChangeset()` 識別純評論變更集，再檢查評論權限。
 
 ### 內容權限檢查
 
@@ -151,11 +159,11 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-每筆權限項中的 `objectType` 與 `action` 對應 `@univerjs/protocol` 的 `UnitObject` 與 `UnitAction` 列舉。用法可參考[物件級權限範例](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)。
+每條權限項中的 `objectType` 與 `action` 對應 `@univerjs/protocol` 的 `UnitObject` 和 `UnitAction` 列舉。用法可參考[物件級權限範例](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)。
 
 ## 保護 Unit 生命週期
 
-協同協議開啟的都是已經存在的 Unit。“新建文件”通常由應用自己的 API 完成：先寫入產品記錄和 ACL，再呼叫 `createUnitFromData()` 或 `createUnitFromSnapshot()`。生命週期同樣需要透過 Service Middleware 保護：
+協同協定開啟的都是已經存在的 Unit。「新建文件」通常由應用自己的 API 完成：先寫入產品記錄和 ACL，再呼叫 `createUnitFromData()` 或 `createUnitFromSnapshot()`。生命週期同樣需要透過 Service Middleware 保護：
 
 ```ts
 service.use("createUnit", async (context, next) => {
@@ -175,11 +183,11 @@ service.use("deleteUnits", async (context, next) => {
 });
 ```
 
-`recoverUnits` 需要單獨保護。使用者曾經擁有刪除權限，並不代表始終擁有恢復權限。
+`recoverUnits` 需要單獨保護。使用者曾經擁有刪除權限，並不代表始終擁有還原權限。
 
-## 透過 customData 重用查詢結果
+## 在 customData 中重用查詢結果
 
-同一次 Service 呼叫中的 Middleware 可以透過 `customData` 複用查詢結果，避免重複查詢：
+同一次 Service 呼叫中的 Middleware 可以透過 `customData` 重用查詢結果，避免重複查詢：
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -193,31 +201,30 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-`customData` 只屬於當前呼叫或當前 Session，不會自動持久化。角色、ACL 和租戶關係仍應儲存在應用自己的儲存中。
+`customData` 只屬於目前呼叫或目前 Session，不會自動持久化。角色、ACL 和租戶關係仍應儲存在應用自己的儲存中。
 
-## 擴充模組需要獨立策略
+## 為擴充模組設定授權策略 [#extension-modules]
 
-History、Thread Comment、Worktree、File 和 Exchange 各自擁有獨立的 Service Middleware：
+History、Thread Comment、Worktree、File 與 Office Exchange 各自作為獨立服務執行，透過各自的 Middleware 執行授權。啟用這些模組時，重用應用同一套 ACL 服務，將策略註冊到所啟用模組的對應 Action 即可，無需另建權限模型。
 
-- History list 和 changeset read 應檢查呼叫方能否讀取該 Unit。
-- Comment list 檢查讀取權限，add、reply、edit、delete 使用評論策略。
-- Worktree 需要分別檢查可見性、draft 編輯、狀態變化和 merge。
-- Worktree 合入 trunk 時仍然經過 trunk Service 的 Middleware。
-- File 的 `upload` 檢查目標 Unit 的編輯權限，`signUrl` 和 `download` 檢查讀取權限。
-- Exchange 的 `import` 和 `export` 是執行配額檢查和來源 Unit 訪問檢查的位置；匯入時建立 Unit、匯出時讀取 Unit 仍然經過 Core Service 的 Middleware。
+除 File 模組拋出 `FileError("PERMISSION_DENIED", ...)` 外，核心協同及 History、Comment、Worktree 與 Exchange 均可透過拋出 `CollabError("PERMISSION_DENIED", ...)` 回傳標準權限拒絕錯誤。各擴充模組需要保護的 Action 與程式碼範例見對應頁面：
 
-安裝在核心 Collaboration Service 上的規則不會自動保護這些模組。應複用應用同一套 policy service，不必為每個擴充套件模組另外建立 ACL 資料模型。
+- [版本歷史](/server/collaboration/extensions/history#authorization)：保護 `getHistoryList`、`listHistoryCreators` 與 `getHistoryChangesets` 三個讀取 Action。
+- [批註評論](/server/collaboration/extensions/comments#authorization)：保護評論讀取、寫入與刪除操作。
+- [檔案儲存](/server/collaboration/extensions/file-storage#authorization)：保護 `UnitEmbedded` 檔案的 `upload`、`signUrl` 與 `download`。
+- [Office 匯入匯出](/server/collaboration/extensions/exchange#authorization)：保護匯入/匯出任務、配額以及來源 Unit 與快照存取。
+- [Worktree](/server/collaboration/extensions/worktree#authorization)：保護 Worktree 生命週期、草稿協同與草稿房間准入。
 
 ## 在用戶端設定目前使用者
 
-`UserManagerService.setCurrentUser()` 為當前 Univer 例項設定使用者 ID、名稱和頭像，前端元件從這裡讀取這些值。例如，評論面板的“與我有關”篩選項使用該使用者 ID 顯示與當前使用者相關的評論。
+`UserManagerService.setCurrentUser()` 為目前 Univer 實例設定使用者 ID、名稱和頭像，前端元件從這裡讀取這些值。例如，評論面板的「與我有關」篩選項使用該使用者 ID 顯示與目前使用者相關的評論。
 
-在建立 Univer 例項之後、載入文件之前呼叫該方法：
+在建立 Univer 實例之後、載入文件之前呼叫該方法：
 
 ```ts
 import { UserManagerService } from "@univerjs/core";
 
-// currentUser is your application profile; id/name/avatar are example field names.
+// currentUser 是應用取得的使用者資料；id/name/avatar 是本例的欄位名。
 univer
   .__getInjector()
   .get(UserManagerService)
@@ -228,4 +235,4 @@ univer
   });
 ```
 
-將應用的穩定使用者 ID 對映到 `userID`，並與伺服器端認證得到的 `context.userID` 保持一致。協同過程中共享的成員名稱與頭像在伺服器端 `connect` Middleware 中設定，詳見[線上成員與協作游標](/server/collaboration/presence)。
+將應用的穩定使用者 ID 映射到 `userID`，並與服務端認證得到的 `context.userID` 保持一致。協同過程中共享的成員名稱與頭像在服務端 `connect` Middleware 中設定，詳見[線上成員與協作游標](/server/collaboration/presence)。

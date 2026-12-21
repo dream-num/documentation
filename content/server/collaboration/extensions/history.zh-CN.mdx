@@ -1,0 +1,135 @@
+---
+icon: Clock
+title: 版本历史
+description: 了解版本历史的派生索引架构、归组机制与 Middleware 边界，完成前后端对接。
+---
+
+History 模块为已接入[核心协同](/server/collaboration/quick-start)的文档提供版本历史：记录已确认的编辑历史，支持查看版本时间线、按作者筛选、预览版本变更，并将文档恢复到任意历史版本。
+
+<Callout title="可运行示例">
+  在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) 仓库根目录运行 `pnpm example:history` 可本地体验（源码见 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/server/main.ts) 与 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)）。  
+  已了解原理可直接跳至[接入步骤](#integration)或[配置权限 Middleware](#authorization)。
+</Callout>
+
+## 架构与边界 [#architecture]
+
+History 与核心协同运行在同一服务端进程中：共用 Node Transport，分别维护独立的 Endpoint、Service 与 Database Adapter，并在进程内协作。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"浏览器<br/>编辑 · 历史\"]\n\n    subgraph Server[\"业务服务端（同一进程）\"]\n        direction LR\n        Transport[\"Node Transport<br/>认证 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 层\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 层\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"协同 · 恢复\"| CE\n        Transport -->|\"历史查询\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"事件 · 读变更集\"| HS\n    end\n\n    subgraph Storage[\"持久化层\"]\n        CDB[(\"Core Adapter<br/>文档与变更集\")]\n        HDB[(\"History Adapter<br/>版本分段索引\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
+
+1. **轻量派生索引，不复制文档内容**：文档快照与 changeset 仍只保存在 Core Adapter；History Adapter 仅存版本分段的起始位置（`startRevision`、时间等）与作者索引。查看具体变更时，History Service 按分段区间向核心读取对应 changeset 并聚合返回。
+2. **后台异步建索引，存量文档免迁移**：`UniverHistoryService` 订阅核心的 `unitCreated` 与 `changesetCommitted` 事件后，按 Unit 在后台串行更新索引，不阻塞核心提交，索引失败也不会回滚已确认编辑。启用 History 前已有的文档无需离线迁移，首次查询会自动按核心 changeset 补建索引并返回。
+3. **只读查询走 History，恢复走核心协同**：History 仅暴露只读 HTTP 查询接口，不直接修改文档内容；用户恢复历史版本时，浏览器通过核心协同提交新变更集推进 revision，由核心 `submitChangeset` 负责授权，此前所有版本均完整保留。
+
+## 路由与 Middleware [#middleware]
+
+`UniverHistoryEndpoint` 暴露 3 条只读 HTTP 路由，各自进入 `UniverHistoryService` 对应的独立 Middleware 链（未注册 Middleware 时直接执行）：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP 路由 | Middleware Action | 用途与典型策略 |
+| --- | --- | --- |
+| `GET /universer-api/history/:unitID/list` | `getHistoryList` | 读取版本列表；检查 Unit 读取权限、分页审计 |
+| `GET /universer-api/history/:unitID/creators` | `listHistoryCreators` | 读取历史作者列表；检查 Unit 读取权限 |
+| `GET /universer-api/history/:unitID/cs` | `getHistoryChangesets` | 读取修订区间变更集；检查 Unit 读取权限、限制区间 |
+
+</div>
+
+## 版本归组机制 [#segmentation]
+
+持续协作会产生大量细粒度 changeset，直接逐条展示会让时间线过于琐碎。`UniverHistoryService` 默认通过 `DefaultHistoryPolicy` 将连续提交归组为面向用户的版本分段：
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    R1[\"rev 1<br/>创建 Unit\"] --> S1[\"分段 1<br/>创建记录\"]\n    R2[\"rev 2 · 00:05<br/>Alice\"] --> S2[\"分段 2<br/>60s 内跨用户合并\"]\n    R3[\"rev 3 · 00:30<br/>Bob\"] --> S2\n    R4[\"rev 4 · 00:35<br/>恢复 / 结构变更\"] --> S3[\"分段 3<br/>单独成段\"]\n    R5[\"rev 5 · 00:45<br/>Alice\"] --> S4[\"分段 4<br/>后续编辑新成段\"]"} />
+
+默认归组策略有三条规则：
+
+- **创建版本单独成段**：`rev 1` 固定作为创建分段，从 `rev 2` 起记录编辑分段。
+- **固定窗口跨用户合并**：从当前分段首条记录的创建时间起算，`timeIntervalMs`（默认 `60_000` ms）内到达的连续提交，不论作者是否相同，归入同一分段。
+- **恢复与关键结构变更单独成段**：包含版本恢复、增删工作表等关键结构变更的提交不与前后的普通编辑合并，始终独占一个版本分段。
+
+如需调整合并窗口、修改单独成段的变更列表或自定义归组规则，在下方创建 `UniverHistoryService` 时传入 `policy` 选项。
+
+## 接入步骤 [#integration]
+
+### 1. 服务端组装
+
+安装 History 服务端包与持久化 Adapter（应用内所有 `@univerjs/*` 与 `@univerjs-pro/*` 包保持同一发布版本）：
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-history-service \
+  @univerjs-pro/collaboration-history-endpoint \
+  @univerjs-pro/collaboration-history-database-sqlite
+```
+
+在已有的核心 `collabService` 与 `transport` 上组装 `UniverHistoryService` 并注册 Endpoint：
+
+```ts
+import { SQLiteHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-sqlite";
+import { UniverHistoryEndpoint } from "@univerjs-pro/collaboration-history-endpoint";
+import { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
+
+// 可与核心协同共用同一 SQLite 文件，表结构相互独立
+const historyDatabase = new SQLiteHistoryDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const historyService = new UniverHistoryService({
+  collabService,
+  dbAdapter: historyDatabase,
+  // 可选：将 userID 映射为 @univerjs/protocol 的 IUser 展示资料；省略或失败时回退占位信息
+  userProvider: {
+    async getUsers(userIDs) {
+      return applicationUsers.findMany(userIDs); // applicationUsers 为应用的用户数据源
+    },
+  },
+});
+
+// 在认证 Middleware 与核心 Endpoint 之后注册
+transport.register(new UniverHistoryEndpoint(historyService));
+```
+
+- **多节点与测试存储**：多节点部署替换为 `@univerjs-pro/collaboration-history-database-postgres`，各节点共用同一 PostgreSQL 数据库并通过 `PostgresHistoryDatabaseAdapter.create()` 初始化；省略 `dbAdapter` 时回退进程内内存存储，仅适合测试。
+- **自定义归组策略**：调整时间窗口可传入 `policy: new DefaultHistoryPolicy({ timeIntervalMs: 300_000 })`，或实现 `IHistoryPolicy`。
+- **停机释放顺序**：先释放 Transport 停止外部流量，再释放 `historyService`（排空后台索引队列并解除事件订阅），最后释放核心 Service 与各自 Adapter：
+
+```ts
+await transport.dispose();
+await historyService.dispose();
+await collabService.dispose();
+await historyDatabase.dispose();
+await coreDatabase.dispose();
+```
+
+### 2. 配置权限 Middleware [#authorization]
+
+History 的 3 个读取 Action 各自维护独立的 Middleware 链（完整映射见[路由与 Middleware](#middleware)）。将应用读取 ACL 显式注册到全部 3 个 Action：
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl 为应用自身的权限服务
+const requireHistoryRead = async (
+  context: { readonly userID: string; readonly request: { readonly unitID: string } },
+  next: () => Promise<void>,
+) => {
+  if (!(await acl.canRead(context.userID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "History is not accessible");
+  }
+  await next();
+};
+
+historyService.use("getHistoryList", requireHistoryRead);
+historyService.use("listHistoryCreators", requireHistoryRead);
+historyService.use("getHistoryChangesets", requireHistoryRead);
+```
+
+恢复历史版本的权限由核心 `UniverCollabService` 的 `submitChangeset`（细粒度内容保护见 `commitChangeset`）控制；完整 ACL 模式见[身份与权限](/server/collaboration/identity-and-authorization)，Middleware 机制见 [Middleware 与 Event](/server/collaboration/middleware-and-events)。
+
+### 3. 对接浏览器端 [#web-history]
+
+浏览器端历史插件通过 `historyServerUrl`（默认 `/universer-api/history`）请求上述 3 条只读路由（`/{unitID}/list`、`/{unitID}/creators`、`/{unitID}/cs`）。
+
+- **使用协同预设时**：`UniverSheetsCollaborationPreset`、`UniverDocsCollaborationPreset` 等预设已内置历史插件，按协同服务地址配置 `universerEndpoint` 即可，无需重复注册。
+- **前端入口与恢复按钮显隐**：由[浏览器端集成](/server/collaboration/browser-integration#client-configuration)中 `authzUrl` 对应的权限接口控制；这仅用于前端展示，真实授权仍由服务端 Middleware 保证。
+- **各产品前端配置**：Sheets、Docs 等文档类型的安装命令、插件模式注册、移动端适配与离线快照对比，见对应产品指南（如 [Sheets 历史记录](/guides/sheets/features/edit-history)、[Docs 历史记录](/guides/docs/features/edit-history)）及完整示例 [examples/history/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)。

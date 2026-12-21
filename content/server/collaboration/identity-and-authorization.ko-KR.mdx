@@ -1,36 +1,38 @@
 ---
 icon: ShieldCheck
 title: 신원 확인과 권한 부여
-description: Transport, Endpoint, Service Middleware를 통해 기존 인증 및 권한 부여 시스템을 연결합니다.
+description: Transport, Endpoint 및 Service Middleware를 사용해 기존 인증·권한 부여 시스템을 연동합니다.
 ---
 
-Univer Collaboration SDK는 사용자, 역할, 또는 ACL 모델을 정의하지 않습니다. 응용 프로그램은 전송 Middleware에서 신뢰할 수있는 ID를 설정하고 Endpoint 및 Service Middleware와 실시간 세션 및 권한 협업 데이터를 보호합니다.
-
-이 페이지는 [Middleware 및 이벤트](/server/collaboration/middleware-and-events)를 하나의 콘크리트 작업에 적용합니다: 미들웨어를 통해 정체성과 권한성을 통합합니다.
+Univer Collaboration SDK는 사용자, 역할 또는 ACL 모델을 정의하지 않습니다. 애플리케이션은 Transport Middleware에서 신뢰할 수 있는 신원을 확립하고, Endpoint 및 Service Middleware를 통해 각 작업 경계에서 애플리케이션 ACL을 적용합니다. Middleware 체인의 실행 모델, 범용 확장 지점 및 `metadata`는 [Middleware와 Event](/server/collaboration/middleware-and-events)를 참고하세요.
 
 ## 실행 가능한 예제 [#runnable-example]
 
-권한 동작을 먼저 체험해 보려면 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) 저장소 루트에서 `pnpm example:permissions`를 실행하고 `http://127.0.0.1:3010`을 열어 기본 제공 계정을 전환해 보세요:
+권한 동작을 먼저 체험해 보려면 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) 저장소 루트에서 `pnpm example:permissions`를 실행하고 `http://127.0.0.1:3010`을 열어 기본 제공 계정을 전환해 보세요.
 
 1. Bob(편집자)으로 셀을 수정합니다.
-2. Casey(읽기 전용)로 전환해 변경 내용은 보이지만 편집할 수 없음을 확인합니다.
+2. Casey(읽기 전용)로 전환해 변경 사항은 보이지만 편집할 수 없음을 확인합니다.
 3. Dana(권한 없음)로 전환해 문서를 열 수 없음을 확인합니다.
 
-연동 원리를 먼저 이해하고 싶다면 아래의 신원 모델과 권한 경계부터 바로 읽으셔도 됩니다.
+연동 원리를 먼저 이해하고 싶다면 아래의 신원 모델과 권한 부여 경계부터 바로 읽으셔도 됩니다.
 
 ## 신원 모델
 
-| 식별자 | 제공 주체 | 평균 및 수명 |
-| --- | --- | --- |
-| `userID` | 애플리케이션 | 안정적인 업무 신원이며 확정된 변경 집합의 작성자 |
-| `memberID` | Endpoint | WebSocket Session 하나의 온라인 멤버 ID. 재연결하면 변경됨 |
-| `sid + reqId` | 클라이언트 | 재시도해도 유지되는 변경 집합 제출 식별자 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap">
 
-브라우저, `memberID` 및 개정에 의해 제출된 사용자 프로필 필드는 애플리케이션 인증을 대체할 수 없습니다. 응용 프로그램은 `context.userID`에 안정적인 사용자 키를 맵니다.
+| 식별자        | 제공 주체 | 의미 및 수명                                       |
+| ------------- | --------- | -------------------------------------------------- |
+| `userID`      | 애플리케이션 | 안정적인 업무 신원이자 confirmed changeset의 작성자 |
+| `memberID`    | Endpoint  | 현재 WebSocket Session의 온라인 멤버 ID(재연결 시 변경) |
+| `sid + reqId` | Client    | changeset 제출 멱등성 식별자(재시도 시 유지)       |
+
+</div>
+
+브라우저가 제출한 사용자 프로필, `memberID`, revision은 애플리케이션 인증을 대체할 수 없습니다. 애플리케이션은 자체의 안정적인 사용자 기본 키를 `context.userID`에 매핑해야 합니다.
 
 ## Transport Middleware에서 신원 확립
 
-전송은 모든 협업 HTTP 요청에 대한 Middleware를 실행합니다. 응용 프로그램은 쿠키, 세션 또는 Bearer 토큰을 읽고 Context에 정통한 결과를 첨부 할 수 있습니다.
+Collaboration HTTP 요청이 들어올 때마다 Transport는 Middleware를 실행합니다. 애플리케이션은 Cookie, Session 또는 Bearer Token을 읽어 인증 결과를 Context에 첨부할 수 있습니다.
 
 ```ts
 transport.use(async (context, next) => {
@@ -45,7 +47,7 @@ transport.use(async (context, next) => {
 });
 ```
 
-인증이 실패하면 `next()`를 호출하지 않고 HTTP 응답을 종료합니다.
+인증에 실패하면 `next()`를 호출하지 않고 HTTP response를 직접 종료합니다.
 
 ```ts
 transport.use(async (context, next) => {
@@ -61,40 +63,46 @@ transport.use(async (context, next) => {
 });
 ```
 
-SDK는 Cookie 이름, 토큰 형식, 사용자 테이블, 로그인 흐름을 지정하지 않습니다.
+SDK는 Cookie 이름, Token 형식, 사용자 테이블 구조나 로그인 흐름을 강제하지 않습니다.
 
-## WebSocket Session에 신원이 전달되는 방식
+## WebSocket Session으로 신원이 전달되는 방식
 
-WebSocket 경로는 클라이언트 페이로드에서 사용자 필드를 신뢰하지 않습니다. 엔드포인트는 한 번 세션 티켓의 의미로 실시간 세션에 정통 HTTP 컨텍스트를 수행합니다.
+WebSocket 경로는 클라이언트 페이로드의 사용자 필드를 신뢰하지 않습니다. Endpoint는 일회용 Session Ticket을 통해 인증된 HTTP Context를 실시간 Session으로 전달합니다.
 
 ```text
-Session Ticket HTTP 요청
-  → Transport Middleware에서 인증
+Session Ticket HTTP request
+  → Transport Middleware에서 신원 검증
   → Endpoint가 { userID, customData } 저장
-  → 불투명한 일회용 티켓 반환
-  → WebSocket 연결 시 티켓 소비
+  → 불투명한 일회용 ticket 반환
+  → WebSocket open 시 ticket 소비
   → Session { userID, memberID, customData } 생성
 ```
 
-티켓 문자열에는 `userID` 또는 `customData`가 포함되어 있지 않습니다. `memberID`는 현재 연결만 식별하며 독립적 인 ID 자격 증명이 아닙니다. 공유 티켓 저장소가있는 멀티 노드 배포에서 저장 된 `customData`은 일관되게 유지되므로 JSON-serializable을 유지해야합니다.
+Ticket 문자열 자체에는 `userID`나 `customData`가 포함되지 않습니다. `memberID`는 현재 연결만 식별하며 단독 신원 자격 증명으로 사용할 수 없습니다. 다중 노드 배포에서 Ticket 저장소를 공유할 때는 저장된 `customData`가 직렬화되므로 JSON 직렬화가 가능하도록 유지해야 합니다.
 
-## 올바른 경계에서 권한 부여
+## 올바른 경계에서 권한 부여 [#authorization-boundaries]
 
-| 보호할 동작 | Middleware |
-| --- | --- |
-| 협업 HTTP 진입 | Transport `use()` |
-| WebSocket 연결 | Endpoint `connect` |
-| Unit Room 참여 | Endpoint `joinUnit` |
-| 스냅샷, 블록, 변경 집합 읽기 | Service `readUnitData` |
-| 콘텐츠 편집 제출 | Service `submitChangeset` |
-| 콘텐츠 권한 및 보호 범위 검사 | Service `commitChangeset` |
-| Unit 생성 | Service `createUnit` |
-| Unit 삭제 | Service `deleteUnits` |
-| Unit 복구 | Service `recoverUnits` |
+Collaboration SDK는 신원 인증과 비즈니스 권한 부여를 계층적으로 분리합니다. Transport Middleware는 신뢰할 수 있는 `userID`를 확립하고, Endpoint와 Service Middleware는 각 작업 경계에서 애플리케이션 ACL을 적용합니다. 각 모듈의 각 Action은 독립된 Middleware 체인을 유지하며, Middleware가 등록되지 않은 Action은 대상 작업을 그대로 실행합니다. 동일한 애플리케이션 ACL 정책을 활성화된 모든 모듈의 관련 Action에 명시적으로 등록하면 완전한 서버 측 권한 경계가 구성됩니다.
 
-Endpoint `joinUnit`는 세션이 실시간 룸에 들어갈 수 있는지 만 제어합니다. Snapshots 및 누락 된 변경 세트는 HTTP를 통해 직접 읽을 수 있으므로, JOIN 체크는 `readUnitData`를 대체 할 수 없습니다. 마찬가지로, 읽기 전용 클라이언트 UI는 제품 힌트이며 서버의 `submitChangeset` 정책을 대체하지 않습니다.
+<div className="[&_code]:whitespace-nowrap [&_td:last-child]:whitespace-nowrap">
 
-## 읽기, JOIN, 편집 보호
+| 보호할 동작                         | 대응 Middleware           |
+| ----------------------------------- | ------------------------- |
+| Collaboration HTTP 진입             | Transport `use()`         |
+| WebSocket 연결                      | Endpoint `connect`        |
+| Unit Room 참여                      | Endpoint `joinUnit`       |
+| Snapshot, Block 또는 Changeset 읽기 | Service `readUnitData`    |
+| 콘텐츠 수정 제출                    | Service `submitChangeset` |
+| 콘텐츠 권한 및 보호 영역 검사       | Service `commitChangeset` |
+| Unit 생성                           | Service `createUnit`      |
+| Unit 삭제                           | Service `deleteUnits`     |
+| Unit 복구                           | Service `recoverUnits`    |
+
+</div>
+
+Endpoint의 `joinUnit`은 Session이 실시간 Room에 입장할 수 있는지만 제어합니다. Snapshot과 누락된 changeset은 HTTP로 직접 읽을 수 있으므로 JOIN 검사는 `readUnitData`를 대체할 수 없습니다. 마찬가지로 클라이언트의 읽기 전용 UI는 제품 수준의 안내일 뿐 서버 측 `submitChangeset` 정책을 대체하지 않습니다.
+
+## 읽기, JOIN 및 편집 보호
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -125,13 +133,13 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-위 정책에서는 모든 changeset에 편집 권한이 필요합니다. 뷰어가 댓글을 달 수 있다면 [서버 예제](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)처럼 `isCommentOnlyChangeset()`로 댓글 관련 변경만 포함된 제출을 구분한 뒤 댓글 권한을 확인합니다.
+위 정책은 모든 changeset에 편집 권한을 요구합니다. 뷰어에게도 댓글 작성을 허용하려면 [예제의 서버 구현](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)을 참고해 `isCommentOnlyChangeset()`으로 순수 댓글 변경 집합을 판별한 뒤 댓글 권한을 검사하세요.
 
 ### 콘텐츠 권한 검사
 
-`submitChangeset`은 Unit 수준의 편집 권한을 검사합니다. 시트 보호나 범위 보호처럼 더 세밀한 콘텐츠 권한을 검증하려면 `UniverCollabService` 생성 시 `enableUnitPermissionAnalysis: true`를 켜세요.
+`submitChangeset`은 Unit 수준의 편집 권한을 담당합니다. 워크시트 보호나 범위 보호처럼 더 세밀한 콘텐츠 권한을 검증하려면 `UniverCollabService` 생성 시 `enableUnitPermissionAnalysis: true`를 활성화하세요.
 
-이 옵션은 이번 changeset에 필요한 권한만 분석하며 **제출을 자동으로 거부하지 않습니다**. Service는 분석 결과를 `commitChangeset` Middleware의 `context.requiredUnitPermissions`로 전달하며, 애플리케이션은 자체 ACL과 대조해 허용되지 않으면 `CollabError("PERMISSION_DENIED", ...)`를 던져야 합니다:
+이 옵션은 이번 변경 집합에 필요한 권한 요구 사항만 분석하며 **제출을 자동으로 거부하지 않습니다**. Service는 분석 결과를 `commitChangeset` Middleware의 `context.requiredUnitPermissions`에 담아 전달하며, 애플리케이션은 자체 ACL과 항목별로 대조해 충족하지 못할 때 `CollabError("PERMISSION_DENIED", ...)`를 던져야 합니다.
 
 ```ts
 import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
@@ -151,11 +159,11 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-각 권한 항목의 `objectType`과 `action`은 `@univerjs/protocol`의 `UnitObject` 및 `UnitAction` enum에 대응합니다. 사용법은 [객체 수준 권한 예제](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)를 참고하세요.
+각 권한 항목의 `objectType`과 `action`은 `@univerjs/protocol`의 `UnitObject` 및 `UnitAction` 열거형에 대응합니다. 자세한 사용법은 [객체 수준 권한 예제](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)를 참고하세요.
 
 ## Unit 수명 주기 보호
 
-공동 프로토콜은 이미 존재하는 단위를 엽니 다. "Create document"는 일반적으로 `createUnitFromData()` 또는 `createUnitFromSnapshot()`를 호출하기 전에 제품 레코드와 ACL를 작성하는 응용 API입니다. 수명주기는 또한 서비스 미들웨어 보호를 요구합니다.
+협업 프로토콜은 이미 존재하는 Unit을 엽니다. "새 문서 만들기"는 일반적으로 애플리케이션 자체 API에서 제품 레코드와 ACL을 먼저 저장한 뒤 `createUnitFromData()` 또는 `createUnitFromSnapshot()`을 호출해 처리합니다. 수명 주기 작업 역시 Service Middleware로 보호해야 합니다.
 
 ```ts
 service.use("createUnit", async (context, next) => {
@@ -175,11 +183,11 @@ service.use("deleteUnits", async (context, next) => {
 });
 ```
 
-`recoverUnits`를 별도로 보호하십시오. 한 번 삭제 권한을받은 사용자는 반드시 복구 권한을 유지하지 않습니다.
+`recoverUnits`도 별도로 보호하세요. 과거에 삭제 권한이 있었던 사용자가 항상 복구 권한까지 가지는 것은 아닙니다.
 
-## customData로 조회 결과 재사용
+## customData에서 조회 결과 재사용
 
-동일한 서비스 전화 내의 Middleware는 중복 쿼리를 피하기 위해 `customData`를 사용할 수 있습니다.
+동일한 Service 호출 내의 Middleware들은 `customData`를 통해 조회 결과를 재사용하여 중복 쿼리를 피할 수 있습니다.
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -193,31 +201,30 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-`customData`는 현재 통화 또는 세션에만 속하며 자동으로 인식되지 않습니다. 역할, ACL 및 열악한 관계는 애플리케이션 저장소에 남아 있습니다.
+`customData`는 현재 호출 또는 현재 Session에만 속하며 자동으로 영구 저장되지 않습니다. 역할, ACL 및 테넌트 관계는 계속 애플리케이션 자체 저장소에 보관해야 합니다.
 
-## 확장 모듈에는 별도 정책이 필요합니다
+## 확장 모듈 권한 부여 정책 구성 [#extension-modules]
 
-History, Thread Comment, Worktree, File, Exchange는 각각 자신의 서비스 Middleware가 있습니다.
+History, Thread Comment, Worktree, File 및 Office Exchange는 각각 독립된 서비스로 동작하며 자체 Middleware를 통해 권한을 검증합니다. 이러한 모듈을 활성화할 때는 별도의 권한 모델을 만들지 말고 애플리케이션의 동일한 ACL 서비스를 재사용해 활성화된 모듈의 해당 Action에 정책을 등록하세요.
 
-- 역사 목록 및 변경 사항은 콜러가 단위를 읽을 수 있다는 것을 확인해야합니다.
-- 댓글 목록은 읽는 접근을 검사해야 합니다, 추가, 대답, 편집 및 삭제는 덧글 정책을 적용합니다.
-- Worktree는 가시성, 초안 편집, 상태 변경 및 합병을 위한 별도의 검사를 요구합니다.
-- Worktree는 트렁크 서비스 Middleware를 통해 여전히 전환됩니다.
-- `upload`는 `signUrl` 및 `download` 체크 읽기 액세스가 진행되는 동안 대상 단위에 대한 액세스를 편집해야합니다.
-- 교환 `import` 및 `export`는 할당량 검사를 위한 적당한 장소이고 근원 단위에 접근에 체크를 위해; 수입한 단위를 창조하고 수출한 단위를 아직도 핵심 서비스 Middleware를 통해서 읽으십시오.
+File 모듈이 `FileError("PERMISSION_DENIED", ...)`를 던지는 것을 제외하면, 핵심 협업과 History, Comment, Worktree, Exchange는 모두 `CollabError("PERMISSION_DENIED", ...)`를 던져 표준 권한 거부 오류를 반환할 수 있습니다. 각 확장 모듈에서 보호해야 할 Action과 코드 예제는 해당 페이지를 참고하세요.
 
-핵심 협업 서비스에 설치된 규칙은 이 모듈을 자동으로 보호하지 않습니다. 동일한 응용 정책 서비스는 각 확장을 위해 내장 된 별도의 ACL 데이터 모델보다 오히려 재사용되어야합니다.
+- [버전 기록](/server/collaboration/extensions/history#authorization): `getHistoryList`, `listHistoryCreators`, `getHistoryChangesets` 3개 읽기 Action 보호
+- [스레드 댓글](/server/collaboration/extensions/comments#authorization): 댓글 읽기, 쓰기 및 삭제 작업 보호
+- [파일 스토리지](/server/collaboration/extensions/file-storage#authorization): `UnitEmbedded` 파일의 `upload`, `signUrl`, `download` 보호
+- [Office 가져오기 및 내보내기](/server/collaboration/extensions/exchange#authorization): 가져오기/내보내기 작업, 할당량 및 원본 Unit·스냅샷 접근 보호
+- [Worktree](/server/collaboration/extensions/worktree#authorization): Worktree 수명 주기, 초안 협업 및 초안 방 입장 보호
 
 ## 클라이언트에서 현재 사용자 설정
 
-`UserManagerService.setCurrentUser()`는 현재 Univer 인스턴스의 사용자 ID, 이름 및 avatar를 설정하고, frontend 구성 요소는 이러한 값을 다음과 같이 읽습니다. 예를 들어, 이 사용자 ID를 사용하여 현재 사용자의 의견을 표시하십시오.
+`UserManagerService.setCurrentUser()`는 현재 Univer 인스턴스의 사용자 ID, 이름, 아바타를 설정하며 프런트엔드 컴포넌트가 이 값을 참조합니다. 예를 들어 댓글 패널의 "나와 관련된 항목" 필터는 이 사용자 ID를 사용해 현재 사용자와 관련된 댓글을 표시합니다.
 
-Univer 인스턴스가 생성되고 문서가 로드되기 전에 호출하십시오.
+Univer 인스턴스를 생성한 뒤 문서를 로드하기 전에 이 메서드를 호출하세요.
 
 ```ts
 import { UserManagerService } from "@univerjs/core";
 
-// currentUser is your application profile; id/name/avatar are example field names.
+// currentUser는 애플리케이션에서 조회한 사용자 프로필이며, id/name/avatar는 예시 필드명입니다.
 univer
   .__getInjector()
   .get(UserManagerService)
@@ -228,4 +235,4 @@ univer
   });
 ```
 
-`userID`에 응용 프로그램의 안정적인 사용자 ID를지도하고 서버에서 정통 `context.userID`와 동일하게 유지하십시오. 공동 작업 중에 회원 이름과 아바타는 [- 연혁](/server/collaboration/presence)에서 설명 된 서버의 `connect` Middleware에서 설정됩니다.
+애플리케이션의 안정적인 사용자 ID를 `userID`에 매핑하고 서버에서 인증한 `context.userID`와 일치시키세요. 협업 중 공유되는 멤버 이름과 아바타는 서버의 `connect` Middleware에서 설정하며, 자세한 내용은 [온라인 참여자 및 협업 커서](/server/collaboration/presence)를 참고하세요.

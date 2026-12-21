@@ -1,0 +1,152 @@
+---
+icon: ArrowRightLeft
+title: Office 匯入匯出
+description: 了解協同場景下 Office / PDF 匯入匯出的非同步架構與 Middleware 邊界，完成前後端對接。
+---
+
+Office 匯入匯出模組為已接入[核心協同](/server/collaboration/quick-start)與[檔案儲存](/server/collaboration/extensions/file-storage)的應用提供服務端格式轉換能力：使用者上傳 Excel、Word、PowerPoint 或 PDF 等檔案可直接產生協同 Unit，多人編輯後再按服務端已確認版本匯出回對應格式。Exchange 服務端套件基於 `@univerjs-pro/exchange-node` 建構，與 File 服務端套件一同以 **Apache-2.0** 協定開源（原始碼見 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）；支援的產品與格式矩陣見[匯入與匯出概覽](/server/import-export#supported-formats)。
+
+<Callout title="可執行範例">
+  在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 儲存庫根目錄執行 `pnpm example:exchange` 可本機體驗（原始碼見 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) 與 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)）。  
+  已了解原理可直接跳至[接入步驟](#integration)或[設定權限 Middleware](#authorization)。
+</Callout>
+
+## 架構與邊界 [#architecture]
+
+Exchange 與核心協同、檔案儲存執行在同一服務端程序中：共用 Node Transport，透過 File Service 讀寫原檔案與匯出結果，透過 Collaboration Service 建立或讀取協同 Unit，並在底層呼叫 `@univerjs-pro/exchange-node` 執行格式轉換。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>上傳 · 任務 · 下載\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>呼叫 exchange-node\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"協同編輯\"| CE\n        Transport -->|\"任務建立 · 輪詢\"| EE\n        Transport -->|\"檔案上傳 · 下載\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"建立 / 讀取 Unit\"| CS\n        ES -.->|\"讀寫原檔案與產物\"| FS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>權威文件與變更集\")]\n        FDB[(\"Metadata + Blob<br/>檔案中繼資料與內容\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
+
+1. **非同步任務模型與記憶體狀態**：建立匯入或匯出任務時，服務端在請求階段完成參數校驗、來源核驗與 Middleware 後立即回傳 `taskID`，格式轉換在背景執行，用戶端透過輪詢取得進度與結果（校驗失敗不會建立任務）。預設 `UniverExchangeService` 將任務狀態保存在單程序記憶體中（終態任務保留 1 小時），多副本獨立部署時需保持同一任務的路由黏性，或基於開源原始碼替換為共享任務儲存。
+2. **依賴 File 與核心 Service，匯出讀取已確認版本**：匯入時從 File Service 讀取上傳原檔案，轉換後透過核心 Service 建立新 Unit（文件內嵌圖片與附件會自動拆分存入 File Service）；匯出時從核心 Service 讀取已確認版本，轉換結果寫入 File Service 供用戶端簽發連結下載。任務進入終態後會自動清理暫存輸入檔案。
+3. **統一授權校驗與高負載拆分**：匯出商業授權與月度配額由 `@univerjs-pro/exchange-node` 統一校驗（HTTP 介面將其映射為 `@univerjs/protocol` 的 `ErrorCode`）。格式轉換屬於 CPU 密集型任務，高負載場景可將匯入匯出拆分為獨立節點（見[匯出授權與配額](/server/import-export/license)與[部署指引](/server/deployment)）。
+
+## 路由與 Middleware [#middleware]
+
+`UniverExchangeEndpoint` 暴露 3 條 HTTP 路由，其中匯入與匯出分別映射到 `UniverExchangeService` 各自獨立的 Middleware 鏈（未註冊 Middleware 時直接執行，拒絕請求時拋出 `CollabError("PERMISSION_DENIED", ...)`）：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP 路由 | Middleware Action | 用途與策略要點 |
+| --- | --- | --- |
+| `POST /universer-api/exchange/:type/import` | `import` | 建立匯入任務前執行；校驗匯入權限與限流；傳入 `sourceUnitID`（按文件附件引用匯入）時補充校驗呼叫者對來源 Unit 的讀取權限 |
+| `POST /universer-api/exchange/:type/export` | `export` | 建立匯出任務前執行；`unitID` 匯出已先經核心 `readUnitData` 讀取文件，可補充校驗匯出權限或限流；`jsonID` 匯出透過 `context.snapshot` 提供解碼後的快照 |
+| `GET /universer-api/exchange/task/:taskID` | — | 查詢任務進度與結果；Service 僅允許任務建立者本人查詢，其他呼叫者收到 `TASK_NOT_FOUND` |
+
+</div>
+
+匯入任務在背景建立新 Unit 時會繼續經過核心 `collabService` 的 `createUnit` Middleware；`unitID` 匯出時會先經過核心 `collabService` 的 `readUnitData` Middleware；原檔案上傳與匯出產物下載經過 `fileService` 的 `upload` / `signUrl` / `download` Middleware。三處重用應用同一套 ACL 即可形成完整權限邊界。
+
+## 接入步驟 [#integration]
+
+### 1. 服務端組裝
+
+安裝 Exchange 服務端套件與底層轉換函式庫（如果尚未接入[檔案儲存](/server/collaboration/extensions/file-storage)，需先完成其安裝與組裝；應用內所有 `@univerjs/*` 與協同 `@univerjs-pro/*` 套件保持同一發布版本，原生繫結按 `@univerjs-pro/exchange-node` 宣告的相容版本自動匹配）：
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-exchange-service \
+  @univerjs-pro/collaboration-exchange-endpoint \
+  @univerjs-pro/exchange-node
+```
+
+在已有的核心 `collabService`、`fileService`、`fileEndpoint` 與 `transport` 上組裝 `UniverExchangeService` 並註冊 Endpoint：
+
+```ts
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+
+const exchangeService = new UniverExchangeService({
+  collabService,
+  fileService,
+});
+
+const exchangeEndpoint = new UniverExchangeEndpoint(exchangeService);
+
+// 先註冊 File Endpoint，再註冊 Exchange Endpoint，確保停機逆序釋放時先關閉 Exchange 請求
+transport.register(fileEndpoint);
+transport.register(exchangeEndpoint);
+```
+
+- **PDF 支援與上傳限制**：需要轉換 PDF 時額外安裝 `@univerjs-pro/exchange-pdf-node-binding`；檔案上傳體積（`maxUploadBytes`）、逾時（`uploadTimeoutMs`）以及 PostgreSQL / S3 生產儲存設定均在[檔案儲存](/server/collaboration/extensions/file-storage#integration)的 `UniverFileEndpoint` 與 `UniverFileService` 中統一設定。
+- **停機釋放順序**：停機時按與組裝相反的順序釋放，先排空 `transport`，再釋放 `exchangeService`，最後釋放其依賴的 `fileService` 與核心服務：
+
+```ts
+await transport.dispose();
+await exchangeService.dispose();
+await fileService.dispose();
+```
+
+### 2. 設定權限 Middleware [#authorization]
+
+`import` 與 `export` 各自維護獨立的 Middleware 鏈（完整映射見[路由與 Middleware](#middleware)）。以下範例重用應用 ACL 保護匯入、文件附件引用匯入與匯出：
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl 為應用自身的權限服務
+exchangeService.use("import", async (context, next) => {
+  if (!(await acl.canImport(context.userID, context.request.type))) {
+    throw new CollabError("PERMISSION_DENIED", "Import is not allowed");
+  }
+  // 從已有文件的 OLE 附件匯入時，補充校驗來源 Unit 的讀取權限
+  if (
+    context.request.sourceUnitID &&
+    !(await acl.canRead(context.userID, context.request.sourceUnitID))
+  ) {
+    throw new CollabError("PERMISSION_DENIED", "Source Unit is not accessible");
+  }
+  await next();
+});
+
+exchangeService.use("export", async (context, next) => {
+  if (
+    "unitID" in context.request &&
+    !(await acl.canExport(context.userID, context.request.unitID))
+  ) {
+    throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+  }
+  await next();
+});
+```
+
+同時確保在 `fileService`（見[檔案儲存權限設定](/server/collaboration/extensions/file-storage#authorization)）與核心 `collabService`（見[身分與權限](/server/collaboration/identity-and-authorization)）上註冊對應策略；Middleware 機制見 [Middleware 與 Event](/server/collaboration/middleware-and-events)。
+
+### 3. 對接瀏覽器端 [#web-exchange]
+
+安裝 `@univerjs-pro/exchange-client` 與對應產品的 Exchange 用戶端外掛（以下以 Sheets 為例），在現有協同初始化中註冊外掛並透過 Facade 觸發匯入匯出：
+
+```bash
+pnpm add \
+  @univerjs-pro/exchange-client \
+  @univerjs-pro/sheets-exchange-client
+```
+
+```ts
+import { ExchangeFormat, UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
+import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
+import "@univerjs-pro/collaboration-client/facade";
+import "@univerjs-pro/exchange-client/facade";
+import "@univerjs-pro/sheets-exchange-client/facade";
+
+// 在 createUniver({ plugins: [...] }) 中追加 Exchange 外掛（預設使用同源 /universer-api 字首）
+plugins: [
+  // ...已有協同與編輯器外掛
+  UniverExchangeClientPlugin,
+  [UniverSheetsExchangeClientPlugin, { minSheetRowCount: 100, minSheetColumnCount: 26 }],
+]
+
+// 業務按鈕觸發匯入（file 來自檔案選擇器）：回傳新協同 unitId
+const importedUnitId = await univerAPI.importSheetToUnitIdAsync(file);
+
+// 業務按鈕觸發匯出（unitId 為目前協同文件 ID）：先 flush 等待本機待同步改動獲得服務端確認
+await univerAPI.getCollaboration().flush(unitId);
+const sheetId = univerAPI.getActiveWorkbook()?.getActiveSheet().getSheetId();
+const exported = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat.XLSX, sheetId);
+if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
+```
+
+- **匯出前同步**：匯出讀取服務端已確認版本，觸發前先呼叫 `await univerAPI.getCollaboration().flush(unitId)`；同步狀態提示見[同步狀態與重送](/server/collaboration/browser-integration#sync-status)。
+- **自訂路由、輪詢逾時與 OLE 附件**：見[瀏覽器設定與 OLE 附件](/server/import-export/browser)；文件含圖片或附件時需同時完成[檔案儲存瀏覽器端對接](/server/collaboration/extensions/file-storage#web-file-storage)。
+- **匯出配額與錯誤處理**：監聽 `IExchangeService.requestState$` 並按 `ErrorCode` 處理授權或配額報錯，見[匯出授權與配額](/server/import-export/license#export-errors)。
+- **其他產品與完整範例**：Docs、Slides、Boards、Bases 和 PDFs 的外掛與 Facade 入口見[匯入與匯出支援格式](/server/import-export#supported-formats)下方的產品指南；完整互動參考 [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)。

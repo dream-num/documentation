@@ -1,0 +1,135 @@
+---
+icon: Clock
+title: Version history
+description: Understand History's derived index architecture, grouping policy, and Middleware boundaries, and complete integration.
+---
+
+The History module provides version history for documents connected to [core collaboration](/server/collaboration/quick-start): it records confirmed edit history, supports browsing a version timeline, filtering by author, previewing version changes, and restoring a document to any historical version.
+
+<Callout title="Runnable example">
+  Run `pnpm example:history` from the root of [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) to try it locally (see [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/server/main.ts) and [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)).  
+  If you already understand the architecture, jump straight to [Integration steps](#integration) or [Configure authorization Middleware](#authorization).
+</Callout>
+
+## Architecture and boundaries [#architecture]
+
+History runs in the same server process as core collaboration: they share the Node Transport, maintain separate Endpoints, Services, and Database Adapters, and cooperate in-process.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Browser<br/>Edit · History\"]\n\n    subgraph Server[\"Application server (same process)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routing\"]\n\n        subgraph Endpoints[\"Endpoint layer\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service layer\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"Collab · Restore\"| CE\n        Transport -->|\"History queries\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"Events · Read changesets\"| HS\n    end\n\n    subgraph Storage[\"Persistence layer\"]\n        CDB[(\"Core Adapter<br/>Units & changesets\")]\n        HDB[(\"History Adapter<br/>Version segment index\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
+
+1. **Lightweight derived index without duplicating document content**: Document snapshots and changesets remain stored only in the Core Adapter; the History Adapter stores only version segment boundaries (`startRevision`, timestamps, etc.) and author indexes. When inspecting changes, History Service reads the corresponding changesets from Core by segment range and aggregates them.
+2. **Asynchronous background indexing with no migration for existing documents**: After subscribing to Core's `unitCreated` and `changesetCommitted` Events, `UniverHistoryService` updates the index serially per Unit in the background without blocking core commits, and indexing failures never roll back confirmed edits. Documents created before enabling History need no offline migration—the first query automatically backfills the index from core changesets and returns the results.
+3. **Read-only queries through History; restores through core collaboration**: History exposes only read-only HTTP query routes and never mutates document content directly. When a user restores a historical version, the browser submits a new changeset through core collaboration to advance the revision—authorized by Core's `submitChangeset`—while preserving all prior versions intact.
+
+## Routes and Middleware [#middleware]
+
+`UniverHistoryEndpoint` exposes 3 read-only HTTP routes, each entering its own independent Middleware chain on `UniverHistoryService` (running directly if no Middleware is registered):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP route | Middleware Action | Purpose and typical policy |
+| --- | --- | --- |
+| `GET /universer-api/history/:unitID/list` | `getHistoryList` | Read version list; check Unit read permission, pagination audit |
+| `GET /universer-api/history/:unitID/creators` | `listHistoryCreators` | Read history author list; check Unit read permission |
+| `GET /universer-api/history/:unitID/cs` | `getHistoryChangesets` | Read changesets in a revision range; check Unit read permission, limit range |
+
+</div>
+
+## Version grouping mechanism [#segmentation]
+
+Continuous collaboration generates many fine-grained changesets that would clutter a timeline if shown individually. By default, `UniverHistoryService` uses `DefaultHistoryPolicy` to group consecutive submissions into user-facing version segments:
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    R1[\"rev 1<br/>Create Unit\"] --> S1[\"Segment 1<br/>Creation entry\"]\n    R2[\"rev 2 · 00:05<br/>Alice\"] --> S2[\"Segment 2<br/>Merged within 60s\"]\n    R3[\"rev 3 · 00:30<br/>Bob\"] --> S2\n    R4[\"rev 4 · 00:35<br/>Restore / Structural\"] --> S3[\"Segment 3<br/>Standalone segment\"]\n    R5[\"rev 5 · 00:45<br/>Alice\"] --> S4[\"Segment 4<br/>New segment after\"]"} />
+
+The default grouping policy follows three rules:
+
+- **Creation version stands alone**: `rev 1` is always recorded as the creation segment; edit segments start from `rev 2`.
+- **Fixed-window cross-author merging**: Starting from the creation timestamp of the current segment's first entry, consecutive submissions arriving within `timeIntervalMs` (default `60_000` ms) are merged into the same segment regardless of author.
+- **Restores and key structural changes stand alone**: Submissions containing version restores or key structural changes (such as inserting or deleting worksheets) are never merged with adjacent ordinary edits and always occupy their own version segment.
+
+To adjust the merge window, customize the list of standalone mutations, or supply custom grouping rules, pass the `policy` option when creating `UniverHistoryService` below.
+
+## Integration steps [#integration]
+
+### 1. Server-side assembly
+
+Install the History server packages and persistence Adapter (keep all `@univerjs/*` and `@univerjs-pro/*` packages in your application on the same release version):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-history-service \
+  @univerjs-pro/collaboration-history-endpoint \
+  @univerjs-pro/collaboration-history-database-sqlite
+```
+
+Assemble `UniverHistoryService` on top of your existing core `collabService` and `transport`, and register the Endpoint:
+
+```ts
+import { SQLiteHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-sqlite";
+import { UniverHistoryEndpoint } from "@univerjs-pro/collaboration-history-endpoint";
+import { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
+
+// Can share the same SQLite file as core collaboration; table schemas are independent
+const historyDatabase = new SQLiteHistoryDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const historyService = new UniverHistoryService({
+  collabService,
+  dbAdapter: historyDatabase,
+  // Optional: map userIDs to @univerjs/protocol IUser display profiles; falls back to placeholders if omitted or on failure
+  userProvider: {
+    async getUsers(userIDs) {
+      return applicationUsers.findMany(userIDs); // applicationUsers is your application's user data source
+    },
+  },
+});
+
+// Register after authentication Middleware and the core Endpoint
+transport.register(new UniverHistoryEndpoint(historyService));
+```
+
+- **Multi-node and test storage**: For multi-node deployments, switch to `@univerjs-pro/collaboration-history-database-postgres`, sharing the same PostgreSQL database across nodes and initializing via `PostgresHistoryDatabaseAdapter.create()`. Omitting `dbAdapter` falls back to in-process memory storage, suitable only for testing.
+- **Custom grouping policy**: To change the time window, pass `policy: new DefaultHistoryPolicy({ timeIntervalMs: 300_000 })`, or implement `IHistoryPolicy`.
+- **Shutdown disposal order**: Dispose the Transport first to stop incoming traffic, then dispose `historyService` (draining the background indexing queue and removing Event subscriptions), and finally dispose the core Service and each Adapter:
+
+```ts
+await transport.dispose();
+await historyService.dispose();
+await collabService.dispose();
+await historyDatabase.dispose();
+await coreDatabase.dispose();
+```
+
+### 2. Configure authorization Middleware [#authorization]
+
+History's 3 read Actions each maintain an independent Middleware chain (see [Routes and Middleware](#middleware) for the full mapping). Register your application's read ACL explicitly on all 3 Actions:
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl is your application's authorization service
+const requireHistoryRead = async (
+  context: { readonly userID: string; readonly request: { readonly unitID: string } },
+  next: () => Promise<void>,
+) => {
+  if (!(await acl.canRead(context.userID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "History is not accessible");
+  }
+  await next();
+};
+
+historyService.use("getHistoryList", requireHistoryRead);
+historyService.use("listHistoryCreators", requireHistoryRead);
+historyService.use("getHistoryChangesets", requireHistoryRead);
+```
+
+Permission to restore a historical version is enforced by Core `UniverCollabService`'s `submitChangeset` (and `commitChangeset` for fine-grained content protection). See [Identity and authorization](/server/collaboration/identity-and-authorization) for complete ACL patterns and [Middleware and Events](/server/collaboration/middleware-and-events) for Middleware mechanics.
+
+### 3. Connect the browser client [#web-history]
+
+The browser history plugin calls the 3 read-only routes above (`/{unitID}/list`, `/{unitID}/creators`, and `/{unitID}/cs`) via `historyServerUrl` (default `/universer-api/history`).
+
+- **When using collaboration presets**: Presets such as `UniverSheetsCollaborationPreset` and `UniverDocsCollaborationPreset` already bundle the history plugin; simply configure `universerEndpoint` to your collaboration server URL without registering it again.
+- **Frontend entry and restore button visibility**: Controlled by the permission endpoint configured at `authzUrl` in [Browser integration](/server/collaboration/browser-integration#client-configuration). This affects UI display only; authoritative enforcement still relies on server-side Middleware.
+- **Product-specific frontend setup**: For installation commands, plugin-mode registration, mobile adaptation, and offline snapshot comparison for Sheets, Docs, and other document types, see the respective product guides (such as [Sheets edit history](/guides/sheets/features/edit-history) and [Docs edit history](/guides/docs/features/edit-history)) and the complete example [examples/history/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts).

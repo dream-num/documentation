@@ -1,36 +1,38 @@
 ---
 icon: ShieldCheck
 title: 本人確認と認可
-description: Transport、Endpoint、Service の Middleware を通じて既存の認証・認可システムを接続します。
+description: Transport、Endpoint、Service Middleware を使って既存の認証・認可システムを接続します。
 ---
 
-Univer Collaboration SDKは、ユーザー、ロール、またはACLモデルを定義しません。アプリケーションは、輸送ミドルウェアで信頼できるアイデンティティを確立し、エンドポイントとサービスミドルウェアでリアルタイムと権限のあるコラボレーションデータを保護します。
-
-このページでは、[ミドルウェアとイベント](/server/collaboration/middleware-and-events) を 1 つの具体的なタスクに適用します。ミドルウェアによるアイデンティティと認可を統合します。
+Univer Collaboration SDK は、ユーザー、ロール、ACL モデルを定義しません。アプリケーションは Transport Middleware で信頼できる身元を確立し、Endpoint と Service の Middleware を使って各操作境界でアプリケーションの ACL を適用します。Middleware チェーンの実行モデル、汎用拡張ポイント、`metadata` については [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
 
 ## 実行可能なサンプル [#runnable-example]
 
-先に権限の動作を試したい場合は、[univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) リポジトリのルートで `pnpm example:permissions` を実行し、`http://127.0.0.1:3010` を開いて組み込みアカウントを切り替えます：
+先に権限の動作を試したい場合は、[univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/permissions) リポジトリのルートで `pnpm example:permissions` を実行し、`http://127.0.0.1:3010` を開いて組み込みアカウントを切り替えてみてください。
 
-1. Bob（編集者）でセルを編集します。
-2. Casey（読み取り専用）に切り替え、変更が表示されるが編集できないことを確認します。
-3. Dana（権限なし）に切り替え、文書を開けないことを確認します。
+1. Bob（編集者）でセルを 1 つ編集します。
+2. Casey（閲覧者）に切り替え、変更は見えるものの編集できないことを確認します。
+3. Dana（権限なし）に切り替え、ドキュメントを開けないことを確認します。
 
-先に統合の仕組みを理解したい場合は、下の ID モデルと認可境界から読み進めてください。
+先に統合の仕組みを理解したい場合は、以下の ID モデルと認可境界から読み進めてください。
 
 ## ID モデル
 
-| 識別子 | 提供元 | 意味と寿命 |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap">
+
+| 識別子 | 提供元 | 意味とライフサイクル |
 | --- | --- | --- |
-| `userID` | アプリケーション | 安定した業務上の ID。確定した変更セットの作成者 |
-| `memberID` | Endpoint | 1 つの WebSocket Session のオンラインメンバー ID。再接続すると変わる |
-| `sid + reqId` | クライアント | 再試行でも変わらない変更セット送信の識別子 |
+| `userID` | アプリケーション | 安定した業務上の身元であり、確定済み changeset の作成者 |
+| `memberID` | Endpoint | 現在の WebSocket Session におけるオンラインメンバー ID（再接続すると変わる） |
+| `sid + reqId` | Client | Changeset 送信の冪等識別子（再試行しても変わらない） |
 
-ブラウザで送信されたユーザープロファイルフィールド、`memberID`、およびリビジョンは、アプリケーション認証の代替はできません。アプリケーションは、`context.userID`に安定したユーザーキーをマップします。
+</div>
 
-## Transport Middleware で本人情報を確立する
+ブラウザーが送信するユーザープロフィール、`memberID`、revision はいずれもアプリケーション認証の代わりにはなりません。アプリケーション自身の安定したユーザー主キーを `context.userID` にマッピングしてください。
 
-トランスポートは、すべてのコラボレーションHTTPリクエストに対してミドルウェアを実行します。アプリケーションは、Cookie、セッション、またはベアラートークンを読み、認証結果をコンテキストに添付することができます。
+## Transport Middleware で本人確認を行う
+
+共同編集の HTTP リクエストが到達するたびに、Transport は Middleware を実行します。アプリケーションは Cookie、Session、または Bearer Token を読み取り、認証結果を Context に付与できます。
 
 ```ts
 transport.use(async (context, next) => {
@@ -45,7 +47,7 @@ transport.use(async (context, next) => {
 });
 ```
 
-認証が失敗すると、`next()` を呼び出すことなく HTTP レスポンスを終了します。
+認証に失敗した場合は、`next()` を呼び出さずにそのまま HTTP レスポンスを終了します。
 
 ```ts
 transport.use(async (context, next) => {
@@ -61,38 +63,44 @@ transport.use(async (context, next) => {
 });
 ```
 
-SDK は Cookie 名、トークン形式、ユーザーテーブル、ログインフローを指定しません。
+SDK は Cookie 名、トークン形式、ユーザーテーブル構造、ログインフローを一切規定しません。
 
 ## WebSocket Session への本人情報の引き継ぎ
 
-WebSocket パスは、クライアントペイロードでユーザーフィールドを信頼しません。エンドポイントは、認証された HTTP コンテキストを 1 回セッションチケットの手段によってリアルタイムセッションに処理します。
+WebSocket 経路では、クライアントのペイロードに含まれるユーザーフィールドを信頼しません。Endpoint は使い捨ての Session Ticket を介して、認証済みの HTTP Context をリアルタイム Session へ引き継ぎます。
 
 ```text
-Session Ticket の HTTP リクエスト
-  → Transport Middleware で認証
+Session Ticket HTTP リクエスト
+  → Transport Middleware で本人確認
   → Endpoint が { userID, customData } を保存
   → 不透明な使い捨てチケットを返却
   → WebSocket 接続時にチケットを消費
   → Session { userID, memberID, customData } を作成
 ```
 
-チケット文字列には`userID`と`customData`は含まれていません。 `memberID`では、現在の接続のみを識別し、独立したアイデンティティ認証ではありません。 共有チケットストアを備えたマルチノード展開では、保存された`customData`がシリアライズされているため、JSON-serializableを維持する必要があります。
+チケット文字列自体には `userID` も `customData` も含まれません。`memberID` は現在の接続のみを識別するものであり、独立した認証情報としては使えません。複数ノード構成で Ticket ストアを共有する場合、保存される `customData` はシリアライズされるため、JSON シリアライズ可能な値を保つ必要があります。
 
-## 適切な境界で認可する
+## 適切な境界で認可を実行する [#authorization-boundaries]
 
-| 保護する操作 | Middleware |
+Collaboration SDK は本人確認と業務認可を階層で分離しています。Transport Middleware が信頼できる `userID` を確立し、Endpoint と Service の Middleware が各操作境界でアプリケーションの ACL を適用します。各モジュールの各 Action は独立した Middleware チェーンを持っており、Middleware が未登録の Action はそのまま対象操作を実行します。有効化したすべてのモジュールの関連 Action に対して同一のアプリケーション ACL ポリシーを明示的に登録することで、完全なサーバー側認可境界を構築できます。
+
+<div className="[&_code]:whitespace-nowrap [&_td:last-child]:whitespace-nowrap">
+
+| 保護する操作 | 対応する Middleware |
 | --- | --- |
-| 共同編集の HTTP 入口 | Transport `use()` |
-| WebSocket 接続 | Endpoint `connect` |
+| Collaboration HTTP 入口 | Transport `use()` |
+| WebSocket 接続の確立 | Endpoint `connect` |
 | Unit Room への参加 | Endpoint `joinUnit` |
-| スナップショット、ブロック、変更セットの読み取り | Service `readUnitData` |
-| 内容の編集の送信 | Service `submitChangeset` |
-| コンテンツ権限・保護範囲のチェック | Service `commitChangeset` |
+| Snapshot、Block、Changeset の読み取り | Service `readUnitData` |
+| コンテンツ編集の送信 | Service `submitChangeset` |
+| コンテンツ権限と保護範囲の検証 | Service `commitChangeset` |
 | Unit の作成 | Service `createUnit` |
 | Unit の削除 | Service `deleteUnits` |
 | Unit の復元 | Service `recoverUnits` |
 
-エンドポイント`joinUnit`は、セッションがリアルタイムルームに入ることができるかどうかだけを制御します。 スナップショットと欠落したチェンジセットは、HTTP上で直接読み込むことができます。そのため、JOINチェックは`readUnitData`を置き換えることができません。 同様に、読み取り専用クライアントUIは製品ヒントであり、`submitChangeset`ポリシーをサーバーに置き換えません。
+</div>
+
+Endpoint の `joinUnit` は、Session がリアルタイム Room へ参加できるかどうかのみを制御します。Snapshot や欠損した changeset は HTTP 経由で直接読み取れるため、JOIN チェックは `readUnitData` の代わりになりません。同様に、クライアント側の読み取り専用 UI は製品上のヒントにすぎず、サーバー側の `submitChangeset` ポリシーを代替するものではありません。
 
 ## 読み取り、JOIN、編集を保護する
 
@@ -125,13 +133,13 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-このポリシーでは、すべての changeset に編集権限が必要です。閲覧者にコメントを許可する場合は、[サーバーの実装例](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)のように `isCommentOnlyChangeset()` でコメントのみの変更を識別し、コメント権限を確認します。
+上記のポリシーでは、すべての changeset に編集権限を要求します。閲覧者にもコメントを許可したい場合は、[サンプルのサーバー側実装](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/permissions/server/main.ts)を参考に、`isCommentOnlyChangeset()` でコメント専用の変更セットを判別し、コメント権限を検証してください。
 
 ### コンテンツ権限チェック
 
-`submitChangeset` は Unit レベルの編集認可を担います。シート保護や範囲保護などのより細かいコンテンツ権限を検証する場合は、`UniverCollabService` の作成時に `enableUnitPermissionAnalysis: true` を有効にします。
+`submitChangeset` は Unit 単位の編集認可を担います。シート保護や範囲保護などのより細粒度のコンテンツ権限を検証したい場合は、`UniverCollabService` の作成時に `enableUnitPermissionAnalysis: true` を有効にします。
 
-このオプションは changeset に必要な権限を解析するだけで、**送信を自動的に拒否することはありません**。Service は解析結果を `commitChangeset` Middleware の `context.requiredUnitPermissions` に渡します。アプリケーション側で自身の ACL と照合し、権限がない場合は `CollabError("PERMISSION_DENIED", ...)` を投げます：
+このオプションは今回の変更セットに必要な権限を解析するだけで、**送信を自動的に拒否することはありません**。Service は解析結果を `commitChangeset` Middleware の `context.requiredUnitPermissions` に渡すため、アプリケーション側で自身の ACL と 1 件ずつ照合し、条件を満たさない場合に `CollabError("PERMISSION_DENIED", ...)` をスローします。
 
 ```ts
 import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
@@ -151,11 +159,11 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-各権限項目の `objectType` と `action` は `@univerjs/protocol` の `UnitObject` および `UnitAction` 列挙型に対応します。使い方は[オブジェクトレベル権限サンプル](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)を参照してください。
+各権限項目の `objectType` と `action` は、`@univerjs/protocol` の `UnitObject` および `UnitAction` 列挙型に対応します。具体的な使い方は[オブジェクトレベル権限サンプル](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/object-permissions)を参照してください。
 
 ## Unit のライフサイクルを保護する
 
-コラボレーションプロトコルは、既に存在するユニットを開きます。 「ドキュメントを作成する」は通常、`createUnitFromData()`または`createUnitFromSnapshot()`を呼び出す前に、製品レコードとACLを記述するアプリケーションAPIです。 ライフサイクルには、サービスミドルウェア保護が必要です。
+共同編集プロトコルが開くのはすでに存在する Unit です。「新規ドキュメントの作成」は通常、アプリケーション独自の API で先に製品レコードと ACL を保存してから、`createUnitFromData()` または `createUnitFromSnapshot()` を呼び出す構成になります。ライフサイクル操作も Service Middleware で保護してください。
 
 ```ts
 service.use("createUnit", async (context, next) => {
@@ -175,11 +183,11 @@ service.use("deleteUnits", async (context, next) => {
 });
 ```
 
-`recoverUnits`を別々に保護します。一度削除権限を持っていたユーザーは、必ずしも回復権限を保持しません。
+`recoverUnits` は個別に保護してください。過去に削除権限を持っていたユーザーが、常に復元権限も持つとは限りません。
 
-## customData で検索結果を再利用する
+## customData で照会結果を再利用する
 
-同じサービスコール内のミドルウェアは、重複クエリを避けるために`customData`を使うことができます。
+同一 Service 呼び出し内の Middleware 同士では、`customData` を使って照会結果を再利用し、重複クエリを防げます。
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -193,31 +201,30 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-`customData`は、現在のコールまたはセッションにのみ属し、自動的に主張されていません。 役割、ACL、テナント関係は、アプリケーションストレージに残ります。
+`customData` は現在の呼び出しまたは現在の Session のみに属し、自動的に永続化されることはありません。ロール、ACL、テナント関係は引き続きアプリケーション自身のストレージで管理してください。
 
-## 拡張モジュールには個別のポリシーが必要
+## 拡張モジュールの認可ポリシーを設定する [#extension-modules]
 
-歴史、スレッドコメント、Worktree、ファイル、および取引所はそれぞれ独自のサービスミドルウェアを持っています。
+History、Thread Comment、Worktree、File、Office Exchange はそれぞれ独立したサービスとして動作し、各サービス自身の Middleware で認可を実行します。これらのモジュールを有効化する際は、アプリケーションの同じ ACL サービスを再利用し、有効化したモジュールの該当 Action にポリシーを登録するだけで済み、別の権限モデルを新規に作る必要はありません。
 
-- 履歴リストとチェンジセットの読み込みは、呼び出し主がユニットを読み込むことができることを確認する必要があります。
-- コメントリストは、コメントポリシーを追加、返信、編集、削除する際の読み取りアクセスをチェックする必要があります。
-- Worktreeは、可視性、草案の編集、ステータス変更、およびマージのための別のチェックを必要とします。
-- Worktreeはトランクに統合し、トランクサービスミドルウェアを経由します。
-- ファイル `upload` は、`signUrl`と `download` check read access で、対象ユニットへの編集アクセスを確認する必要があります。
-- 交換`import`と`export`は、クォータチェックの適切な場所であり、ソースユニットへのアクセスをチェックします。 インポートユニットを作成し、エクスポートされたユニットを読んだりしても、コアサービスミドルウェアを通過します。
+File モジュールが `FileError("PERMISSION_DENIED", ...)` をスローする点を除き、共同編集コアおよび History、Comment、Worktree、Exchange はいずれも `CollabError("PERMISSION_DENIED", ...)` をスローして標準の権限拒否エラーを返します。各拡張モジュールで保護すべき Action とコード例は、以下の該当ページを参照してください。
 
-コアコラボレーションサービスにインストールされているルールは、これらのモジュールを自動的に保護しません。各拡張用に構築された別の ACL データモデルではなく、同じアプリケーションポリシーサービスを再使用する必要があります。
+- [バージョン履歴](/server/collaboration/extensions/history#authorization)：`getHistoryList`、`listHistoryCreators`、`getHistoryChangesets` の 3 つの読み取り Action を保護します。
+- [スレッドコメント](/server/collaboration/extensions/comments#authorization)：コメントの読み取り、書き込み、削除操作を保護します。
+- [ファイルストレージ](/server/collaboration/extensions/file-storage#authorization)：`UnitEmbedded` ファイルの `upload`、`signUrl`、`download` を保護します。
+- [Office インポート・エクスポート](/server/collaboration/extensions/exchange#authorization)：インポート/エクスポートタスク、利用枠、参照元の Unit やスナップショットへのアクセスを保護します。
+- [Worktree](/server/collaboration/extensions/worktree#authorization)：Worktree のライフサイクル、ドラフトの共同編集、ドラフト Room への参加を保護します。
 
-## クライアントの現在のユーザーを設定する
+## クライアント側で現在のユーザーを設定する
 
-`UserManagerService.setCurrentUser()`は、現在のUniverインスタンスのユーザーID、名前、アバターを設定し、フロントエンドコンポーネントはそこからこれらの値を読みます。コメントパネルの「Concern me」フィルタは、このユーザーIDを使用して、現在のユーザーを含むコメントを表示します。
+`UserManagerService.setCurrentUser()` は、現在の Univer インスタンスにユーザー ID、表示名、アバターを設定します。フロントエンドのコンポーネントはここからこれらの値を参照します。たとえば、コメントパネルの「自分に関連する」フィルターは、このユーザー ID をもとに現在のユーザーに関係するコメントを表示します。
 
-Univerインスタンスが作成され、ドキュメントがロードされる前に呼び出します。
+このメソッドは、Univer インスタンスを作成した後、ドキュメントを読み込む前に呼び出してください。
 
 ```ts
 import { UserManagerService } from "@univerjs/core";
 
-// currentUser is your application profile; id/name/avatar are example field names.
+// currentUser はアプリケーションが取得したユーザープロフィール。id/name/avatar は本例のフィールド名です。
 univer
   .__getInjector()
   .get(UserManagerService)
@@ -228,4 +235,4 @@ univer
   });
 ```
 
-アプリケーションの安定したユーザー ID を `userID` にマップし、サーバー上で認証された `context.userID` と同一に保ちます。 コラボレーション中に共有されたメンバー名とアバターは、[プレゼンス](/server/collaboration/presence) で説明されているように、サーバーの `connect` ミドルウェアで設定されます。
+アプリケーションの安定したユーザー ID を `userID` にマッピングし、サーバー側で認証した `context.userID` と一致させてください。共同編集時に他メンバーへ共有される表示名とアバターは、サーバー側の `connect` Middleware で設定します。詳細は[オンライン状態](/server/collaboration/presence)を参照してください。
