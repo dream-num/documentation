@@ -1,82 +1,58 @@
 ---
 icon: BookOpen
 title: Collaboration SDK の概要
-description: Univer Collaboration SDK が解決する課題、モジュール構成、拡張ポイント、アプリケーションが担う製品機能を理解します。
+description: Univer Collaboration SDK の機能構成、業務アプリとの責務境界、3 種類の統合インターフェース、閲覧パスを理解します。
 ---
 
-**Univer Collaboration SDK**はUniver文書モデルのサーバー側SDKです。それは操作上の変換(OT[^operational-transformation])、リビジョン[^collaboration-revision]、スナップショット、実時間同期、および永続性を扱います、従って多数のUniver顧客は同じauthoritative単位を編集できます。
+**Univer Collaboration SDK** は、Univer ドキュメントモデル向けの組み込み可能なサーバー側共同編集 SDK です。複数人によるリアルタイム編集、競合マージ（OT）[^operational-transformation]、リビジョン進行、永続化を担い、複数のブラウザー・クライアント間で同一ドキュメントの一貫性を保ちます。
 
-アプリケーションは、Node.js サービスの SDK を埋め込んでいます。 アイデンティティと認可は、ミドルウェアを介して接続し、ログやその他のアプリケーションロジックをミドルウェアやイベントに添付します。 別のデータベースアダプタは、コラボレーションデータをアプリケーションデータベースに接続します。
+Node.js パッケージとして自社のサーバープロセス内に組み込んで動作し、ドキュメント共同編集のコア機能に専念します。本人確認、アクセス制御、ディレクトリや共有管理、データホスティングはすべてアプリケーション側の管理下に置かれます。
 
-<Callout title="完全な文書製品ではありません">
-  SDKはコラボレーションコアのみを提供します。ユーザー、ロール、階層、共有、ファイルスペース、ビジネスワークフローはスコープ外にあり、アプリケーションはこれらの製品の機能とデータモデルを保有しています。
-</Callout>
+## 機能構成 [#capabilities]
 
-## 解決する課題
+- **共同編集コア**：Sheet、Doc、Slide、Board、Base、PDF の 6 種類のドキュメントを対象に、リアルタイム編集、競合マージ、切断後の再接続補完、永続化をカバーします。複数ノードで水平スケールする際は、共有 Redis を介してオンラインブロードキャストとセッションチケットを同期します（[デプロイガイド](/server/deployment)を参照）。
+- **オプションの拡張モジュール**：共同編集コアが動作した後に、製品要件に応じて 1 つずつ追加できます（詳細は[共同編集の拡張モジュール](/server/collaboration/extensions)を参照）：
+  - **バージョン履歴（History）**：ドキュメントの編集履歴を記録し、作成者による絞り込みや過去バージョンへの復元を提供します。
+  - **スレッドコメント（Thread Comment）**：ドキュメント内容に対するコメントの作成、返信、解決、リアルタイム配信を提供します。
+  - **ファイルストレージ（File）**：ドキュメント内の埋め込み画像、添付ファイル、インポート/エクスポート用の一時ファイルを管理します（Apache-2.0 オープンソース）。
+  - **Office インポート・エクスポート（Exchange）**：サーバー側で Office / PDF ファイルを非同期に共同編集ドキュメントへ変換、または元の形式へエクスポートします（Apache-2.0 オープンソース）。
+  - **ドラフトとマージ（Worktree）**：共同編集者や AI Agent に隔離されたドラフト空間を提供し、レビュー後に OT でトランクへマージします。
 
-Web SDKは、ブラウザのシート、Doc、スライド、ボード、ベース、およびPDFコンテンツを表示および編集します。 リアルタイムのマルチユーザー編集は、Web SDKの上部にあるサーバー側の権限を必要とします。 その権限は、コンテンツを読み、同時変更を確認し、リビジョンを進め、接続されていないクライアントが一貫した状態に回復させます。
+## 業務アプリケーションとの境界 [#application-boundary]
 
-次のようなアプリケーションに適しています。
+Collaboration SDK は既存の Node.js サービスに組み込まれ、アプリケーション自身の HTTP サーバー、認証・認可、業務 API と連携して動作し、デプロイ構成に応じて選択したストレージへ共同編集データを書き込みます。
 
-- 既にUniverを使用してエディタを構築し、リアルタイムのマルチユーザー編集を望む;
-- コラボレーションデータを自身でホストし、独自のデータベースを選択したい。
-- 既存の本人確認、認可、テナントルールを共同編集操作に接続したい；
-- 基本的な共同編集に History、Thread Comment、Worktree、ファイルストレージ、Office のインポートとエクスポートを追加したい。
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    CA[\"クライアント A<br/>Univer Web SDK（共同編集プラグイン）\"]\n    CB[\"クライアント B<br/>Univer Web SDK（共同編集プラグイン）\"]\n\n    subgraph Server[\"サーバー（Node.js）\"]\n        direction LR\n        App[\"アプリケーション層<br/>HTTP サーバー · 認証 · ACL · 業務 API\"]\n        SDK[\"Collaboration SDK<br/>共同編集コア · 拡張モジュール · Database Adapter\"]\n        App <-->|\"Middleware · Event · API\"| SDK\n    end\n\n    Storage[(\"アプリ管理のデータストレージ\")]\n\n    CA <-->|\"HTTP / WS\"| App\n    CB <-->|\"HTTP / WS\"| App\n    SDK --> Storage"} />
 
-## 共同編集サービスの全体像
+両者の責務境界は明確であり、互いに干渉しません。
 
-<Mermaid chart={"flowchart LR\n    ClientA[\"クライアント A<br/>Web SDK + Collaboration Client\"]\n    ClientB[\"クライアント B<br/>Web SDK + Collaboration Client\"]\n\n    subgraph Server[\"共同編集サーバー\"]\n        direction LR\n        Transport[\"Node Transport\"]\n        Endpoint[\"Collaboration Endpoint\"]\n        Service[\"Collaboration Service\"]\n        Adapter[\"Database Adapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n    end\n\n    Database[(データベース)]\n\n    ClientA -->|\"HTTP / WebSocket\"| Transport\n    ClientB -->|\"HTTP / WebSocket\"| Transport\n    Adapter --> Database"} />
-
-| モジュール | 主な役割 |
+| Collaboration SDK の責務 | 業務アプリケーションの責務 |
 | --- | --- |
-| Collaboration Client | ユニットをロードし、チェンジセットを提出し、ブラウザのコラボレーション状態の現在の状態を維持します。 |
-| Node Transport | HTTP/WebSocket トラフィックを受信し、アプリケーションのエントリーミドルウェアを実行します。 |
-| `UniverCollabEndpoint` | クライアントプロトコル、Session、Room、Presence、ACK、ブロードキャストを実装 |
-| `UniverCollabService` | ユニットのライフサイクルを管理し、OTを実行し、継続的なリビジョンを確認します。 |
-| Database Adapter | スナップショット、チェンジセット、リビジョン、および提出の不在状態をアトマイカルに保存します。 |
+| 共同編集ドキュメントの状態、OT 競合マージ、リビジョン進行 | ユーザー、テナント、ディレクトリ、共有関係、業務ワークフロー |
+| ブラウザー側共同編集プロトコル、オンライン Room、共同編集カーソル、リアルタイム配信 | ログイン状態の検証、ID マッピング、ロール / ACL ポリシー |
+| Transport・Endpoint・Service の 3 層 Middleware および Event | 認可ロジック、ログ、監査、メトリクス、外部システム連携 |
+| オープンな永続化契約 `IDatabaseAdapter` および Apache-2.0 公式実装 | データベースとオブジェクトストレージのホスト、バックアップ、運用 |
+| オプションの拡張モジュール（履歴、コメント、ファイル、インポート・エクスポート、Worktree） | ドキュメント作成などの業務 API と製品 UI の組み立て |
 
-## SDK が提供する機能
+## 3 種類の統合インターフェース [#integration-points]
 
-中核機能は次のとおりです。
+アプリケーションは次の 3 種類のオープンなインターフェースを通じて、独自の業務ロジックとインフラを Collaboration SDK に接続します。
 
-- シート、ドキュメント、スライド、ボード、ベース、PDF用のユニットの作成、読み込み、削除、および復元。
-- スナップショット、変更セット、リビジョン、OT、送信の冪等性；
-- HTTP コンテンツの読み込み、WebSocket セッション、ルーム、プレゼンス、ACKs、および放送とともに。
-- Transport、Endpoint、Service 境界の Middleware；
-- Unit 作成、変更セットのコミット、削除、復元に対応するプロセス内 Events；
-- 組み込みまたは独自の Database Adapter による共同編集データの保存。
-- マルチノード展開による水平スケーリング: ノードはパブ/サブアダプターと共有セッションチケットストアを通じて連携し、SDKはRedis実装を提供します。
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-44">
 
-コアパスが配置されると、アプリケーションはバージョン履歴、スレッドコメント、Worktreeドラフト、ファイルストレージ、サーバー側のOfficeインポートとエクスポートを追加することができます。 これらの各機能は、独自のサービス、ミドルウェア、イベント、またはデータベースアダプタを持っています。
+| 統合インターフェース | 解決する課題 | 詳細ドキュメント |
+| --- | --- | --- |
+| `Middleware` | リクエストや操作の実行前に本人確認を行い、ACL を検証して不正リクエストを拒否したり処理時間を計測したりする | [Middleware と Event](/server/collaboration/middleware-and-events)、[本人確認と認可](/server/collaboration/identity-and-authorization) |
+| `Event` | 状態確定後にプロセス内通知を受け取り、派生インデックスを更新したり非クリティカルな業務連携をトリガーしたりする | [Middleware と Event](/server/collaboration/middleware-and-events) |
+| `Database Adapter` | オープンな契約を通じて公式オープンソースストレージ（SQLite / PostgreSQL / S3）または独自データベースを接続する | [Database Adapter](/server/collaboration/database-adapters) |
 
-## アプリケーションが担う機能
+</div>
 
-| Collaboration SDK | アプリケーション |
-| --- | --- |
-| Unit の共同編集状態 | ユーザー、テナント、階層、共有関係 |
-| OT、リビジョン、スナップショット | ログイン、Session、ID の対応付け |
-| 共同編集の Session、Room、Presence | ロール、ACL、製品ポリシー |
-| 共同編集とファイルの Database Adapter | 製品データベースとストレージの運用 |
-| Middleware と Event の拡張ポイント | ログ、監査、メトリクス、外部連携 |
-| クライアントプロトコルの Endpoint | 業務 API とドキュメント作成などのフロー |
+## 閲覧パス [#next-steps]
 
-## 3 つの汎用拡張ポイント
+1. [モジュールの境界と連携関係](/server/collaboration/modules)を読み、4 つのコア概念、レイヤー設計、読み書きリクエストの全体フローを理解します。
+2. [クイックスタート](/server/collaboration/quick-start)に沿ってローカルで 2 つのブラウザー間のリアルタイム共同編集を動かし、最小限のフロントエンド・バックエンド構成を確認します。
+3. 本番導入の順序に沿って、[Database Adapter](/server/collaboration/database-adapters)、[Middleware と Event](/server/collaboration/middleware-and-events)、[本人確認と認可](/server/collaboration/identity-and-authorization)を設定します。
+4. 製品要件に応じて[共同編集の拡張モジュール](/server/collaboration/extensions)からバージョン履歴、スレッドコメント、ファイルストレージ、インポート・エクスポート、または Worktree を追加します。
 
-| 拡張ポイント | 解決する課題 |
-| --- | --- |
-| Middleware | コンテキストを調べたり、コンテクストを豊かにしたり、リクエストを拒絶したり、操作中に何が起きたかを記録したりします。 |
-| Event | 処理された状態を更新するか、または非重大なフォローアップ作業を開始する状態の変更を確認した状態を観察します |
-| Database Adapter | データが、大気、CAS、および潜在的契約を生き、実施する場所を選択 |
-
-アイデンティティと認可は、ミドルウェアを介して接続します。ミドルウェアは、実行前に動作を検証し、イベントレコードの変更や、フォローアップ作業をトリガーします。ログ、リクエストのトレース、メトリック、および派生状態の更新を運ぶことができます。 [ミドルウェアとイベント](/server/collaboration/middleware-and-events)は、各々が実行する場所を説明しています。
-
-## 次のステップ
-
-1. [クイックスタート](/server/collaboration/quick-start)を実行し、2つのブラウザでフルパスを確認します。
-2. [モジュールの境界と関係](/server/collaboration/modules)を読み、モジュール設計と責務の境界を理解します。
-3. [ミドルウェアとイベント](/server/collaboration/middleware-and-events)、[アイデンティティと認可](/server/collaboration/identity-and-authorization)または[データベースのアダプター](/server/collaboration/database-adapters)を選択して、統合タスクを手元で選択します。
-4. 歴史、コメント、Worktrees、ファイルストレージ、インポート、エクスポートの[コラボレーション拡張モジュール](/server/collaboration/extensions)に移動します。
-
-[^operational-transformation]: *操作変換（OT）*は、異なる文書リビジョンに対して同時に生成された操作を調整し、一貫して適用できるようにします。最後に届いたスナップショットで文書全体を置き換える方式ではありません。
-
-[^collaboration-revision]: リビジョンは Unit の確定済み編集履歴における位置です。changeset は送信する操作の集合で、その確定により履歴が進みます。SDK パッケージのバージョンやタイムスタンプではありません。
+[^operational-transformation]: *操作変換（OT）*は、異なるドキュメントリビジョンを基点に同時発生した編集操作を調整し、最後に届いたドキュメント全体で他者の変更を上書きすることなく、複数ユーザーの編集を一貫してマージする仕組みです。

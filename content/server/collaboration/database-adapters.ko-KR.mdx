@@ -1,177 +1,152 @@
 ---
 icon: Database
-title: 데이터베이스 어댑터
-description: 협업 영속성 계약을 이해하고 Memory, SQLite, PostgreSQL, 사용자 정의 Database Adapter 중에서 선택합니다.
+title: Database Adapter
+description: IDatabaseAdapter 영속성 계약과 스토리지 모델을 이해하고, 공식 오픈 소스 구현을 선택하거나 자체 데이터베이스를 연동합니다.
 ---
 
-데이터베이스 어댑터는 협업 서비스 관리 핵심 협업 데이터를 주장합니다. 이 서비스는 단위, OT 및 개정 semantics를 소유하고 있으며, 어댑터는 재발급에 안전한 원자 저장 작업으로 그 하수인을 전환합니다. 내장 어댑터에 의해 덮지 않는 데이터베이스를 연결하려면 `IDatabaseAdapter`를 구현하고 완전한 행동 계약을 만족시킵니다.
+`UniverCollabService`는 개방형 `IDatabaseAdapter` 계약을 통해 핵심 협업 데이터를 읽고 쓰며, Unit, OT 및 revision 시맨틱을 하위 스토리지와 분리합니다. 하위 데이터는 애플리케이션이 직접 제어합니다. **Apache-2.0** 라이선스로 공개된 공식 구현(소스 코드 및 테이블 스키마는 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 참고)을 바로 사용하거나, 동일한 계약을 구현해 자체 데이터베이스를 연동할 수 있습니다.
 
-데이터베이스 어댑터는 Apache-2.0의 오픈 소스입니다. 소스 코드는 [univer-collaboration-sdk 커뮤니티](https://github.com/dream-num/univer-collaboration-sdk-community)에서 사용할 수 있으며 패키지는 동일한 이름과 버전을 다른 패키지로 사용합니다.
+<Callout title="빠른 경로">
 
-## 실행 가능한 예제 [#runnable-example]
+- **실행 가능한 예제**: [examples/database-adapter](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/database-adapter)에서 `pnpm example:database-adapter`를 실행해 SQLite 영속성 저장과 재시작 후 데이터 유지를 로컬에서 체험할 수 있습니다.
+- **바로 연동하기**: 스토리지 모델을 이미 이해했다면 [공식 오픈 소스 구현](#official-adapters)에서 어댑터를 선택·연동하거나 [사용자 정의 IDatabaseAdapter](#custom-adapter)를 확인하세요.
 
-[univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/database-adapter) 저장소 루트에서 `pnpm example:database-adapter`를 실행하세요:
+</Callout>
 
-1. `http://127.0.0.1:3010/?unit=persistent-sheet`를 열어 셀을 수정하고 다른 브라우저 창에서 동기화 결과를 확인합니다.
-2. 서버를 중지한 뒤 같은 명령을 다시 실행해 동일 URL을 열면 방금 수정한 내용이 그대로 남아 있습니다.
+## IDatabaseAdapter와 스토리지 모델 [#storage-model]
 
-[예제 서버](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/database-adapter/server/main.ts)는 데이터를 `examples/database-adapter/.data/collaboration.sqlite` 파일에 저장합니다. 영속성 계약을 먼저 이해하고 싶다면 아래 내용부터 바로 읽으셔도 됩니다.
+`UniverCollabService`는 오직 `IDatabaseAdapter`를 통해서만 영속성 계층과 상호 작용합니다. 공식 오픈 소스 구현을 선택하든 사용자 정의 구현을 작성하든, 하위 스토리지에는 동일한 데이터 모델로 협업 상태가 저장됩니다.
 
-## Adapter가 저장하는 데이터
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    subgraph Server[\"서버\"]\n        direction LR\n        Service[\"UniverCollabService<br/>Unit · OT · Revision\"]\n        Contract[\"IDatabaseAdapter<br/>개방형 스토리지 계약\"]\n        Official[\"공식 오픈 소스 구현 (Apache-2.0)<br/>Memory / SQLite / PostgreSQL / PG + S3\"]\n        Custom[\"사용자 정의 구현<br/>IDatabaseAdapter 구현\"]\n\n        Service --> Contract\n        Contract --> Official\n        Contract --> Custom\n    end\n\n    subgraph Storage[\"애플리케이션 관리 스토리지 계층 (Memory 제외)\"]\n        Data[(\"핵심 협업 데이터<br/>Unit · Snapshot / 데이터 블록 · Changeset\")]\n    end\n\n    Official --> Data\n    Custom --> Data"} />
 
-Adapter는 각 협업 문서(Unit)에 대해 세 종류의 데이터를 저장합니다.
+1. **세 종류의 핵심 데이터**:
+   - **Unit 레코드**: 문서 ID, 유형, 작성자, 생성 시각, 현재 버전 번호(`headRevision`)와 함께 애플리케이션이 관리하는 `UnitRecord.metadata`(예: 문서 이름, 최근 편집자)를 저장합니다.
+   - **문서 스냅샷(Snapshot)**: 특정 버전 시점의 전체 문서 내용을 저장합니다. 지정한 버전을 읽을 때 Service는 가장 최근 스냅샷부터 후속 변경 집합을 순차 재생합니다. 스프레드시트의 경우 스냅샷이 참조하는 셀 데이터 블록(Sheet block)도 블록 단위로 저장합니다.
+   - **변경 집합(Changeset)**: 버전 번호가 연속 증가하는 순서로 각 제출을 저장하며, 멱등성 식별자 `sid`와 `reqId`[^submission-idempotency], 그리고 애플리케이션이 선택적으로 기록하는 `ChangesetRecord.metadata`(예: 편집 출처, 연관 업무 작업 ID)를 보관합니다. `metadata` 설정 방법은 [Middleware와 Event](/server/collaboration/middleware-and-events#persistent-metadata)를 참고하세요.
+2. **삭제 시맨틱**: 소프트 삭제는 문서 데이터를 유지하며 복구 후 계속 편집할 수 있습니다. 영구 삭제 후에는 데이터에 다시 접근할 수 없으며 기존 Unit ID는 계속 점유 상태로 남아 재사용할 수 없습니다.
+3. **스토리지 경계**: 사용자, 역할, 권한 및 업무 테이블은 항상 애플리케이션이 직접 관리합니다. History, Thread Comment, File, Worktree 등의 확장 모듈은 각각 독립된 Adapter 인터페이스를 사용하므로 핵심 협업과 같은 데이터베이스를 공유하거나 별도 DB로 분리할 수 있으며, 모듈 간 교차 트랜잭션은 기본적으로 제공하지 않습니다.
 
-- **Unit 레코드**에는 문서 ID, 유형, 작성자, 생성 시각, 현재 리비전(`headRevision`)이 들어갑니다. Adapter는 변경 집합을 저장할 때 리비전도 함께 갱신합니다. 애플리케이션은 `UnitRecord.metadata`에 문서 이름(`name`), 마지막 편집자 ID(`lastEditorID`), 마지막 수정 시각(`lastModifiedAt`) 같은 필드를 직접 관리할 수 있습니다.
-- **스냅샷**은 특정 리비전의 문서 내용을 담습니다. Service는 요청한 리비전 이하의 가장 최근 스냅샷을 읽고, 그 이후부터 요청한 리비전까지의 변경을 순서대로 적용할 수 있습니다. 스프레드시트의 경우 스냅샷이 참조하는 데이터 블록도 저장합니다.
-- **변경 집합**은 한 번에 제출한 작업을 묶은 것입니다. Adapter는 변경 집합을 리비전 순서대로 저장하고 제출 식별자 `sid`와 `reqId`를 보존합니다. Service는 이 값으로 클라이언트의 재시도를 식별해 같은 작업이 두 번 적용되는 것을 방지합니다.[^submission-idempotency] 애플리케이션은 `ChangesetRecord.metadata`에 편집 출처(`source`)나 관련 업무 작업 ID(`operationId`) 등을 저장할 수 있습니다.
+## 공식 오픈 소스 구현 [#official-adapters]
 
-생성 및 제출 시 메타데이터를 설정하는 방법은 [메타데이터 저장](/server/collaboration/middleware-and-events#persistent-metadata)을 참고하세요.
+공식적으로 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)에서 4종의 Apache-2.0 오픈 소스 구현을 유지 관리하며, 모두 동일한 `IDatabaseAdapter` 계약 테스트를 통과하고 다른 `@univerjs-pro/*` 패키지와 동일한 패키지 명명 및 버전을 따릅니다. 모든 구현은 일괄적으로 `new UniverCollabService({ dbAdapter })`를 통해 주입합니다([빠른 시작](/server/collaboration/quick-start)과 동일). 전체 설치 명령, 구성 옵션 및 테이블 스키마는 각 패키지의 README를 참고하세요.
 
-소프트 삭제는 데이터를 보존하므로 복구 후 편집을 재개할 수 있습니다. 영구 삭제 후에는 문서 데이터에 접근하거나 원래 문서 ID를 재사용할 수 없습니다.
+<div className="[&_td:first-child]:whitespace-nowrap [&_td:nth-child(3)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
-사용자, 역할, 접근 권한은 애플리케이션이 관리합니다. History, Thread Comment, Worktree는 각각 별도의 Adapter 인터페이스를 사용합니다.
+| Adapter | 적합 시나리오 | 다중 노드 공유 | 설명 및 제한 |
+| --- | --- | --- | --- |
+| [Memory](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-memory) | 단위 테스트, 임시 개발, 빠른 검증 | 불가 | [빠른 시작](/server/collaboration/quick-start)에서 사용. 프로세스 메모리에서 동작하며 종료 시 데이터 소실 |
+| [SQLite](#sqlite-adapter) | 로컬 앱, 개발·테스트, 소규모 단일 노드 | 불가 | 단일 파일 저장. 백업 및 `journal_mode`는 애플리케이션이 관리 |
+| [PostgreSQL](#postgresql-adapter) | 객체 스토리지가 없는 다중 노드 배포 | 가능 | 모든 핵심 데이터(Sheet 데이터 블록 포함)를 PostgreSQL에 저장 |
+| [PostgreSQL + S3](#postgresql-s3-adapter) | 운영 다중 노드, 대용량 통합 문서(권장) | 가능 | Sheet 데이터 블록을 S3 호환 스토리지로 분리해 DB 용량과 백업 부담 경감 |
+| [사용자 정의 구현](#custom-adapter) | MySQL, 자체 스토리지 또는 업무 테이블과 동일 트랜잭션 쓰기 | 하위 DB에 따름 | 전체 `IDatabaseAdapter` 계약 구현 및 검증 필요 |
 
-## Adapter 읽기 및 쓰기 요구 사항
+</div>
 
-`IDatabaseAdapter`를 구현할 때는 작업별로 다음 요구 사항을 충족해야 합니다.
+아래에서 세 가지 영속성 구현의 생성 방식 차이를 살펴보세요.
 
-| 작업 | 요구 사항 |
-| --- | --- |
-| Unit 생성 | Unit 레코드(메타데이터 포함), 초기 스냅샷, 스냅샷이 참조하는 Sheet 블록을 원자적으로 저장해 동시에 읽을 수 있도록 합니다. |
-| 변경 집합 커밋 | 현재 리비전이 예상 리비전과 일치할 때만 커밋합니다(CAS)[^revision-cas]. 한 번의 원자적 쓰기로 변경 집합과 해당 메타데이터를 저장하고, Unit 메타데이터 전체를 교체하고, 리비전을 1 증가시킵니다. 리비전이 일치하지 않으면 쓰기 없이 현재 리비전을 반환합니다. |
-| 변경 집합 읽기 | 요청 범위에 있는 변경 집합을 빠짐없이 리비전 오름차순으로 반환합니다. Service가 같은 Unit에 대한 중복 제출을 식별할 수 있도록 원래의 `sid`와 `reqId`를 보존합니다. |
-| 스냅샷 저장 | 스냅샷을 읽을 수 있는 시점에 참조된 Sheet 블록도 모두 읽을 수 있어야 합니다. |
-| 삭제 또는 복구 | 배치의 모든 Unit에 작업을 적용합니다. 하나라도 실패하면 배치 전체가 이전 상태를 유지해야 합니다. |
+### SQLite Adapter [#sqlite-adapter]
 
-## Memory Adapter
-
-[`@univerjs-pro/collaboration-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-memory)는 Node.js 과정 안쪽에 달립니다. 그것은 다음을 위해 적당합니다:
-
-- 단위 및 통합 테스트
-- 임시 개발 환경
-- 사용자 정의 Middleware 또는 클라이언트 어셈블리의 빠른 체크
-
-```ts
-import { MemoryDatabaseAdapter } from "@univerjs-pro/collaboration-database-memory";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
-
-const database = new MemoryDatabaseAdapter();
-const service = new UniverCollabService({ dbAdapter: database });
-```
-
-메모리 어댑터는 지속적 구현으로 동일한 개정, CAS 및 idempotency 계약을 따릅니다. 이 데이터는 현재 Node.js 프로세스에서만 존재하며 그 프로세스가 종료 될 때 손실됩니다.
-
-## SQLite Adapter
-
-[`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-sqlite)는 SQLite 파일에 있는 자료를 저장합니다. 그것은 발달, 테스트, 국부적으로 신청 및 소규모 사용을 위해 적당합니다.
+[`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-sqlite)는 핵심 협업 데이터를 단일 SQLite 파일에 영구 저장합니다. 생성 전에 상위 디렉터리가 존재하는지 확인해야 하며, 파일 위치, WAL 등 `journal_mode` 설정 및 백업 정책은 애플리케이션이 관리합니다.
 
 ```ts
 import { mkdir } from "node:fs/promises";
-
 import { SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 
 await mkdir("./data", { recursive: true });
 
-const database = new SQLiteDatabaseAdapter({
+const dbAdapter = new SQLiteDatabaseAdapter({
   filename: "./data/collaboration.sqlite",
   busyTimeoutMs: 5_000,
 });
-const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-데이터베이스가 비어있을 때 스키마를 초기화하고 이미 존재하는 경우 스키마를 검증합니다. 파일 위치, 백업 방법 및 기타 SQLite 설정은 응용 프로그램에 의해 결정됩니다.
+### PostgreSQL Adapter [#postgresql-adapter]
 
-## PostgreSQL Adapter
-
-[`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres)는 시트 스냅샷이 참조하는 셀 데이터 블록을 포함한 모든 Core 협업 데이터를 PostgreSQL에 저장합니다. 여러 협업 노드가 같은 데이터베이스를 공유할 수 있습니다.
+[`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres)는 Sheet 셀 데이터 블록을 포함한 모든 핵심 협업 데이터를 PostgreSQL의 `collaboration` 스키마에 저장하며 다중 노드 공유를 지원합니다. 이미 S3 호환 객체 스토리지를 보유하고 있다면 아래의 [PostgreSQL + S3 Adapter](#postgresql-s3-adapter)를 우선 선택하세요.
 
 ```ts
 import { PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const database = await PostgresDatabaseAdapter.create({ pool });
-const service = new UniverCollabService({ dbAdapter: database });
+const dbAdapter = await PostgresDatabaseAdapter.create({ pool });
 ```
 
-이 응용 프로그램은 풀을 소유하고 서비스 처분 후 닫습니다. `create()`는 빈 데이터베이스의 `collaboration` 스키마를 초기화하고 기존 스키마를 검증합니다.
+### PostgreSQL + S3 Adapter [#postgresql-s3-adapter]
 
-S3 호환 객체 스토리지를 사용할 수 있다면 데이터베이스와 백업 크기를 줄일 수 있는 [PostgreSQL + S3 Adapter](#postgresql-s3-adapter)를 권장합니다.
-
-## PostgreSQL + S3 Adapter [#postgresql-s3-adapter]
-
-[`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres-s3)는 시트의 셀 데이터 블록을 S3 호환 버킷에 저장합니다. Unit, changeset, 스냅샷 레코드와 블록 참조는 PostgreSQL에 저장합니다.
-
-큰 통합 문서에서는 셀 데이터가 스냅샷 크기의 대부분을 차지합니다. 이 블록을 S3에 저장하면 PostgreSQL 데이터베이스와 백업 크기가 줄어듭니다. 통합 문서가 커지면 블록 저장 용량을 데이터베이스와 독립적으로 확장할 수 있습니다.
-
-`DATABASE_URL`에는 데이터베이스 연결 문자열을, `S3_REGION`에는 버킷의 리전을, `S3_BUCKET`에는 기존 버킷 이름을 지정합니다.
+[`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/packages/collaboration-database-postgres-s3)는 대용량 통합 문서에서 가장 큰 비중을 차지하는 Sheet 셀 데이터 블록을 S3 호환 객체 스토리지에 저장하고, PostgreSQL에는 Unit, changeset, 스냅샷 레코드 및 블록 인덱스만 보관합니다. 이를 통해 데이터베이스 및 백업 용량을 줄이고 셀 스토리지 용량을 독립적으로 확장할 수 있습니다.
 
 ```ts
 import { S3Client } from "@aws-sdk/client-s3";
 import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { Pool } from "pg";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const client = new S3Client({ region: process.env.S3_REGION });
-const database = await PostgresS3DatabaseAdapter.create({
+const dbAdapter = await PostgresS3DatabaseAdapter.create({
   pool,
-  s3: { client, bucket: process.env.S3_BUCKET! },
+  s3: {
+    client,
+    bucket: process.env.S3_BUCKET!,
+    prefix: "collaboration/blocks",
+  },
 });
-const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-## 사용자 정의 Database Adapter
+`s3` 동시성 옵션, 버킷 권한(`PutObject` / `GetObject` / `DeleteObject` / `ListBucket`) 및 비 AWS S3 호환 서비스용 체크섬 설정은 해당 패키지의 README를 참고하세요. 이 어댑터의 스키마 식별자는 순수 PostgreSQL Adapter와 서로 독립적입니다.
 
-사용자 정의 어댑터는 일반적으로 다음과 같은 경우에 적합합니다.
+### 종료 해제와 스키마 업그레이드 [#lifecycle-and-migration]
 
-- 이미 MySQL 등 업무 DB를 사용함
-- 협력 제출은 데이터베이스 메커니즘을 사용하여 응용 프로그램이 소유합니다.
-- 운영 또는 규정 준수 요구가 내장 Adapter의 범위를 넘음
+- **종료 해제 순서**: 애플리케이션은 직접 생성한 Adapter, 커넥션 풀 및 S3 클라이언트를 소유하므로 종료 시 `UniverCollabService`를 먼저 해제한 뒤 하위 리소스를 해제합니다.
+  - Memory / SQLite: `await service.dispose()` → `await dbAdapter.dispose()`
+  - PostgreSQL / PostgreSQL + S3: `await service.dispose()` → `await pool.end()`(S3 클라이언트를 사용한 경우 이어서 `client.destroy()` 호출)
+- **스키마 초기화 및 업그레이드**: 빈 데이터베이스는 Adapter 생성 시 스키마가 자동 초기화되며, 기존 데이터베이스는 시작 시 스키마 버전을 검증합니다. SDK 업그레이드에 스키마 변경이 포함된 경우 시작 시 버전 불일치가 안내되므로, 쓰기를 중단하고 데이터베이스를 백업한 뒤 해당 패키지가 제공하는 마이그레이션 함수(예: `migrateSQLiteCore`, `migratePostgresCore`, 자세한 내용은 각 패키지 README 참고)를 명시적으로 호출하세요.
 
-`IDatabaseAdapter`를 구현하고 내장 Adapter와 같은 방식으로 Service에 주입합니다.
+## 비즈니스 데이터 저장 방법 [#business-data]
+
+협업 데이터 이외의 비즈니스 필드와 업무 테이블은 일관성 요구 수준에 따라 적절한 방식을 선택합니다.
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:min-w-44 [&_td:last-child]:min-w-56">
+
+| 비즈니스 시나리오 | 권장 방식 | 트랜잭션 및 경계 설명 |
+| --- | --- | --- |
+| 문서나 제출에 부착하는 경량 속성(예: 제목, 최근 편집자, 출처, 작업 ID) | `UnitRecord.metadata` / `ChangesetRecord.metadata` | 협업 데이터와 같은 트랜잭션 내에서 원자적으로 저장되며 공식 Adapter가 기본 지원([Middleware와 Event](/server/collaboration/middleware-and-events#persistent-metadata) 참고) |
+| 별도 업무 테이블 쓰기(예: 감사 로그, 검색 인덱스), 최종 일관성 허용 | Middleware 또는 `changesetCommitted` Event | 협업 커밋 트랜잭션 외부에서 실행됨. 제출 단계 Middleware는 버전 충돌로 재시도될 수 있으므로 멱등 쓰기가 필요하며, Event는 프로세스 내 최선형(best-effort) 전달이므로 보완 쓰기나 재구축 가능한 데이터에 적합 |
+| 협업 커밋과 동일한 데이터베이스 트랜잭션에서 업무 테이블을 원자적으로 함께 기록해야 하는 경우 | [사용자 정의 `IDatabaseAdapter`](#custom-adapter) + `ctx.customData` | Service 호출 시 업무 작업 ID 등을 `customData`에 담아 전달하고, 사용자 정의 Adapter가 동일 트랜잭션 내에서 업무 테이블을 함께 갱신 |
+
+</div>
+
+`customData`는 해당 호출에서만 전달되는 패스스루 컨텍스트로, 사용자 정의 Adapter가 추가 매개변수를 읽는 데 사용합니다. 협업 데이터와 함께 직접 영구 저장해야 하는 필드는 `metadata`에 기록하세요.
+
+## 사용자 정의 IDatabaseAdapter [#custom-adapter]
+
+애플리케이션이 MySQL 등 자체 데이터베이스를 사용하거나, 업무 테이블 쓰기를 동일한 협업 트랜잭션에 포함해야 하거나, 특정 운영·컴플라이언스 요구 사항이 있는 경우 `@univerjs-pro/collaboration-service`가 내보내는 `IDatabaseAdapter` 인터페이스를 구현해 동일한 방식으로 `UniverCollabService`에 주입할 수 있습니다.
 
 ```ts
+import { UniverCollabService } from "@univerjs-pro/collaboration-service";
+
+// ApplicationCollaborationDatabase는 애플리케이션이 구현한 IDatabaseAdapter
 const database = new ApplicationCollaborationDatabase({ pool });
 const service = new UniverCollabService({ dbAdapter: database });
 ```
 
-이 서비스는 특정 데이터베이스에 의존하지 않지만 거래, CAS, 또는 사용자 정의 구현에 deduplication을 추가 할 수 없습니다. 어댑터는 데이터베이스가 제공하는 기능을 사용하여 완전한 계약을 실행해야합니다. [커뮤니티 저장소](https://github.com/dream-num/univer-collaboration-sdk-community)의 내장 구현은 다른 데이터베이스와 동일한 계약을 적용하고 참조로 봉사합니다.
+### 반드시 충족해야 하는 읽기·쓰기 계약
 
-## 업무 데이터 저장 방법
+`UniverCollabService`는 트랜잭션, CAS 및 원자성을 Adapter에 위임하므로, 사용자 정의 구현은 하위 데이터베이스 기능을 활용해 다음 제약을 충족해야 합니다.
 
-**문서 또는 변경 사항에 첨부된 정보를 위해 `metadata`를 사용하십시오.** 이 응용 프로그램은 문서 작성 또는 변경 사항을 제출할 때이 필드를 설정할 수 있으며 내장 어댑터는 협업 데이터와 함께 저장합니다. [Middleware 및 이벤트](/server/collaboration/middleware-and-events#persistent-metadata)를 참조하십시오.
+| 작업 | 구현 요구 사항 |
+| --- | --- |
+| 문서 생성 | Unit 레코드(`metadata` 포함), 초기 스냅샷 및 스냅샷이 참조하는 Sheet 데이터 블록을 원자적으로 저장하여 동시에 읽을 수 있게 함 |
+| changeset 제출 | Unit의 현재 버전 번호가 기대값과 일치할 때만 커밋(CAS)[^revision-cas]. 단일 원자 쓰기에서 changeset과 그 `metadata`를 저장하고, Unit `metadata`를 전체 교체하며, 버전 번호를 1 증가시킴. 버전이 일치하지 않으면 데이터를 쓰지 않고 현재 버전 번호를 반환 |
+| changeset 읽기 | 요청 범위 내의 연속된 changeset을 버전 번호 오름차순으로 반환하며, Service가 동일 Unit 내 중복 제출을 식별할 수 있도록 원본 `sid`와 `reqId`를 유지 |
+| 스냅샷 저장 | 스냅샷이 읽힐 수 있는 시점에는 스냅샷이 참조하는 모든 Sheet 데이터 블록도 이미 읽을 수 있어야 함 |
+| 삭제 및 복구 | 삭제 또는 복구 작업이 전체 배치 Unit에 원자적으로 적용되어야 하며, 하나라도 실패하면 전체 배치가 원래 상태를 유지 |
 
-**Middleware 또는 이벤트를 사용하여 별도의 비즈니스 테이블에 쓰기.**는 시도한 가동을 감사하기 위하여, Middleware에 있는 감사 테이블에 쓰기. 성공적인 투입 후에 사업 테이블을 새롭게 하기 위하여는, `changesetCommitted`를 들어갑니다. 기본적으로, 이 쓰기는 협력 거래 밖에 뛰기. 개정 분쟁은 다시 실행하기 위하여 커밋 단계 Middleware를 일으키는 원인이 될 수 있습니다, 그래서 재량은 중복 기록을 창조하지 않아야 합니다. 사건은 제일 노력 기초에 과정에 배달됩니다. 신청은 자료에 대 한 그(것)들을 뒤집거나 재건할 수 있습니다.
+### 참조 구현 및 계약 검증
 
-**애플리케이션이 자신의 데이터베이스와 스키마를 필요로 할 때 사용자 정의 데이터베이스 어댑터를 사용하거나 비즈니스 및 협업 데이터가 하나의 거래에서 작성되어야 할 때.** 서비스를 호출 할 때 응용 프로그램은 `customData`의 비즈니스 운영 ID와 같은 컨텍스트를 통과 할 수 있습니다. 어댑터는 `ctx.customData`에서 필요한 필드를 읽고 업데이트 할 테이블을 결정할 수 있습니다. 예를 들어 `commitChangeset()`는 변경 사항을 저장하는 동일한 거래에서 해당 비즈니스 레코드를 업데이트하는 작동 ID를 사용할 수 있습니다.
+- **참조 구현**: [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)의 4종 공식 Adapter가 각기 다른 스토리지 백엔드에서 동일한 계약을 구현하고 있습니다(그중 `collaboration-database-memory`가 코드가 가장 짧아 시맨틱 대조에 적합합니다).
+- **계약 테스트 스위트**: 같은 저장소의 [`testkits/collaboration-database-testkit`](https://github.com/dream-num/univer-collaboration-sdk-community/tree/main/testkits/collaboration-database-testkit)는 Vitest 기반의 `databaseAdapterContract` 계약 테스트를 제공합니다(저장소 내부 비공개 패키지이며, 포크에서 workspace 의존성으로 참조하거나 `src/`를 직접 임포트해 실행할 수 있음). 이를 통해 사용자 정의 구현이 읽기·쓰기 시맨틱을 완전히 만족하는지 검증할 수 있습니다.
 
-`customData`는 현재 호출에 범위를 갖습니다. 내장 어댑터는 필드를 자동으로 인식하지 않으며 비즈니스 테이블에 쓰기 위해 사용하지 않습니다.
+[^submission-idempotency]: 멱등성(idempotency)은 편집을 두 번 적용하지 않고 동일한 제출을 안전하게 재시도할 수 있게 합니다. 재시도할 때는 원래 제출 식별자를 유지해야 하며, 내용이 같더라도 새 식별자를 사용하면 새로운 제출로 간주됩니다.
 
-## 확장 모듈 저장소
-
-역사와 같은 확장 모듈, 스레드 코멘트, Worktree, 그리고 각각 독립적 인 데이터베이스 어댑터 인터페이스를 정의합니다. 그들의 어댑터는 하나의 데이터베이스를 공유하거나 별도의 저장을 사용할 수 있습니다. 단일 사용자 정의 구현은 여러 어댑터 인터페이스를 제공 할 수 있으며 해당 서비스로 주입됩니다.
-
-이 어댑터 인터페이스는 독립적이므로 SDK는 기본으로 크로스 모듈 트랜잭션을 제공하지 않습니다. 여러 모듈이 데이터베이스를 공유할 때 애플리케이션은 크로스 모듈 일관성 전략을 소유합니다.
-
-## Adapter 선택
-
-| Adapter         | 적합한 용도                                                                         | 주요 제약                                                                                                                |
-| --------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Memory          | 테스트, 예제, 임시 개발                                                             | Data는 프로세스 종료시 손실됩니다.                                                                                       |
-| SQLite          | 개발, 테스트, 로컬 앱, 소규모 사용                                                  | 단일 파일 DB이며 설정은 애플리케이션이 관리                                                                              |
-| PostgreSQL + S3 | PostgreSQL과 객체 스토리지를 사용하는 애플리케이션, 특히 큰 통합 문서를 다루는 경우 | 데이터베이스와 버킷을 함께 관리합니다. S3 호환 스토리지가 없으면 [PostgreSQL Adapter](#postgresql-adapter)를 사용합니다. |
-| 사용자 정의     | 기존 DB 또는 자체 업무 데이터 통합                                                  | 전체 계약을 직접 구현하고 검증해야 함                                                                                    |
-
-주입한 Adapter는 모두 애플리케이션이 소유합니다. Service를 먼저 해제한 뒤 Adapter를 해제하세요.
-
-```ts
-await service.dispose();
-await database.dispose();
-```
-
-[^submission-idempotency]: 멱등성은 같은 제출을 재시도해도 편집이 두 번 적용되지 않도록 합니다. 재시도 시 제출 식별자를 유지해야 하며, 같은 내용이라도 새 식별자를 쓰면 새 제출로 처리됩니다.
-
-[^revision-cas]: CAS는 현재 값이 예상 값과 일치할 때만 갱신합니다. 현재 리비전 확인과 다음 상태 기록을 원자적으로 수행하여 동시 제출이 같은 리비전을 차지하지 않도록 해야 합니다.
+[^revision-cas]: *CAS(Compare-And-Swap)*는 현재 값이 여전히 기대값과 같을 때만 데이터를 갱신하는 연산입니다. 여기서는 동시 제출이 같은 리비전 번호를 차지하지 않도록 현재 리비전을 원자적으로 확인하고 다음 상태를 기록해야 합니다.

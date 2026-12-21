@@ -1,145 +1,126 @@
 ---
 icon: Blocks
-title: モジュールの境界と関係
-description: Collaboration Client、Transport、Endpoint、Service、Database Adapter の役割、データの流れ、組み立て方を理解します。
+title: モジュールの境界と連携関係
+description: 4 つのコアデータ概念、5 層のモジュール分割、読み書きリクエストの全体フロー、サーバー側の組み立て・解放順序を理解します。
 ---
 
-Univerコラボレーションは、ブラウザクライアントとサーバーサイドモジュールのセットで構成されています。各モジュールは、責任の1つのクラスを所有しています。アプリケーションは、パブリックインターフェイスを介してモジュールを構成しているため、そのコードはOT[^operational-transformation]実装、プロトコル、または永続レイヤーの内部に依存しません。
+Univer の共同編集経路は、ブラウザー側の共同編集プラグインとサーバー側の 4 層モジュールで構成されます。このページでは、まず 4 つのコアデータ概念を押さえたうえで、サーバー各層を分割している理由、読み書きリクエストの流れ、業務コードを介入させるべき境界を解説します。
 
-## 全体のモジュール図
+## 4 つのコア概念 [#core-concepts]
 
-<Mermaid chart={"flowchart LR\n    Browser[\"ブラウザー<br/>Web SDK + Collaboration Client\"]\n    Transport[\"Node Transport<br/>HTTP · WebSocket\"]\n    Endpoint[\"Collaboration Endpoint<br/>プロトコル · Session · Room\"]\n    Service[\"Collaboration Service<br/>Unit · OT · リビジョン\"]\n    Adapter[\"Database Adapter<br/>原子性 · CAS · 冪等性\"]\n    Store[(共同編集データ)]\n\n    Browser --> Transport --> Endpoint --> Service --> Adapter --> Store"} />
+1 つの共同編集ドキュメントは **Unit** として表現されます。クライアントはローカルの編集を 1 件の **Changeset** にまとめてサーバーへ送信し、書き込みが成功するとドキュメントの **Revision** が順に 1 増えます。**Snapshot** はある Revision 時点におけるドキュメントの中間アーカイブであり、ドキュメントを開く処理を高速化するために使われます。
 
-## Collaboration Client
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart TB\n    subgraph Unit[\"Unit（1 つの共同編集ドキュメント）\"]\n        direction TB\n\n        subgraph Write[\"バージョン進行：Changeset を送信するたびに Revision が 1 増加\"]\n            direction LR\n            V1[\"rev 1<br/>初期 Snapshot\"] -->|\"Changeset\"| V2[\"rev 2\"]\n            V2 -->|\"...\"| VN[\"rev N<br/>中間 Snapshot\"]\n            VN -->|\"Changeset\"| VN1[\"rev N+1\"]\n            VN1 -->|\"Changeset\"| VN2[\"rev N+2\"]\n        end\n\n        subgraph Read[\"ドキュメント読込：最新の Snapshot から後続 Changeset をリプレイ\"]\n            direction LR\n            S[\"Snapshot を読込<br/>rev N\"] -->|\"Changeset リプレイ\"| Tail[\"rev N+1、N+2 を適用\"]\n            Tail --> Latest[\"最新ドキュメント<br/>rev N+2\"]\n        end\n\n        Write ~~~ Read\n    end"} />
 
-ブラウザコラボレーションクライアントは、Web SDKと並行して実行し、クライアントのコラボレーションの側面を処理します。
-
-- ユニットのスナップショットと、それが欠落している確認されたチェンジセットを要求します。
-- WebSocket接続を開くには、ワンタイムセッションチケットを使用します。
-- ユニットルームと交流のプレゼンスを他のメンバーと結合します。
-- ローカルのミューテーションをサーバーに変更として送信します。
-- ACKsや放送を受信し、再接続後、見逃した変更が発生した。
-
-クライアントは、ユーザが信頼されるかどうかを判断しません。権限のあるデータソースではありません。その決定は、対応するミドルウェアのアイデンティティと認可を強化するサーバーに属します。
-
-## Node Transport
-
-`@univerjs-pro/collaboration-transport-node`は、HTTPおよびWebSocketトラフィックのNode.jsエントリーポイントです。 リクエストとWebSocktがホストHTTPサーバーからアップグレードされ、アプリケーションによって登録されたエントリーミドルウェアを実行し、エンドポイントへのトラフィックをルート化します。
-
-トランスポートは、OT、ユニットデータ、またはACLモデルを理解していません。アセンブリは3つの方法を使用します。
-
-```ts
-transport.use(httpMiddleware);
-transport.useUpgrade(upgradeMiddleware);
-transport.register(endpoint);
-```
-
-- `use()` は通常の HTTP リクエストを扱い、`userID`、`customData`, ログ、またはトレースを設定できます。
-- `useUpgrade()`はWebSocketハンドシェイクを扱い、その前に接続を拒否することができます。
-- `register()`は、輸送をライフサイクルし、管理するプロトコルエンドポイントを登録します。
-
-## Collaboration Endpoint
-
-`@univerjs-pro/collaboration-endpoint`は、Univerコラボレーションクライアントが使用するプロトコルを実装し、次の機能を所有しています。
-
-| 機能 | Endpoint の役割 |
-| --- | --- |
-| 内容の読み込み | クライアントが欠けている確認された変更とともに、ユニットのスナップショットとブロックを返します。 |
-| 変更送信 | 変更セットを受け取り、ACK を返し、確定変更を Room に配信 |
-| Session 接続 | ワンタイムセッションチケットを発行し、WebSocketセッションの確立と維持 |
-| Room の共同編集 | JOIN、LEAVE、メンバー状態、Presence を処理 |
-| Unit のライフサイクル | 削除・復元リクエストを Service 呼び出しに対応付け |
-| 複数ノード | リレールーム、プレゼンス、およびオプションのパブ/サブアダプタと共有チケットストアを通じてノードを横断する放送 |
-
-Endpoint は OT を実行せず、コラボレーションデータ自体を格納しません。これにより、クライアントプロトコルに戻ったサービスやマップから権限のある結果が得られます。ドキュメントを作成するなどの製品操作は、サービスを呼び出すアプリケーション API に帰属します。
-
-## Collaboration Service
-
-`@univerjs-pro/collaboration-service`はコラボレーションコアであり、ネットワークに依存しません。シート、ドキュメント、スライド、ボード、ベース、PDFをカバーしています。
-
-- ユニットの回復データを読み、チェンジセットを確認しました。
-- ユニットデータやスナップショットからユニットを作成します。
-- 変更セットを提出すると、OTを実行し、継続的なリビジョン[^collaboration-revision]を進歩させます。
-- `(unitID, sid, reqId)`で重複した投稿を識別します。
-- ソフト削除、回復、または永久にユニットを削除します。
-- サービスミドルウェアを実行し、確認後にイベントを発します。
-
-本サービスには、HTTPまたはWebSocketレイヤーがなく、ユーザー、ロール、ACL、階層、ファイル管理については知りません。エンドポイントは、サービスの上にブラウザプロトコルを構築します。アプリケーションは、ビジネスAPIやバックグラウンドタスクから直接サービスパブリックAPIを呼び出すこともできます。
-
-### 基本 API
-
-| 機能 | Service API |
-| --- | --- |
-| Unit を読み込み | `getUnitLoadData()`、`getUnitLoadDataWithBlocks()` |
-| 増分データを読み取り | `getChangesets()`、`getSheetBlock()` |
-| Unit を作成 | `createUnitFromData()`、`createUnitFromSnapshot()` |
-| 変更を送信 | `submitChangeset()` |
-| 削除と復元 | `deleteUnits()`、`recoverUnits()` |
-
-## Database Adapter
-
-Database Adapter は Service とストレージ間の契約で、次を保証します。
-
-- 初期スナップショットと依存データのアトミックな作成；
-- リビジョンの比較交換（CAS）；
-- 意図的なチェンジセットの提出;
-- すべての依存関係が存在する後だけ可視性をスナップショットします。
-- Unit ライフサイクルの一括操作を全件成功か全件未実行にする。
-
-アプリケーションは `IDatabaseAdapter` を介してストレージに接続します。組み込みのアダプターを選ぶ方法と独自のアダプターを実装する方法は、[Database Adapter](/server/collaboration/database-adapters) を参照してください。
-
-## 4 つの基本概念
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
 | 概念 | 意味 |
 | --- | --- |
-| Unit | 独自の`unitID`とタイプで、Univerコンテンツを独立してロード可能でコラボレーション |
-| Snapshot | 単位のコンテンツは、ライブミュータブルオブジェクトではなく、リビジョンで主張しました |
-| Changeset | 一緒に提出された突然変異のバッチ, ベースリビジョンと出欠のためのアイデンティティ |
-| Revision | `1`で始まる確認された単位の状態の連続的な版数 |
+| `Unit` | 独立して読み込み・共同編集できる 1 つの Univer ドキュメント（Sheet、Doc、Slide、Board、Base、PDF）。一意の `unitID` と種別を持つ |
+| `Revision` | Unit の編集履歴における連続したバージョン番号。作成時は `1` で、送信が書き込まれるたびに 1 ずつ増加する[^collaboration-revision] |
+| `Changeset` | 1 回の編集送信に含まれる操作の集合。基準バージョン番号と、冪等性のための送信識別子（`sid`、`reqId`）を持つ |
+| `Snapshot` | ある Revision 時点で永続化された Unit の内容アーカイブ。ドキュメントを開く際は、最新の Snapshot から不足分の Changeset を順にリプレイする |
 
-コンテンツを実行するすべての変更は、ファサード API または Commands で行われます。スナップショットオブジェクトのミュートは、クライアントまたはサービス内のライブユニットを更新しません。
+</div>
 
-## Unit の読み込み
+実行中のドキュメントは、エディターの Command または Facade を通じて変更され Changeset が生成されます。永続化された Snapshot は読み込みと復元専用であり、Snapshot オブジェクトを直接書き換えてもオンライン中のクライアントには同期されません。
 
-<Mermaid chart={"sequenceDiagram\n    participant Client\n    participant Transport\n    participant Endpoint\n    participant Service\n    participant Adapter\n\n    Client->>Transport: HTTP で Unit を読み込み\n    Transport->>Endpoint: 認証済みリクエスト Context\n    Endpoint->>Service: getUnitLoadData()\n    Service->>Adapter: スナップショット + 変更セット\n    Adapter-->>Service: 正本データ\n    Service-->>Endpoint: Unit 読み込みデータ\n    Endpoint-->>Client: プロトコルレスポンス"} />
+## レイヤー設計と責務境界 [#layered-architecture]
 
-`userID/customData` は、Transport Middleware が、現在の HTTP リクエストを Service Middleware に転送することで確立しました。このアプリケーションは、読み取りが許可されているかどうかを決定します。クライアントは、プレーン HTTP を読んだ前に、Room に参加する必要はありません。
+ブラウザーからの共同編集トラフィックは `Transport → Endpoint → Service → Adapter` の順にサーバー内を通過します。同時に、アプリケーション独自の業務 API やバックグラウンドジョブから直接 `Service` を呼び出すこともできます。
 
-## 編集の送信
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>Univer Web SDK（共同編集プラグイン）\"]\n\n    subgraph Server[\"サーバー\"]\n        direction LR\n        BizAPI[\"業務 API / バックグラウンド処理<br/>認証 · ドキュメント作成\"]\n        Transport[\"Node Transport<br/>HTTP / WS 入口\"]\n        Endpoint[\"Collaboration Endpoint<br/>プロトコル · Session · Room\"]\n        Service[\"Collaboration Service<br/>Unit · OT · Revision\"]\n        Adapter[\"Database Adapter<br/>IDatabaseAdapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n        BizAPI -->|\"直接呼び出し\"| Service\n    end\n\n    DB[(\"データベース / オブジェクトストレージ\")]\n\n    Browser <-->|\"業務リクエスト\"| BizAPI\n    Browser <-->|\"共同編集（HTTP / WS）\"| Transport\n    Adapter --> DB"} />
 
-```text
-Facade / Command
-  → Mutation
-  → Client の変更セット
-  → Endpoint への送信
-  → Service Middleware
-  → OT + リビジョン CAS
-  → Adapter のアトミックなコミット
-  → 確定変更セット
-  → ACK / Room への配信
+サーバーを 4 層に分割し、各層が単一の関心事だけを担うようにしています。
+
+1. **`Service` はネットワークから独立**：Unit のライフサイクル、OT[^operational-transformation]、連続した Revision 管理に専念します。ブラウザープロトコルの基盤となるだけでなく、業務 API やバックグラウンドジョブからも直接呼び出せます。
+2. **`Endpoint` はブラウザープロトコルとオンライン Room に専念**：`Service` を Univer ブラウザー側と合意された HTTP/WebSocket プロトコルとして公開し、Session、Room、共同編集カーソル（Presence）、複数ノード配信を担います。バージョン履歴やコメントなどの拡張モジュールも独立した Endpoint として接続します。
+3. **`Transport` はホストサーバーへのマウントを統一**：コアおよび拡張モジュールの Endpoint を単一の Node.js HTTP Server にマウントし、最外層で信頼できる本人情報の確立とリクエストルーティングを行います。
+4. **`Adapter` は永続化を疎結合化**：オープンな `IDatabaseAdapter` 契約を通じて、公式オープンソース実装またはアプリケーション独自のデータベースに接続します。
+
+### Collaboration Client
+
+Collaboration Client は Univer Web SDK のブラウザー側共同編集プラグインです。Unit の Snapshot と不足分の Changeset の取得、使い捨て Session Ticket による WebSocket 接続と Room 参加、ローカル編集の送信、ACK とブロードキャストの受信、切断後の再接続時における Revision ベースの差分補完を担います。本人確認とアクセス権の検証はすべてサーバー側の Middleware で実行されます。
+
+### Node Transport
+
+`@univerjs-pro/collaboration-transport-node` はホストの HTTP Server に接続し、次の 3 つの入口メソッドでマウントと統一的なインターセプトを行います。
+
+- `transport.use(httpMiddleware)`：HTTP リクエストをインターセプトし、`userID`、`customData`、ログ、分散トレースを設定します。
+- `transport.useUpgrade(upgradeMiddleware)`：WebSocket ハンドシェイクをインターセプトし、接続確立前に不正リクエストを拒否できます。
+- `transport.register(endpoint)`：コアまたは拡張モジュールの Endpoint を登録し、終了時の解放も一括管理します。
+
+### Collaboration Endpoint
+
+`@univerjs-pro/collaboration-endpoint` は Univer Collaboration Client プロトコルを実装し、上位のブラウザーに応答しつつ下位の `Service` へ正式な処理を委譲します。
+
+- **読み込みと送信**：Snapshot、Sheet データブロック、不足分の Changeset を返却します。送信を受け付けて ACK を返し、今回の変更を Room にブロードキャストします。
+- **リアルタイムセッションと複数ノード**：使い捨て Session Ticket の発行、WebSocket の Session / Room / Presence 管理を行います。複数ノード構成ではオプションの pub/sub と共有 Ticket ストアを介してノード間同期を行います。
+- **削除と復元のルーティング**：削除・復元のプロトコルリクエストを対応する Service 呼び出しへマッピングします。ドキュメント作成などの業務操作は、アプリケーションの API から直接 Service を呼び出して実行します。
+
+### Collaboration Service
+
+`@univerjs-pro/collaboration-service` は共同編集のコアであり、Sheet、Doc、Slide、Board、Base、PDF を対象に、OT、Revision 進行、`(unitID, sid, reqId)` による重複送信検出、Service Middleware、確定後の Event 発火を実行します。
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| 機能 | 主な Service API |
+| --- | --- |
+| Unit の読み込み | `getUnitLoadData()`、`getUnitLoadDataWithBlocks()` |
+| 差分データの読み取り | `getChangesets()`、`getSheetBlock()` |
+| Unit の作成 | `createUnitFromData()`、`createUnitFromSnapshot()` |
+| 変更の送信 | `submitChangeset()` |
+| 削除と復元 | `deleteUnits()`、`recoverUnits()` |
+
+</div>
+
+アプリケーションは独自の業務エンドポイント（例：`POST /api/units`）で認証とパラメーター検証を終えた後、直接 `Service` を呼び出せます。
+
+```ts
+// Service を直接呼び出す場合も、対応する Service Middleware（例：createUnit）が実行されます
+const result = await service.createUnitFromData(
+  { type: UniverType.UNIVER_SHEET, data: { ...initialWorkbookData, id: unitID, rev: 1 } },
+  { userID: currentUser.id, customData: { traceID } },
+);
 ```
 
-データベースアダプタで確認されたリビジョンは、権威ある状態です。 ACKsと放送は、オンラインクライアントが低レイテンシで同期を維持します。 メッセージが見逃すクライアントは、すでに知っているリビジョンを使用して欠けている確認されたリチェンジを手に入れることができます。
+ドキュメントディレクトリのレコード作成、初期 ACL の設定、HTTP レスポンスへの変換、失敗時の補償処理はアプリケーション側の API が担います。
 
-## 最小のサーバー構成
+### Database Adapter
+
+`IDatabaseAdapter` は、Service と下層ストレージ間のアトミック性、Revision CAS、送信冪等性の契約を定義します。公式の Apache-2.0 オープンソース実装の選定や独自接続の方法については、[Database Adapter](/server/collaboration/database-adapters) を参照してください。
+
+## 読み取りと編集のリクエストフロー [#request-flows]
+
+### ドキュメントを開く（HTTP 読み取り）
+
+<Mermaid chart={"sequenceDiagram\n    participant C as クライアント\n    box rgba(128, 128, 128, 0.08) サーバー\n        participant T as Transport\n        participant E as Endpoint\n        participant S as Service\n        participant A as Adapter\n    end\n\n    C->>T: Unit 読み込みの HTTP リクエスト\n    T->>E: 認証済みリクエストコンテキスト\n    E->>S: getUnitLoadData()\n    S->>A: 最新 Snapshot と後続 Changeset を読取\n    A-->>S: データを返却\n    S-->>E: 読み込み結果を組み立て\n    E-->>C: プロトコルレスポンスを返却"} />
+
+Transport Middleware で確立した `userID` と `customData` は現在の HTTP リクエストに沿って Service Middleware まで引き継がれ、読み取り ACL の検証に使われます。HTTP 経由でドキュメントを読み込む際、事前に WebSocket Room へ参加する必要はありません。
+
+### 編集の送信とリアルタイム同期
+
+<Mermaid chart={"sequenceDiagram\n    participant C1 as クライアント A\n    box rgba(128, 128, 128, 0.08) サーバー\n        participant T as Transport\n        participant E as Endpoint\n        participant S as Service\n        participant A as Adapter\n    end\n    participant C2 as 他のオンラインクライアント\n\n    C1->>T: Changeset を送信（HTTP）\n    T->>E: 認証済みリクエストコンテキスト\n    E->>S: submitChangeset()\n    Note over S: Service Middleware と OT を実行\n    S->>A: ストレージへアトミック書込し Revision 進行\n    A-->>S: 新しい Revision を返却\n    S-->>E: 送信完了\n    E-->>C1: ACK をプッシュ（WS）\n    E-->>C2: 今回の変更を Room 配信（WS）"} />
+
+Database Adapter への書き込み後に確定した Revision がドキュメントの正式な状態となります。ACK と Room ブロードキャストによってオンライン中のクライアントは低遅延で同期でき、万一ブロードキャストを取りこぼした場合も、ローカルで既知の Revision を基点に不足分の Changeset を取得して追いつくことができます。
+
+## 組み立てと解放の順序 [#assembly-and-disposal]
+
+サーバーは依存関係に沿って**内側から外側へ**組み立てます（`Adapter → Service → Endpoint → Transport → HTTP Server`）。フロントエンドとバックエンドの完全な実行サンプルは[クイックスタート](/server/collaboration/quick-start)を参照してください。
 
 ```ts
 import { createServer } from "node:http";
-
 import { MemoryDatabaseAdapter } from "@univerjs-pro/collaboration-database-memory";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 
-const database = new MemoryDatabaseAdapter();
-const service = new UniverCollabService({ dbAdapter: database });
+const dbAdapter = new MemoryDatabaseAdapter();
+const service = new UniverCollabService({ dbAdapter });
 const endpoint = new UniverCollabEndpoint(service);
 const transport = createNodeTransport();
 
-transport.use(async (context, next) => {
-  context.userID = "demo-user";
-  await next();
-});
+transport.use(authMiddleware); // 入口で信頼できる userID を確立（詳細は「本人確認と認可」を参照）
 transport.register(endpoint);
 
 const server = createServer();
@@ -147,71 +128,16 @@ transport.attach(server);
 server.listen(3010);
 ```
 
-ハードドライブのユーザーとメモリアダプタは、モジュールアセンブリのみを実証します。 実際のアプリケーションは、ミドルウェアを介してコンテキストを確立し、データ要件に合ったアダプタを選択します。
-
-### アプリケーション API で Unit を作成
-
-アプリケーションは、独自のHTTPまたはRPCエンドポイントを定義し、認証、入力検証、およびビジネスチェックパスの後に作成した`service`を呼び出します。
-
-```text
-業務クライアント
-  → POST /api/units
-  → アプリケーションの認証と検証
-  → service.createUnitFromData()
-  → Database Adapter
-```
-
-以下は、認証ミドルウェアが`response.locals.user`を設定し、`request.body.data`が既にWorkbook Dataとして検証されていることを想定しています。
-
-```ts
-import { randomUUID } from "node:crypto";
-
-import { json } from "express";
-import { UniverType } from "@univerjs/protocol";
-
-app.post("/api/units", json({ limit: "1mb" }), async (request, response, next) => {
-  try {
-    const user = response.locals.user as { readonly userID: string };
-    const unitID = randomUUID();
-
-    const result = await service.createUnitFromData(
-      {
-        type: UniverType.UNIVER_SHEET,
-        data: {
-          ...request.body.data,
-          id: unitID,
-          rev: 1,
-        },
-      },
-      {
-        userID: user.userID,
-        customData: { traceID: randomUUID() },
-      },
-    );
-
-    response.status(result.status === "created" ? 201 : 200).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-```
-
-`POST /api/units`はアプリケーションルートであり、コラボレーションクライアントプロトコルの一部ではありません。 `createUnitFromData()`を呼び出すと、サービスの`createUnit`ミドルウェアが実行されます。 製品レコード、所有者ACL、エラー応答マッピング、および障害補償は、アプリケーションに対する責任を保ちます。
-
-## リソースの解放
-
-`transport.dispose()`は、`register()`に登録されているエンドポイントを処分します。アプリケーションが注入したサービスおよびデータベースアダプタは、アセンブリの順番の逆に、別々に処分しなければなりません。
+終了時は**組み立てと逆の順序**で解放します。`transport.dispose()` は登録済みの Endpoint もまとめて解放するため、続いて `service`、さらにアプリケーションが保持する下層ストレージや複数ノード用接続を順に解放します（Memory / SQLite は `dbAdapter.dispose()`、PostgreSQL は `pool.end()` を呼び出し、複数ノード構成では Transport 解放後に Redis の `pubSub` と Ticket ストア接続を閉じます）。
 
 ```ts
 await transport.dispose();
 await service.dispose();
-await database.dispose();
+await dbAdapter.dispose(); // PostgreSQL の場合は await pool.end() に置き換え
 ```
 
-アプリケーションがパブ/サブアダプタを受け取った場合、トランスポート後にそのアダプタとその接続を処分する必要があります。エンドポイントはそれらを処分しません。
+次は[クイックスタート](/server/collaboration/quick-start)に沿ってローカルで一連の経路を動かすか、[Middleware と Event](/server/collaboration/middleware-and-events) でこれらの境界に認証・権限・業務観測を組み込む方法を確認してください。
 
-これらのモジュールの境界線で動作を拡張するには、[ミドルウェアとイベント](/server/collaboration/middleware-and-events) を続けてください。
+[^operational-transformation]: *操作変換（OT）*は、異なるドキュメントリビジョンを基点に同時発生した編集操作を調整し、最後に届いたドキュメント全体で他者の変更を上書きすることなく、複数ユーザーの編集を一貫してマージする仕組みです。
 
-[^operational-transformation]: *操作変換（OT）*は、異なる文書リビジョンに対して同時に生成された操作を調整し、一貫して適用できるようにします。最後に届いたスナップショットで文書全体を置き換える方式ではありません。
-
-[^collaboration-revision]: リビジョンは Unit の確定済み編集履歴における位置です。changeset は送信する操作の集合で、その確定により履歴が進みます。SDK パッケージのバージョンやタイムスタンプではありません。
+[^collaboration-revision]: リビジョン（revision）は Unit の編集履歴における位置を示します。変更セット（changeset）は 1 回の送信に含まれる操作群であり、書き込まれると履歴が進みます。リビジョンは SDK パッケージのバージョンやタイムスタンプではありません。

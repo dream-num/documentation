@@ -4,11 +4,13 @@ title: 버전 기록
 description: 버전 기록의 파생 인덱스 아키텍처, 그룹화 메커니즘과 Middleware 경계를 이해하고 프런트엔드·백엔드를 연동합니다.
 ---
 
-History 모듈은 [핵심 협업](/server/collaboration/quick-start)이 연동된 문서에 버전 기록 기능을 제공합니다. 확정된 편집 이력을 기록하고, 버전 타임라인 탐색, 작성자별 필터링, 버전 변경 미리보기 및 원하는 과거 버전으로의 복원을 지원합니다.
+History 모듈은 [핵심 협업](/server/collaboration/quick-start)이 연동된 문서에 버전 기록 기능을 제공합니다. 문서의 편집 이력을 기록하고, 버전 타임라인 탐색, 작성자별 필터링, 버전 변경 미리보기 및 원하는 과거 버전으로의 복원을 지원합니다.
 
-<Callout title="실행 가능한 예제">
-  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) 저장소 루트에서 `pnpm example:history`를 실행해 로컬에서 체험할 수 있습니다(소스는 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/server/main.ts) 및 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts) 참고).  
-  원리를 이미 이해했다면 [연동 단계](#integration)나 [권한 Middleware 설정](#authorization)으로 바로 이동할 수 있습니다.
+<Callout title="빠른 경로">
+
+- **실행 가능한 예제**: [examples/history](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history)에서 `pnpm example:history`를 실행해 버전 타임라인과 복원을 로컬에서 체험할 수 있습니다.
+- **연동 단계**: 원리를 이미 이해했다면 [연동 단계](#integration)로 바로 이동해 서버 조립, 권한 설정 및 브라우저 연동을 확인할 수 있습니다.
+
 </Callout>
 
 ## 아키텍처와 경계 [#architecture]
@@ -18,7 +20,7 @@ History는 핵심 협업과 동일한 서버 프로세스에서 실행됩니다.
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"브라우저<br/>편집 · 기록\"]\n\n    subgraph Server[\"애플리케이션 서버 (동일 프로세스)\"]\n        direction LR\n        Transport[\"Node Transport<br/>인증 · 라우팅\"]\n\n        subgraph Endpoints[\"Endpoint 계층\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 계층\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"협업 · 복원\"| CE\n        Transport -->|\"기록 조회\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"이벤트 · 변경 집합 읽기\"| HS\n    end\n\n    subgraph Storage[\"영속성 계층\"]\n        CDB[(\"Core Adapter<br/>문서 및 변경 집합\")]\n        HDB[(\"History Adapter<br/>버전 구간 인덱스\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
 
 1. **문서 내용을 복제하지 않는 경량 파생 인덱스**: 문서 스냅샷과 changeset은 여전히 Core Adapter에만 저장됩니다. History Adapter에는 버전 구간의 시작 위치(`startRevision`, 시각 등)와 작성자 인덱스만 저장됩니다. 상세 변경 내용을 조회할 때 History Service가 해당 구간 범위의 changeset을 핵심에서 읽어 집계한 뒤 반환합니다.
-2. **백그라운드 비동기 인덱싱 및 기존 문서 무마이그레이션**: `UniverHistoryService`는 핵심의 `unitCreated` 및 `changesetCommitted` 이벤트를 구독한 뒤 Unit별로 백그라운드에서 순차적으로 인덱스를 갱신하므로 핵심 제출을 차단하지 않으며, 인덱싱이 실패해도 이미 확정된 편집은 롤백되지 않습니다. History를 활성화하기 전부터 존재하던 문서는 별도 오프라인 마이그레이션이 필요 없으며, 첫 조회 시 핵심 changeset을 바탕으로 인덱스를 자동 보완해 반환합니다.
+2. **백그라운드 비동기 인덱싱 및 기존 문서 무마이그레이션**: `UniverHistoryService`는 핵심의 `unitCreated` 및 `changesetCommitted` 이벤트를 구독한 뒤 Unit별로 백그라운드에서 순차적으로 인덱스를 갱신하므로 핵심 제출을 차단하지 않으며, 인덱싱이 실패해도 이미 저장된 편집은 롤백되지 않습니다. History를 활성화하기 전부터 존재하던 문서는 별도 오프라인 마이그레이션이 필요 없으며, 첫 조회 시 핵심 changeset을 바탕으로 인덱스를 자동 보완해 반환합니다.
 3. **읽기 전용 조회는 History, 복원은 핵심 협업으로 수행**: History는 읽기 전용 HTTP 조회 인터페이스만 제공하며 문서 내용을 직접 수정하지 않습니다. 사용자가 과거 버전을 복원하면 브라우저는 핵심 협업을 통해 새 변경 집합을 제출해 revision을 전진시키며, 권한 검증은 핵심의 `submitChangeset`이 담당하고 이전 버전은 모두 그대로 보존됩니다.
 
 ## 라우트와 Middleware [#middleware]

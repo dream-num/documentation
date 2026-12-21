@@ -4,11 +4,13 @@ title: バージョン履歴
 description: バージョン履歴の派生インデックス構成、グルーピング仕様、Middleware 境界を理解し、サーバーとブラウザーを統合します。
 ---
 
-History モジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのドキュメントにバージョン履歴機能を提供します。確定済みの編集履歴を記録し、バージョンタイムラインの閲覧、作成者による絞り込み、変更内容のプレビュー、任意の過去バージョンへの復元をサポートします。
+History モジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのドキュメントにバージョン履歴機能を提供します。ドキュメントの編集履歴を記録し、バージョンタイムラインの閲覧、作成者による絞り込み、変更内容のプレビュー、任意の過去バージョンへの復元をサポートします。
 
-<Callout title="実行可能なサンプル">
-  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) リポジトリのルートで `pnpm example:history` を実行するとローカルで体験できます（ソースコードは [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/server/main.ts) と [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)）。  
-  仕組みを把握済みの場合は、[導入手順](#integration)または[権限 Middleware の設定](#authorization)へ直接進んでください。
+<Callout title="クイックパス">
+
+- **実行可能なサンプル**：[examples/history](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) で `pnpm example:history` を実行し、ローカルでバージョンタイムラインと復元を体験します。
+- **導入手順**：仕組みを把握済みの場合は、[導入手順](#integration)へ直接進み、サーバー側の組み立て、権限設定、ブラウザー側の接続を確認してください。
+
 </Callout>
 
 ## アーキテクチャと境界 [#architecture]
@@ -18,7 +20,7 @@ History は共同編集コアと同一のサーバープロセス上で動作し
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>編集 · 履歴\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集 · 復元\"| CE\n        Transport -->|\"履歴照会\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"イベント · 変更セット読取\"| HS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>ドキュメントと変更セット\")]\n        HDB[(\"History Adapter<br/>バージョン区間インデックス\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
 
 1. **軽量な派生インデックスでドキュメント本文を複製しない**：ドキュメントのスナップショットと changeset は引き続き Core Adapter のみに保存されます。History Adapter が保存するのはバージョン区間の開始位置（`startRevision`、時刻など）と作成者インデックスのみです。具体的な変更内容を閲覧する際は、History Service が区間範囲に応じてコアから該当 changeset を読み取り、集約して返します。
-2. **バックグラウンドで非同期にインデックス構築、既存ドキュメントの移行不要**：`UniverHistoryService` はコアの `unitCreated` および `changesetCommitted` イベントを購読し、Unit ごとにバックグラウンドで直列にインデックスを更新します。コアのコミットをブロックせず、インデックス更新が失敗しても確定済みの編集はロールバックされません。History を有効化する前から存在するドキュメントについてもオフライン移行は不要で、初回照会時にコアの changeset から自動的にインデックスを補完して返却します。
+2. **バックグラウンドで非同期にインデックス構築、既存ドキュメントの移行不要**：`UniverHistoryService` はコアの `unitCreated` および `changesetCommitted` イベントを購読し、Unit ごとにバックグラウンドで直列にインデックスを更新します。コアのコミットをブロックせず、インデックス更新が失敗しても保存済みの編集はロールバックされません。History を有効化する前から存在するドキュメントについてもオフライン移行は不要で、初回照会時にコアの changeset から自動的にインデックスを補完して返却します。
 3. **読み取り専用照会は History、復元は共同編集コア**：History が公開するのは読み取り専用の HTTP 照会 API のみで、ドキュメント内容を直接書き換えることはありません。ユーザーが過去バージョンを復元する際、ブラウザーは共同編集コア経由で新しい変更セットを送信して revision を進めます。認可はコアの `submitChangeset` が担い、過去のすべてのバージョンはそのまま保持されます。
 
 ## ルートと Middleware [#middleware]

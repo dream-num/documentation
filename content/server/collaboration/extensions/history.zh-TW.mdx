@@ -4,11 +4,13 @@ title: 版本歷史
 description: 了解版本歷史的衍生索引架構、歸組機制與 Middleware 邊界，完成前後端對接。
 ---
 
-History 模組為已接入[核心協同](/server/collaboration/quick-start)的文件提供版本歷史：記錄已確認的編輯歷史，支援檢視版本時間軸、按作者篩選、預覽版本變更，並將文件還原到任意歷史版本。
+History 模組為已接入[核心協同](/server/collaboration/quick-start)的文件提供版本歷史：記錄文件的編輯歷史，支援檢視版本時間軸、按作者篩選、預覽版本變更，並將文件還原到任意歷史版本。
 
-<Callout title="可執行範例">
-  在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) 儲存庫根目錄執行 `pnpm example:history` 可本機體驗（原始碼見 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/server/main.ts) 與 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)）。  
-  已了解原理可直接跳至[接入步驟](#integration)或[設定權限 Middleware](#authorization)。
+<Callout title="快速路徑">
+
+- **可執行範例**：在 [examples/history](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) 執行 `pnpm example:history`，本機體驗版本時間軸與還原。
+- **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視服務端組裝、權限設定與瀏覽器端對接。
+
 </Callout>
 
 ## 架構與邊界 [#architecture]
@@ -18,7 +20,7 @@ History 與核心協同執行在同一服務端程序中：共用 Node Transport
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>編輯 · 歷史\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"協同 · 還原\"| CE\n        Transport -->|\"歷史查詢\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"事件 · 讀變更集\"| HS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>文件與變更集\")]\n        HDB[(\"History Adapter<br/>版本分段索引\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
 
 1. **輕量衍生索引，不複製文件內容**：文件快照與 changeset 仍只保存在 Core Adapter；History Adapter 僅存版本分段的起始位置（`startRevision`、時間等）與作者索引。檢視具體變更時，History Service 按分段區間向核心讀取對應 changeset 並彙總回傳。
-2. **背景非同步建索引，存量文件免遷移**：`UniverHistoryService` 訂閱核心的 `unitCreated` 與 `changesetCommitted` 事件後，按 Unit 在背景循序更新索引，不阻塞核心提交，索引失敗也不會回滾已確認編輯。啟用 History 前已有的文件無需離線遷移，首次查詢會自動按核心 changeset 補建索引並回傳。
+2. **背景非同步建索引，存量文件免遷移**：`UniverHistoryService` 訂閱核心的 `unitCreated` 與 `changesetCommitted` 事件後，按 Unit 在背景循序更新索引，不阻塞核心提交，索引失敗也不會回滾已保存的編輯。啟用 History 前已有的文件無需離線遷移，首次查詢會自動按核心 changeset 補建索引並回傳。
 3. **唯讀查詢走 History，還原走核心協同**：History 僅暴露唯讀 HTTP 查詢介面，不直接修改文件內容；使用者還原歷史版本時，瀏覽器透過核心協同提交新變更集推進 revision，由核心 `submitChangeset` 負責授權，先前所有版本均完整保留。
 
 ## 路由與 Middleware [#middleware]

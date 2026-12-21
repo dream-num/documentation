@@ -1,82 +1,58 @@
 ---
 icon: BookOpen
 title: Descripción general del Collaboration SDK
-description: Conoce qué resuelve Univer Collaboration SDK, cómo se componen sus módulos, sus puntos de extensión y las funciones de producto que conserva tu aplicación.
+description: Conoce el mapa de capacidades de Univer Collaboration SDK, los límites con tu aplicación, sus tres interfaces de integración y la ruta de lectura.
 ---
 
-El **Univer Collaboration SDK** es un SDK de lado servidor para el modelo de documento Univer. Maneja la transformación operativa (OT[^operational-transformation]), revisiones[^collaboration-revision], instantáneas, sincronización en tiempo real y persistencia, para que varios clientes de Univer puedan editar la misma unidad autorizada.
+**Univer Collaboration SDK** es un SDK de colaboración integrable del lado del servidor para el modelo de documento de Univer. Gestiona la edición colaborativa en tiempo real, la resolución de conflictos mediante OT[^operational-transformation], el avance de revisiones y la persistencia, para que varios clientes en navegador se mantengan sincronizados sobre el mismo documento.
 
-Las aplicaciones incrustan el SDK en sus servicios Node.js. La identidad y la autorización se conectan a través de Middleware, y la logging y otra lógica de aplicación se adjuntan a Middleware o Eventos. Un adaptador de base de datos separado conecta datos de colaboración a la base de datos de la aplicación.
+Se ejecuta como paquetes de Node.js dentro de tu proceso de servidor y se centra exclusivamente en el núcleo de colaboración documental; la autenticación, el control de acceso, la jerarquía de carpetas, los permisos de compartición y el alojamiento de datos permanecen siempre bajo el control de tu aplicación.
 
-<Callout title="No es un producto de documento completo">
-  El SDK proporciona sólo el núcleo de colaboración. Los usuarios, roles, jerarquía, compartir, espacios de archivo y flujos de trabajo de negocios están fuera de su alcance, y la aplicación todavía posee esas capacidades de producto y sus modelos de datos.
-</Callout>
+## Mapa de capacidades [#capabilities]
 
-## Qué resuelve
+- **Colaboración principal**: cubre la edición en tiempo real, la resolución de conflictos, la recuperación tras desconexiones y la persistencia para seis tipos de documentos (Sheet, Doc, Slide, Board, Base y PDF). Al escalar horizontalmente en varios nodos, sincroniza las difusiones en tiempo real y los tickets de sesión mediante un Redis compartido (consulta la [Guía de despliegue](/server/deployment)).
+- **Módulos de extensión opcionales**: una vez en marcha la colaboración principal, puedes añadir capacidades a demanda según tu producto (consulta [Módulos de extensión de colaboración](/server/collaboration/extensions)):
+  - **Historial de versiones (History)**: registra el historial de ediciones, permite filtrar por autor y restaurar versiones anteriores.
+  - **Comentarios y anotaciones (Thread Comment)**: permite crear hilos de comentarios sobre el contenido del documento, responder, marcar como resueltos y enviar actualizaciones en tiempo real.
+  - **Almacenamiento de archivos (File)**: aloja imágenes incrustadas, adjuntos y archivos temporales de importación/exportación (código abierto Apache-2.0).
+  - **Importación y exportación de Office (Exchange)**: convierte de forma asíncrona en el servidor archivos Office / PDF a documentos colaborativos o los exporta (código abierto Apache-2.0).
+  - **Borradores y fusión (Worktree)**: ofrece un espacio aislado de borradores para colaboradores o AI Agents y fusiona los cambios en el trunk mediante OT tras su revisión.
 
-El Web SDK muestra y edita Sheet, Doc, Slide, Board, Base y contenido PDF en el navegador. La edición multiusuario en tiempo real requiere una autoridad del lado del servidor en la parte superior del Web SDK. Esa autoridad carga el contenido, confirma los cambios concurrentes, avanza revisiones, y permite a un cliente desconectado recuperarse a un estado consistente.
+## Límites con tu aplicación de negocio [#application-boundary]
 
-Es adecuado para aplicaciones que:
+Collaboration SDK se integra dentro de tu servicio Node.js actual, operando junto a tu propio servidor HTTP, sistema de autenticación y autorización y API de negocio, y escribiendo los datos colaborativos en el almacenamiento que elijas según tus requisitos de despliegue:
 
-- ya use Univer para construir un editor y desear la edición multiusuario en tiempo real;
-- desea recibir datos de colaboración y elegir su propia base de datos;
-- necesitan conectar sus reglas de identidad, autorización o inquilinos con las operaciones colaborativas;
-- necesitan History, Thread Comment, Worktree, almacenamiento de archivos o importación y exportación de Office además de la colaboración básica.
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    CA[\"Cliente A<br/>Univer Web SDK (plugin colaborativo)\"]\n    CB[\"Cliente B<br/>Univer Web SDK (plugin colaborativo)\"]\n\n    subgraph Server[\"Servidor (Node.js)\"]\n        direction LR\n        App[\"Capa de aplicación<br/>Servicio HTTP · Auth · ACL · API de negocio\"]\n        SDK[\"Collaboration SDK<br/>Núcleo · Extensiones · Database Adapter\"]\n        App <-->|\"Middleware · Event · API\"| SDK\n    end\n\n    Storage[(\"Almacenamiento gestionado por la aplicación\")]\n\n    CA <-->|\"HTTP / WS\"| App\n    CB <-->|\"HTTP / WS\"| App\n    SDK --> Storage"} />
 
-## Un servicio colaborativo completo
+Las responsabilidades de ambas capas están claramente separadas y no se interfieren entre sí:
 
-<Mermaid chart={"flowchart LR\n    ClientA[\"Cliente A<br/>Web SDK + Collaboration Client\"]\n    ClientB[\"Cliente B<br/>Web SDK + Collaboration Client\"]\n\n    subgraph Server[\"Servidor de colaboración\"]\n        direction LR\n        Transport[\"Node Transport\"]\n        Endpoint[\"Collaboration Endpoint\"]\n        Service[\"Collaboration Service\"]\n        Adapter[\"Database Adapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n    end\n\n    Database[(Base de datos)]\n\n    ClientA -->|\"HTTP / WebSocket\"| Transport\n    ClientB -->|\"HTTP / WebSocket\"| Transport\n    Adapter --> Database"} />
-
-| Módulo | Responsabilidad principal |
+| Responsabilidad de Collaboration SDK | Responsabilidad de la aplicación |
 | --- | --- |
-| Collaboration Client | Unidades de carga, envía cambios, y mantiene la colaboración del navegador estado actual |
-| Node Transport | Recibe el tráfico HTTP/WebSocket y ejecuta la entrada de la aplicación Middleware |
-| `UniverCollabEndpoint` | Implementa el protocolo cliente, Sessions, Rooms, Presence, ACK y difusiones |
-| `UniverCollabService` | Gestiona el ciclo de vida de la unidad, realiza OT y confirma revisiones continuas |
-| Database Adapter | Almacena instantáneas, cambios, revisiones, y sumisión estado de idempotencia atómica |
+| Estado de documentos colaborativos, resolución de conflictos OT y avance de revisiones | Usuarios, inquilinos, jerarquía de directorios, compartición y flujos de negocio |
+| Protocolo colaborativo de navegador, salas en línea, cursores colaborativos y difusión en tiempo real | Validación de sesiones, mapeo de identidades y políticas de roles / ACL |
+| Middleware y Events en las capas Transport, Endpoint y Service | Lógica de autorización, logs, auditoría, métricas e integraciones con sistemas externos |
+| Contrato abierto de persistencia `IDatabaseAdapter` e implementaciones oficiales Apache-2.0 | Alojamiento, copias de seguridad y operación de bases de datos y almacenamiento de objetos |
+| Módulos de extensión opcionales (History, Comment, File, Exchange y Worktree) | API de negocio (como creación de documentos) y ensamblaje de la interfaz de producto |
 
-## Qué proporciona el SDK
+## Tres interfaces de integración [#integration-points]
 
-Las funciones principales incluyen:
+La aplicación conecta su propia lógica de negocio e infraestructura con Collaboration SDK a través de tres interfaces abiertas:
 
-- crear, cargar, eliminar y recuperar Unidades para Hoja, Doc, Diapositiva, Board, Base y PDF;
-- instantáneas, conjuntos de cambios, revisiones, OT e idempotencia de los envíos;
-- Carga de contenidos HTTP, junto con WebSocket Sessions, Rooms, Presence, ACKs y broadcasts;
-- Middleware en los límites de Transport, Endpoint y Service;
-- Events locales al proceso para creación de Units, confirmación de cambios, eliminación y recuperación;
-- almacenamiento de datos de colaboración mediante un adaptador de base de datos integrado o personalizado;
-- Escalada horizontal a través del despliegue de varios nodos: los nodos cooperan a través de un adaptador de pub/sub y una tienda de entradas de sesión compartida, y el SDK proporciona una implementación de Redis.
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-44">
 
-Una vez que la ruta principal está en su lugar, las aplicaciones pueden agregar historia de la versión, Comentarios de los hilos, borradores Worktree, almacenamiento de archivos y importación y exportación de la oficina del lado del servidor. Cada una de esas capacidades tiene sus propios Servicios, Middleware, Eventos o Adaptadores de bases de datos.
+| Interfaz de integración | Qué resuelve | Documentación detallada |
+| --- | --- | --- |
+| `Middleware` | Establecer identidad, comprobar ACL, rechazar solicitudes no autorizadas o medir tiempos antes de ejecutar una operación | [Middleware y Events](/server/collaboration/middleware-and-events), [Identidad y autorización](/server/collaboration/identity-and-authorization) |
+| `Event` | Recibir notificaciones en proceso una vez confirmado el estado para actualizar índices derivados o activar tareas de negocio no críticas | [Middleware y Events](/server/collaboration/middleware-and-events) |
+| `Database Adapter` | Conectar almacenamientos oficiales de código abierto (SQLite / PostgreSQL / S3) o tu propia base de datos mediante un contrato abierto | [Adaptadores de base de datos](/server/collaboration/database-adapters) |
 
-## Qué corresponde a la aplicación
+</div>
 
-| Collaboration SDK | Aplicación |
-| --- | --- |
-| Estado colaborativo de las Units | Usuarios, inquilinos, jerarquía y relaciones de uso compartido |
-| OT, revisiones e instantáneas | Inicio de sesión, Sessions y correspondencia de identidades |
-| Sessions, Rooms y Presence de colaboración | Roles, ACL y políticas del producto |
-| Database Adapters de colaboración y archivos | Bases de datos del producto y operación del almacenamiento |
-| Puntos de extensión Middleware y Event | Registro, auditoría, métricas e integraciones externas |
-| Endpoints del protocolo cliente | API de negocio y flujos como la creación de documentos |
+## Ruta de lectura [#next-steps]
 
-## Tres puntos de extensión generales
+1. Lee [Límites y relaciones entre módulos](/server/collaboration/modules) para comprender los cuatro conceptos clave, el diseño en capas y el recorrido completo de una lectura y una escritura.
+2. Sigue el [Inicio rápido](/server/collaboration/quick-start) para poner en marcha la colaboración en tiempo real en dos navegadores en local y revisar el esqueleto mínimo de cliente y servidor.
+3. Configura según el orden de puesta en producción [Adaptadores de base de datos](/server/collaboration/database-adapters), [Middleware y Events](/server/collaboration/middleware-and-events) e [Identidad y autorización](/server/collaboration/identity-and-authorization).
+4. Añade a demanda historial de versiones, comentarios, almacenamiento de archivos, importación y exportación o Worktree desde [Módulos de extensión de colaboración](/server/collaboration/extensions).
 
-| Punto de extensión | Problemas que resuelve |
-| --- | --- |
-| Middleware | Inspecciones o enriquece Context, rechaza una solicitud, o registra lo que pasó mientras una operación se ejecuta |
-| Event | Observa los cambios confirmados del estado para actualizar el estado derivado del proceso o iniciar un trabajo de seguimiento no crítico |
-| Database Adapter | Selecciona dónde viven los datos e implementa los contratos de atomicidad, CAS e idempotencia |
-
-La identidad y la autorización se conectan a través de Middleware. Middleware valida y restringe una operación antes de que se ejecute, y Eventos registra cambios o activa el trabajo de seguimiento una vez que se confirme el estado. O puede llevar registro, solicitud de localización, métricas y actualizaciones de estado derivado. [Medios y Eventos](/server/collaboration/middleware-and-events) explica dónde se ejecuta cada uno.
-
-## Por dónde empezar
-
-1. Ejecute el [Inicio rápido](/server/collaboration/quick-start) y compruebe la ruta completa en dos navegadores.
-2. Lee [Límites y relaciones entre módulos](/server/collaboration/modules) para comprender el diseño modular y los límites de responsabilidad.
-3. Elija [Medios y Eventos](/server/collaboration/middleware-and-events), [Identidad y autorización](/server/collaboration/identity-and-authorization) o [Adaptadores de bases de datos](/server/collaboration/database-adapters) para la tarea de integración a mano.
-4. Vaya a [Módulos de extensión de colaboración](/server/collaboration/extensions) para historia, comentarios, Worktrees, almacenamiento de archivos, e importación y exportación.
-
-[^operational-transformation]: La transformación operacional (OT) ajusta operaciones concurrentes creadas sobre distintas revisiones para aplicarlas de forma coherente. Trabaja con las ediciones, sin sustituir todo el documento por la última instantánea recibida.
-
-[^collaboration-revision]: Una revisión identifica una posición en el historial confirmado de una Unit. Un changeset contiene las operaciones de un envío; su confirmación hace avanzar el historial. No es una versión del SDK ni una marca de tiempo.
+[^operational-transformation]: La *transformación operacional (OT)* ajusta operaciones de edición concurrentes generadas sobre distintas revisiones del documento para fusionar los cambios de varios usuarios de forma coherente, en lugar de sobrescribir el documento completo con la última versión recibida.

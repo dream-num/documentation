@@ -1,82 +1,58 @@
 ---
 icon: BookOpen
 title: Collaboration SDK overview
-description: Understand what the Univer Collaboration SDK solves, how its modules compose, its extension points, and the product boundaries your application retains.
+description: Understand the Univer Collaboration SDK capabilities, application boundaries, three integration points, and reading path.
 ---
 
-The **Univer Collaboration SDK** is a server-side SDK for the Univer document model. It handles operational transformation (OT[^operational-transformation]), revisions[^collaboration-revision], snapshots, realtime synchronization, and persistence, so that multiple Univer clients can edit the same authoritative Unit.
+**Univer Collaboration SDK** is an embeddable server-side collaboration SDK for the Univer document model. It handles realtime multi-user editing, conflict merging (OT)[^operational-transformation], revision progression, and persistence so multiple browser clients stay consistent around the same document.
 
-Applications embed the SDK in their Node.js services. Identity and authorization connect through Middleware, and logging and other application logic attach to Middleware or Events. A separate Database Adapter connects collaboration data to the application's database.
+It runs inside your server process as Node.js packages and focuses on the collaboration core; authentication, access control, folder sharing, and data hosting always remain under your application's control.
 
-<Callout title="It is not a complete document product">
-  The SDK provides only the collaboration core. Users, roles, hierarchy, sharing, file spaces, and business workflows are outside its scope, and the application still owns those product capabilities and their data models.
-</Callout>
+## Capabilities [#capabilities]
 
-## What it solves
+- **Core collaboration**: Covers realtime editing, conflict merging, reconnect catch-up, and persistence across six document types—Sheet, Doc, Slide, Board, Base, and PDF; when scaling horizontally across multiple nodes, it synchronizes online broadcasts and Session Tickets through shared Redis (see [Deployment guide](/server/deployment)).
+- **Optional extension modules**: Once core collaboration is working, layer them on as product requirements grow (see [Collaboration extension modules](/server/collaboration/extensions)):
+  - **Version history (History)**: Records document edit history, supports filtering by author, and restores historical versions.
+  - **Thread comments (Thread Comment)**: Starts comment threads on document content, replies, resolves, and pushes updates in realtime.
+  - **File storage (File)**: Hosts embedded images, attachments, and temporary import/export files (Apache-2.0 open source).
+  - **Office import and export (Exchange)**: Asynchronously converts Office / PDF files into collaborative documents or exports them on the server (Apache-2.0 open source).
+  - **Drafts and merge (Worktree)**: Provides isolated draft spaces for collaborators or AI Agents, merging into the trunk via OT after review.
 
-The Web SDK displays and edits Sheet, Doc, Slide, Board, Base, and PDF content in the browser. Realtime multi-user editing requires a server-side authority on top of the Web SDK. That authority loads content, confirms concurrent changes, advances revisions, and lets a disconnected client recover to a consistent state.
+## Boundary with your application [#application-boundary]
 
-It fits applications that:
+The Collaboration SDK embeds into your existing Node.js service, runs alongside your application's HTTP server, authentication, authorization, and business APIs, and writes collaboration data to the storage you choose for your deployment:
 
-- already use Univer to build an editor and want realtime multi-user editing;
-- want to host collaboration data themselves and choose their own database;
-- need to connect existing identity, authorization, or tenant rules to collaboration operations;
-- need History, Thread Comment, Worktree, file storage, or Office import and export on top of core collaboration.
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    CA[\"Client A<br/>Univer Web SDK (Collab plugin)\"]\n    CB[\"Client B<br/>Univer Web SDK (Collab plugin)\"]\n\n    subgraph Server[\"Server (Node.js)\"]\n        direction LR\n        App[\"Application layer<br/>HTTP server · Auth · ACL · Business API\"]\n        SDK[\"Collaboration SDK<br/>Core collab · Extensions · Database Adapter\"]\n        App <-->|\"Middleware · Event · API\"| SDK\n    end\n\n    Storage[(\"Application-hosted data storage\")]\n\n    CA <-->|\"HTTP / WS\"| App\n    CB <-->|\"HTTP / WS\"| App\n    SDK --> Storage"} />
 
-## One complete collaboration service
+The two sides maintain clear, non-intrusive boundaries:
 
-<Mermaid chart={"flowchart LR\n    ClientA[\"Client A<br/>Web SDK + Collaboration Client\"]\n    ClientB[\"Client B<br/>Web SDK + Collaboration Client\"]\n\n    subgraph Server[\"Collaboration Server\"]\n        direction LR\n        Transport[\"Node Transport\"]\n        Endpoint[\"Collaboration Endpoint\"]\n        Service[\"Collaboration Service\"]\n        Adapter[\"Database Adapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n    end\n\n    Database[(Database)]\n\n    ClientA -->|\"HTTP / WebSocket\"| Transport\n    ClientB -->|\"HTTP / WebSocket\"| Transport\n    Adapter --> Database"} />
+| Collaboration SDK owns | Your application owns |
+| --- | --- |
+| Collaborative document state, OT conflict merging, and revision progression | Users, tenants, hierarchy, sharing relationships, and business workflows |
+| Browser collaboration protocol, online Rooms, presence cursors, and realtime broadcasts | Login validation, identity mapping, and role / ACL policies |
+| Transport, Endpoint, and Service Middleware layers and Events | Authorization logic, logging, auditing, metrics, and external integrations |
+| Open persistence contract `IDatabaseAdapter` and Apache-2.0 official implementations | Hosting, backup, and operations for databases and object storage |
+| Optional extension modules (History, Comments, File, Exchange, Worktree) | Business APIs such as document creation and product UI assembly |
 
-| Module                 | Primary responsibility                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------ |
-| Collaboration Client   | Loads Units, submits changesets, and keeps the browser's collaboration state current |
-| Node Transport         | Receives HTTP/WebSocket traffic and runs the application's entry Middleware          |
-| `UniverCollabEndpoint` | Implements the client protocol, Sessions, Rooms, Presence, ACKs, and broadcasts      |
-| `UniverCollabService`  | Manages the Unit lifecycle, performs OT, and confirms continuous revisions           |
-| Database Adapter       | Stores snapshots, changesets, revisions, and submission idempotency state atomically |
+## Three integration points [#integration-points]
 
-## What the SDK provides
+Your application connects its business logic and infrastructure to the Collaboration SDK through three open integration points:
 
-Core capabilities include:
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-44">
 
-- creating, loading, deleting, and recovering Units for Sheet, Doc, Slide, Board, Base, and PDF;
-- snapshots, changesets, revisions, OT, and submission idempotency;
-- HTTP content loading, along with WebSocket Sessions, Rooms, Presence, ACKs, and broadcasts;
-- Middleware at the Transport, Endpoint, and Service boundaries;
-- process-local Events for Unit creation, changeset commits, deletion, and recovery;
-- storage for collaboration data through a built-in or custom Database Adapter;
-- horizontal scaling through multi-node deployment: nodes cooperate through a pub/sub adapter and a shared Session Ticket store, and the SDK provides a Redis implementation.
+| Integration point | Problems solved | Documentation |
+| --- | --- | --- |
+| `Middleware` | Establish identity, enforce ACLs, reject unauthorized requests, or record latency before requests and operations run | [Middleware and Events](/server/collaboration/middleware-and-events), [Identity and authorization](/server/collaboration/identity-and-authorization) |
+| `Event` | Receive in-process notifications after state is confirmed to update derived indexes or trigger non-critical follow-up work | [Middleware and Events](/server/collaboration/middleware-and-events) |
+| `Database Adapter` | Connect official open-source storage (SQLite / PostgreSQL / S3) or your own database through an open contract | [Database Adapters](/server/collaboration/database-adapters) |
 
-Once the core path is in place, applications can add version history, Thread Comments, Worktree drafts, file storage, and server-side Office import and export. Each of those capabilities has its own Services, Middleware, Events, or Database Adapters.
+</div>
 
-## What the application owns
+## Reading path [#next-steps]
 
-| Collaboration SDK                           | Application                                           |
-| ------------------------------------------- | ----------------------------------------------------- |
-| Unit collaboration state                    | Users, tenants, hierarchy, and sharing relationships  |
-| OT, revisions, and snapshots                | Login, Sessions, and identity mapping                 |
-| Collaboration Sessions, Rooms, and Presence | Roles, ACLs, and product policy                       |
-| Collaboration and File Database Adapters    | Product databases and storage operations              |
-| Middleware and Event extension points       | Logging, audit, metrics, and external integrations    |
-| Client protocol Endpoints                   | Business APIs and workflows such as document creation |
+1. Read [Module boundaries and relationships](/server/collaboration/modules) to understand the four core concepts, layered design, and full read/write request flows.
+2. Follow the [Quick start](/server/collaboration/quick-start) to run realtime collaboration across two browsers locally and inspect the minimal frontend and backend assembly skeleton.
+3. Configure [Database Adapters](/server/collaboration/database-adapters), [Middleware and Events](/server/collaboration/middleware-and-events), and [Identity and authorization](/server/collaboration/identity-and-authorization) in production integration order.
+4. Add version history, thread comments, file storage, import/export, or Worktree from [Collaboration extension modules](/server/collaboration/extensions) according to product needs.
 
-## Three general extension points
-
-| Extension point  | Problems it solves                                                                                         |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| Middleware       | Inspects or enriches Context, rejects a request, or records what happened while an operation runs           |
-| Event            | Observes confirmed state changes to update in-process derived state or start non-critical follow-up work    |
-| Database Adapter | Selects where data lives and implements the atomicity, CAS, and idempotency contracts                       |
-
-Identity and authorization connect through Middleware. Middleware validates and restricts an operation before it runs, and Events record changes or trigger follow-up work once state is confirmed. Either can carry logging, request tracing, metrics, and derived-state updates. [Middleware and Events](/server/collaboration/middleware-and-events) explains where each one runs.
-
-## Where to start
-
-1. Run the [quick start](/server/collaboration/quick-start) and check the full path in two browsers.
-2. Read [Module boundaries and relationships](/server/collaboration/modules) to understand module design and responsibility boundaries.
-3. Choose [Middleware and Events](/server/collaboration/middleware-and-events), [Identity and authorization](/server/collaboration/identity-and-authorization), or [Database Adapters](/server/collaboration/database-adapters) for the integration task at hand.
-4. Go to [Collaboration extension modules](/server/collaboration/extensions) for History, Comments, Worktrees, file storage, and import and export.
-
-[^operational-transformation]: *Operational transformation (OT)* adjusts operations created concurrently against different document revisions so they can be applied consistently. It operates on edits, rather than replacing the whole document with whichever snapshot arrives last.
-
-[^collaboration-revision]: A revision identifies a position in a Unit’s confirmed edit history. A changeset contains the operations in a submission; its confirmation advances that history. A revision is not an SDK package version or a timestamp.
+[^operational-transformation]: *Operational transformation (OT)* adjusts concurrent edits generated against different document revisions so changes from multiple users merge consistently, rather than overwriting others with whichever whole document arrives last.

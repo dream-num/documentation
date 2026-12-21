@@ -1,82 +1,58 @@
 ---
 icon: BookOpen
 title: Collaboration SDK 개요
-description: Univer Collaboration SDK가 해결하는 문제, 모듈 구성, 확장 지점과 애플리케이션이 담당하는 제품 기능을 알아봅니다.
+description: Univer Collaboration SDK의 기능 구성, 비즈니스 애플리케이션과의 경계, 세 가지 연동 인터페이스 및 읽기 경로를 알아봅니다.
 ---
 
-**Univer Collaboration SDK**는 Univer 문서 모형을 위한 서버 측 SDK입니다. 그것은 가동 변환 (OT[^operational-transformation]), 개정[^collaboration-revision], 스냅샷, 순간 동기화 및 지속을 취급합니다, 이렇게 다수 Univer 클라이언트가 동일한 권위 단위를 편집할 수 있다 그래야.
+**Univer Collaboration SDK**는 Univer 문서 모델을 위한 임베드형 서버 측 협업 SDK입니다. 다중 사용자 실시간 편집, 충돌 병합(OT)[^operational-transformation], 버전 진행 및 영속성을 담당하여 여러 브라우저 클라이언트가 동일한 문서에 대해 일관된 상태를 유지하도록 합니다.
 
-애플리케이션은 Node.js 서비스에 SDK를 포함했습니다. 식별 및 인증은 Middleware를 통해 연결되며, Middleware 또는 Events에 로그인 및 기타 응용 프로그램으로 연결됩니다. 별도의 데이터베이스 어댑터는 애플리케이션의 데이터베이스에 협업 데이터를 연결합니다.
+Node.js 패키지 형태로 서버 프로세스 내부에서 실행되며 문서 협업 핵심에 집중합니다. 신원 인증, 접근 제어, 디렉터리·공유 및 데이터 호스팅은 항상 애플리케이션이 직접 제어합니다.
 
-<Callout title="완전한 문서 제품이 아닙니다.">
-  SDK는 협업 코어만 제공합니다. 사용자, 역할, 계층, 공유, 파일 공간 및 비즈니스 워크플로우는 범위 밖에 있으며, 애플리케이션은 여전히 그 제품 기능과 데이터 모델을 소유합니다.
-</Callout>
+## 기능 구성 [#capabilities]
 
-## 해결하는 문제
+- **핵심 협업**: Sheet, Doc, Slide, Board, Base, PDF 6종 문서의 실시간 편집, 충돌 병합, 연결 끊김 후 재동기화 및 영속성을 지원합니다. 다중 노드 수평 확장 시에는 공유 Redis를 통해 온라인 브로드캐스트와 세션 티켓을 동기화합니다([배포 가이드](/server/deployment) 참고).
+- **선택형 확장 모듈**: 핵심 협업이 동작한 뒤 제품 요구 사항에 따라 단계적으로 추가할 수 있습니다(자세한 내용은 [협업 확장 모듈](/server/collaboration/extensions) 참고).
+  - **버전 기록(History)**: 문서 편집 이력 기록, 작성자별 필터링 및 과거 버전 복원을 제공합니다.
+  - **스레드 댓글(Thread Comment)**: 문서 콘텐츠에 댓글 작성, 답글, 해결 표시 및 실시간 푸시를 제공합니다.
+  - **파일 스토리지(File)**: 문서 내장 이미지, 첨부 파일 및 가져오기·내보내기 임시 파일을 호스팅합니다(Apache-2.0 오픈 소스).
+  - **Office 가져오기 및 내보내기(Exchange)**: 서버 측에서 비동기적으로 Office / PDF를 협업 문서로 변환하거나 내보냅니다(Apache-2.0 오픈 소스).
+  - **초안 및 병합(Worktree)**: 협업자 또는 AI Agent에게 격리된 초안 공간을 제공하며, 검수 후 OT 방식으로 트렁크에 병합합니다.
 
-Web SDK 디스플레이 및 편집 시트, Doc, 슬라이드, 보드,베이스 및 브라우저의 PDF 콘텐츠. 실시간 멀티 사용자 편집은 Web SDK의 상단에 서버 측 권한을 요구합니다. 그 권한은 컨텐츠를로드하고 동시 변경, 사전 개정을 확인하고, 단일 클라이언트가 일관된 상태로 복구 할 수 있도록합니다.
+## 비즈니스 애플리케이션과의 경계 [#application-boundary]
 
-다음 애플리케이션에 적합합니다.
+Collaboration SDK는 기존 Node.js 서비스에 임베드되어 애플리케이션의 HTTP 서비스, 인증·권한 부여 및 업무 API와 함께 동작하며, 배포 구성에 따라 선택한 스토리지에 협업 데이터를 저장합니다.
 
-- 이미 Univer를 사용하여 편집기를 구축하고 실시간 멀티 사용자 편집을 원합니다.
-- 호스트 협업 데이터 자체를 원하고 자신의 데이터베이스를 선택하십시오;
-- 기존 신원 확인, 권한 부여, 테넌트 규칙을 협업 작업에 연결해야 하는 경우
-- 핵심 협업에 History, Thread Comment, Worktree, 파일 스토리지 또는 Office 가져오기와 내보내기를 추가하려는 경우
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    CA[\"클라이언트 A<br/>Univer Web SDK (협업 플러그인)\"]\n    CB[\"클라이언트 B<br/>Univer Web SDK (협업 플러그인)\"]\n\n    subgraph Server[\"서버 (Node.js)\"]\n        direction LR\n        App[\"애플리케이션 계층<br/>HTTP 서비스 · 인증 · ACL · 업무 API\"]\n        SDK[\"Collaboration SDK<br/>핵심 협업 · 확장 모듈 · Database Adapter\"]\n        App <-->|\"Middleware · Event · API\"| SDK\n    end\n\n    Storage[(\"애플리케이션 관리 데이터 스토리지\")]\n\n    CA <-->|\"HTTP / WS\"| App\n    CB <-->|\"HTTP / WS\"| App\n    SDK --> Storage"} />
 
-## 전체 협업 서비스
+두 영역은 책임 경계가 명확하며 서로 침범하지 않습니다.
 
-<Mermaid chart={"flowchart LR\n    ClientA[\"클라이언트 A<br/>Web SDK + Collaboration Client\"]\n    ClientB[\"클라이언트 B<br/>Web SDK + Collaboration Client\"]\n\n    subgraph Server[\"협업 서버\"]\n        direction LR\n        Transport[\"Node Transport\"]\n        Endpoint[\"Collaboration Endpoint\"]\n        Service[\"Collaboration Service\"]\n        Adapter[\"Database Adapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n    end\n\n    Database[(데이터베이스)]\n\n    ClientA -->|\"HTTP / WebSocket\"| Transport\n    ClientB -->|\"HTTP / WebSocket\"| Transport\n    Adapter --> Database"} />
-
-| 모듈 | 주요 역할 |
+| Collaboration SDK 담당 | 비즈니스 애플리케이션 담당 |
 | --- | --- |
-| Collaboration Client | Loads Units, changesets를 제출하고 브라우저의 협업 상태를 유지하십시오. |
-| Node Transport | HTTP/WebSocket 트래픽을 수신하고 애플리케이션의 입장 Middleware 실행 |
-| `UniverCollabEndpoint` | 클라이언트 프로토콜, Session, Room, Presence, ACK, 브로드캐스트 구현 |
-| `UniverCollabService` | Unit Lifecycle 관리, OT 수행, 지속적인 개정을 확인합니다 |
-| Database Adapter | 상점 스냅샷, 변경 세트, 개정 및 제출 idempotency 국가 원자로 |
+| 협업 문서 상태, OT 충돌 병합 및 버전 진행 | 사용자, 테넌트, 디렉터리, 공유 관계 및 업무 워크플로 |
+| 브라우저 협업 프로토콜, 온라인 Room, 협업 커서 및 실시간 브로드캐스트 | 로그인 상태 검증, 신원 매핑 및 역할 / ACL 정책 |
+| Transport, Endpoint, Service 3계층 Middleware 및 Event | 권한 부여 로직, 로깅, 감사, 지표 및 외부 시스템 연동 |
+| 개방형 영속성 계약 `IDatabaseAdapter` 및 Apache-2.0 공식 구현 | 데이터베이스와 객체 스토리지의 호스팅, 백업 및 운영 |
+| 선택형 확장 모듈(기록, 댓글, 파일, 가져오기·내보내기, Worktree) | 문서 생성 등 업무 API 및 제품 UI 조립 |
 
-## SDK가 제공하는 기능
+## 세 가지 연동 인터페이스 [#integration-points]
 
-핵심 기능은 다음과 같습니다.
+애플리케이션은 세 가지 개방형 인터페이스를 통해 자체 비즈니스 로직과 인프라를 Collaboration SDK에 연결합니다.
 
-- 시트, Doc, 슬라이드, 보드,베이스 및 PDF에 대한 장치 생성, 로딩, 삭제 및 복구;
-- 스냅샷, 변경 집합, 리비전, OT, 제출 멱등성
-- WebSocket Sessions, Rooms, Presence, ACKs 및 방송과 함께 HTTP 콘텐츠 로딩;
-- Transport, Endpoint, Service 경계의 Middleware
-- Unit 생성, 변경 집합 커밋, 삭제, 복구에 대한 프로세스 내부 Events
-- 내장 또는 사용자 정의 Database Adapter를 통한 협업 데이터 저장;
-- 다중 노드 배포를 통해 수평 스케일링: 노드는 pub/sub 어댑터와 공유 세션 티켓 스토어를 통해 협력하고, SDK는 Redis 구현을 제공합니다.
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-44">
 
-핵심 경로가 장소에 있는 경우, 신청은 버전 역사, 스레드 댓글, Worktree 초안, 파일 저장 및 서버 측 사무실 수입품 및 수출을 추가할 수 있습니다. 그 기능의 각각에는 그것의 자신의 서비스, Middleware, 사건, 또는 데이타베이스 접합기가 있습니다.
+| 연동 인터페이스 | 해결하는 문제 | 상세 문서 |
+| --- | --- | --- |
+| `Middleware` | 요청과 작업 실행 전에 신원을 확립하고, ACL을 검증하며, 잘못된 요청을 거부하거나 소요 시간을 기록 | [Middleware와 Event](/server/collaboration/middleware-and-events), [신원 확인과 권한 부여](/server/collaboration/identity-and-authorization) |
+| `Event` | 상태가 확정된 뒤 프로세스 내부 알림을 수신해 파생 인덱스를 갱신하거나 비핵심 업무 연동을 트리거 | [Middleware와 Event](/server/collaboration/middleware-and-events) |
+| `Database Adapter` | 개방형 계약을 통해 공식 오픈 소스 스토리지(SQLite / PostgreSQL / S3) 또는 자체 데이터베이스 연동 | [Database Adapter](/server/collaboration/database-adapters) |
 
-## 애플리케이션이 담당하는 기능
+</div>
 
-| Collaboration SDK | 애플리케이션 |
-| --- | --- |
-| Unit 협업 상태 | 사용자, 테넌트, 계층, 공유 관계 |
-| OT, 리비전, 스냅샷 | 로그인, Session, 신원 매핑 |
-| 협업 Session, Room, Presence | 역할, ACL, 제품 정책 |
-| 협업 및 파일 Database Adapter | 제품 데이터베이스와 스토리지 운영 |
-| Middleware와 Event 확장 지점 | 로깅, 감사, 지표, 외부 통합 |
-| 클라이언트 프로토콜 Endpoint | 업무 API 및 문서 생성 등의 흐름 |
+## 읽기 경로 [#next-steps]
 
-## 세 가지 일반 확장 지점
+1. [모듈 경계와 협력 관계](/server/collaboration/modules)를 읽고 네 가지 핵심 개념, 계층 설계 및 읽기·쓰기 요청의 전체 흐름을 이해합니다.
+2. [빠른 시작](/server/collaboration/quick-start)을 따라 로컬에서 두 브라우저 간 실시간 협업을 실행하고 최소 프런트엔드·백엔드 조립 골격을 확인합니다.
+3. 운영 연동 순서에 따라 [Database Adapter](/server/collaboration/database-adapters), [Middleware와 Event](/server/collaboration/middleware-and-events), [신원 확인과 권한 부여](/server/collaboration/identity-and-authorization)를 구성합니다.
+4. 제품 요구 사항에 맞춰 [협업 확장 모듈](/server/collaboration/extensions)에서 버전 기록, 스레드 댓글, 파일 스토리지, Office 가져오기·내보내기 또는 Worktree를 추가합니다.
 
-| 확장 지점 | 해결하는 문제 |
-| --- | --- |
-| Middleware | Inspects 또는 enriches Context, 요청을 거부, 또는 작업 실행 동안 무슨 일이 있었는지 기록 |
-| Event | 상태 변경을 확인하여 in-process 파생된 상태 업데이트 또는 비-critical follow-up 작업을 시작합니다. |
-| Database Adapter | 데이터가 생길 수 있는 선택과 원자성, CAS 및 idempotency 계약 구현 |
-
-식별 및 권한은 Middleware를 통해 연결됩니다. Middleware는 실행하기 전에 작동을 검증하고, 이벤트 기록 변경 또는 트리거 후속 작업을 한 번 상태가 확인됩니다. 로깅, 요청 추적, 메트릭스, 파생 상태 업데이트를 수행 할 수 있습니다. [Middleware 및 이벤트](/server/collaboration/middleware-and-events)는 각 실행이 있는지 설명합니다.
-
-## 시작하기
-
-1. [빠른 시작](/server/collaboration/quick-start)를 실행하고 두 브라우저에서 전체 경로 확인.
-2. [모듈 경계와 관계](/server/collaboration/modules)를 읽고 모듈 설계와 책임 경계를 이해합니다.
-3. 통합 작업을 위해 [Middleware 및 이벤트](/server/collaboration/middleware-and-events), [Identity 및 인증](/server/collaboration/identity-and-authorization) 또는 [데이터베이스 어댑터](/server/collaboration/database-adapters)를 선택하십시오.
-4. [협업 확장 모듈](/server/collaboration/extensions)로 이동하여 역사, 댓글, Worktrees, 파일 저장 및 수입 및 수출.
-
-[^operational-transformation]: OT는 서로 다른 문서 리비전을 기준으로 동시에 생성된 작업을 조정하여 일관되게 적용하도록 합니다. 마지막으로 도착한 스냅샷으로 문서 전체를 덮어쓰는 방식이 아닙니다.
-
-[^collaboration-revision]: 리비전은 Unit의 확정된 편집 이력에서 위치를 나타냅니다. changeset은 한 제출에 포함된 작업 집합이며, 확정되면 이력이 진행됩니다. SDK 패키지 버전이나 타임스탬프가 아닙니다.
+[^operational-transformation]: *운용 변환(OT)*은 서로 다른 문서 버전을 기준으로 동시에 생성된 편집 작업을 조정하여, 마지막으로 도착한 전체 문서로 다른 사람의 변경을 덮어쓰지 않고 여러 사용자의 수정을 일관되게 병합합니다.

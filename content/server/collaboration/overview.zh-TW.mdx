@@ -1,82 +1,58 @@
 ---
 icon: BookOpen
 title: Collaboration SDK 概覽
-description: 瞭解 Univer Collaboration SDK 解決的問題、模組組成、擴充點，以及應用仍需負責的產品能力。
+description: 了解 Univer Collaboration SDK 的能力版圖、與業務應用的邊界分工、三類整合介面與閱讀路徑。
 ---
 
-**Univer Collaboration SDK** 是 Univer 文件模型的伺服器端協同 SDK。它處理 OT[^operational-transformation]、revision[^collaboration-revision]、snapshot、即時同步與持久化，使多個 Univer 客戶端能夠同時編輯同一個權威 Unit。
+**Univer Collaboration SDK** 是面向 Univer 文件模型的可嵌入伺服器端協同 SDK，負責多人即時編輯、衝突合併（OT）[^operational-transformation]、版本推進與持久化，讓多個瀏覽器用戶端圍繞同一份文件保持一致。
 
-應用將 SDK 嵌入自己的 Node.js 服務，透過 Middleware 接入身分與權限，並將日誌與其他業務邏輯掛接到 Middleware 或 Event。協同資料由獨立的 Database Adapter 連線到應用的資料庫。
+它以 Node.js 套件的形式執行在你的伺服器端程序內，專注文件協同核心；身分認證、存取控制、目錄分享與資料託管始終由你的應用掌控。
 
-<Callout title="它不是完整的文件產品">
-  SDK 只提供協同核心，不包含使用者、角色、目錄、分享、檔案空間或業務工作流。這些產品能力及其資料模型仍由應用負責。
-</Callout>
+## 能力版圖 [#capabilities]
 
-## 解決的問題
+- **核心協同**：涵蓋 Sheet、Doc、Slide、Board、Base 與 PDF 六類文件的即時編輯、衝突合併、斷線重連補齊與持久化；多節點水平擴充時透過共享 Redis 同步線上廣播與工作階段票證（見[部署指引](/server/deployment)）。
+- **可選擴充模組**：核心協同跑通後，可按產品需求逐項疊加（詳見[協同擴充模組](/server/collaboration/extensions)）：
+  - **版本歷史（History）**：記錄文件編輯歷史、按作者篩選與回溯還原。
+  - **批註評論（Thread Comment）**：在文件內容上發起批註、回覆、解決與即時推送。
+  - **檔案儲存（File）**：託管文件內嵌圖片、附件與匯入匯出暫存檔案（Apache-2.0 開源）。
+  - **Office 匯入匯出（Exchange）**：伺服器端非同步將 Office / PDF 轉為協同文件或匯出（Apache-2.0 開源）。
+  - **草稿與合併（Worktree）**：為協作者或 AI Agent 提供隔離草稿空間，審閱後以 OT 合入主幹。
 
-Web SDK 負責在瀏覽器中顯示和編輯 Sheet、Doc、Slide、Board、Base 與 PDF 內容。多人即時編輯還需要一個伺服器端權威：它載入內容、確認並行修改、推進 revision，並使斷線的客戶端恢復到一致狀態。
+## 與業務應用的邊界 [#application-boundary]
 
-它適用於以下應用：
+Collaboration SDK 嵌入你現有的 Node.js 服務，與應用自身的 HTTP 服務、認證授權和業務 API 協同執行，並按部署需求將協同資料寫入所選儲存：
 
-- 已經使用 Univer 建置編輯器，並希望支援多人即時編輯；
-- 希望自行託管協同資料，並自行選擇資料庫；
-- 需要將現有的身分、權限或租戶規則接入協同操作；
-- 需要在核心協同之上增加 History、Thread Comment、Worktree、檔案儲存或 Office 匯入匯出能力。
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    CA[\"用戶端 A<br/>Univer Web SDK（協同外掛）\"]\n    CB[\"用戶端 B<br/>Univer Web SDK（協同外掛）\"]\n\n    subgraph Server[\"伺服器端（Node.js）\"]\n        direction LR\n        App[\"應用層<br/>HTTP 服務 · 認證 · ACL · 業務 API\"]\n        SDK[\"Collaboration SDK<br/>核心協同 · 擴充模組 · Database Adapter\"]\n        App <-->|\"Middleware · Event · API\"| SDK\n    end\n\n    Storage[(\"應用託管的資料儲存\")]\n\n    CA <-->|\"HTTP / WS\"| App\n    CB <-->|\"HTTP / WS\"| App\n    SDK --> Storage"} />
 
-## 完整的協同服務
+兩者職責邊界清晰，互不侵入：
 
-<Mermaid chart={"flowchart LR\n    ClientA[\"用戶端 A<br/>Web SDK + Collaboration Client\"]\n    ClientB[\"用戶端 B<br/>Web SDK + Collaboration Client\"]\n\n    subgraph Server[\"協同服務端\"]\n        direction LR\n        Transport[\"Node Transport\"]\n        Endpoint[\"Collaboration Endpoint\"]\n        Service[\"Collaboration Service\"]\n        Adapter[\"Database Adapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n    end\n\n    Database[(資料庫)]\n\n    ClientA -->|\"HTTP / WebSocket\"| Transport\n    ClientB -->|\"HTTP / WebSocket\"| Transport\n    Adapter --> Database"} />
-
-| 模組 | 主要職責 |
+| Collaboration SDK 負責 | 業務應用負責 |
 | --- | --- |
-| Collaboration Client | 載入 Unit、提交 changeset，並維護瀏覽器端的協同狀態 |
-| Node Transport | 接收 HTTP/WebSocket 流量，執行應用註冊的入口 Middleware |
-| `UniverCollabEndpoint` | 實作用戶端協定、Session、Room、Presence、ACK 與廣播 |
-| `UniverCollabService` | 管理 Unit 生命週期，執行 OT，確認連續 revision |
-| Database Adapter | 以原子方式儲存快照、變更集、修訂版本及提交冪等狀態 |
+| 協同文件狀態、OT 衝突合併與版本推進 | 使用者、租戶、目錄、分享關係與業務工作流 |
+| 瀏覽器端協同協定、線上房間、協作游標與即時廣播 | 登入態校驗、身分映射與角色 / ACL 策略 |
+| Transport、Endpoint 與 Service 三層 Middleware 及 Event | 鑑權邏輯、日誌、稽核、指標與外部系統整合 |
+| 開放持久化契約 `IDatabaseAdapter` 及 Apache-2.0 官方實作 | 資料庫與物件儲存的託管、備份與維運 |
+| 可選擴充模組（歷史、評論、檔案、匯入匯出、Worktree） | 建立文件等業務 API 與產品介面組裝 |
 
-## SDK 提供的能力
+## 三類整合介面 [#integration-points]
 
-核心能力包括：
+應用透過三類開放介面將自身業務邏輯與基礎設施接入 Collaboration SDK：
 
-- 為 Sheet、Doc、Slide、Board、Base 與 PDF 建立、載入、刪除和恢復 Unit；
-- 快照、變更集、修訂版本、OT 與提交冪等性；
-- HTTP 內容載入，以及 WebSocket 的 Session、Room、Presence、ACK 與廣播；
-- Transport、Endpoint 與 Service 三個邊界上的 Middleware；
-- Unit 建立、changeset 提交、刪除與恢復等程序內 Event；
-- 透過內建或自訂 Database Adapter 儲存協同資料；
-- 透過多節點部署實現水平擴充套件：節點之間透過 pub/sub 介面卡與共享的 Session Ticket 儲存協作，SDK 提供 Redis 實現。
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-44">
 
-核心鏈路可用後，應用還可以增加版本歷史、Thread Comment、Worktree 草稿、檔案儲存與伺服器端 Office 匯入匯出。這些能力各自擁有 Service、Middleware、Event 或 Database Adapter。
+| 整合介面 | 解決的問題 | 詳細文件 |
+| --- | --- | --- |
+| `Middleware` | 在請求與操作執行前建立身分、校驗 ACL、拒絕非法請求或記錄耗時 | [Middleware 與 Event](/server/collaboration/middleware-and-events)、[身分與權限](/server/collaboration/identity-and-authorization) |
+| `Event` | 在狀態確認後接收程序內通知，更新衍生索引或觸發非關鍵業務連動 | [Middleware 與 Event](/server/collaboration/middleware-and-events) |
+| `Database Adapter` | 透過開放契約接入官方開源儲存（SQLite / PostgreSQL / S3）或自有資料庫 | [Database Adapter](/server/collaboration/database-adapters) |
 
-## 應用負責的能力
+</div>
 
-| Collaboration SDK | 應用 |
-| --- | --- |
-| Unit 協同狀態 | 使用者、租戶、層級與分享關係 |
-| OT、修訂版本與快照 | 登入、Session 與身分對應 |
-| 協同 Session、Room 與 Presence | 角色、ACL 與產品策略 |
-| 協同與檔案的 Database Adapter | 產品資料庫與儲存的維運 |
-| Middleware 與 Event 擴充點 | 日誌、稽核、指標與外部整合 |
-| 用戶端協定 Endpoint | 業務 API 與建立文件等流程 |
+## 閱讀路徑 [#next-steps]
 
-## 三種通用擴充點
+1. 閱讀[模組邊界與協作關係](/server/collaboration/modules)，理解四個核心概念、分層設計與一次讀寫的完整流轉。
+2. 跟隨[快速開始](/server/collaboration/quick-start)在本機跑通雙瀏覽器即時協同，並檢視最小前後端裝配骨架。
+3. 按生產接入順序設定 [Database Adapter](/server/collaboration/database-adapters)、[Middleware 與 Event](/server/collaboration/middleware-and-events) 與[身分與權限](/server/collaboration/identity-and-authorization)。
+4. 按產品需求在[協同擴充模組](/server/collaboration/extensions)中疊加版本歷史、批註評論、檔案儲存、匯入匯出或 Worktree。
 
-| 擴充點 | 解決的問題 |
-| --- | --- |
-| Middleware | 操作執行期間檢查或補充 Context、拒絕請求，或者記錄處理過程 |
-| Event | 觀察已經確認的狀態變化，更新程序內派生狀態或安排非關鍵的後續處理 |
-| Database Adapter | 決定協同資料的儲存位置，並實現原子性、CAS 和冪等合同 |
-
-身分與權限透過 Middleware 接入。Middleware 在操作執行前校驗並限制操作，Event 在狀態確認後記錄變更或觸發後續處理。日誌、請求追蹤、指標與派生資料更新可以由兩者承擔。各自的執行邊界見 [Middleware 與 Event](/server/collaboration/middleware-and-events)。
-
-## 從哪裡開始
-
-1. 完成[快速開始](/server/collaboration/quick-start)，並用兩個瀏覽器驗證完整鏈路。
-2. 閱讀[模組邊界與協作關係](/server/collaboration/modules)，瞭解模組設計與職責邊界。
-3. 根據接入任務選擇 [Middleware 與 Event](/server/collaboration/middleware-and-events)、[身分與權限](/server/collaboration/identity-and-authorization)或 [Database Adapter](/server/collaboration/database-adapters)。
-4. 如需 History、Comment、Worktree、檔案儲存或匯入匯出，請閱讀[協同擴充套件模組](/server/collaboration/extensions)。
-
-[^operational-transformation]: *操作轉換（OT）* 會調整基於不同文件修訂號並行產生的操作，使它們能一致地套用。它處理的是編輯操作，而非用最後抵達的快照覆蓋整份文件。
-
-[^collaboration-revision]: 修訂號（revision）標示 Unit 已確認編輯歷史中的位置。變更集（changeset）包含一次提交的操作，確認後會推進歷史。修訂號不是 SDK 套件版本，也不是時間戳記。
+[^operational-transformation]: *操作轉換（OT）* 會調整基於不同文件版本並行產生的編輯操作，使多個使用者的修改能夠一致合併，而不是用最後到達的整份文件覆蓋他人更改。

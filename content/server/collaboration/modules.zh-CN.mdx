@@ -1,145 +1,126 @@
 ---
 icon: Blocks
 title: 模块边界与协作关系
-description: 理解 Collaboration Client、Transport、Endpoint、Service 与 Database Adapter 的职责、数据流和组装方式。
+description: 理解核心数据概念、五层模块划分、一次读写的完整流转，以及服务端组装与释放顺序。
 ---
 
-Univer Collaboration 由浏览器端的 Client 和一组服务端模块组成。每个模块负责一类职责。应用通过公开接口完成组装，因此业务代码不需要了解 OT[^operational-transformation] 实现、协议细节或持久化层的内部结构。
+Univer 协同链路覆盖浏览器端协同插件与服务端四层模块。本页先建立四个核心数据概念，再说明服务端各层为什么拆分、一次读写请求如何流转，以及业务代码应在哪个边界介入。
 
-## 完整模块图
+## 四个核心概念 [#core-concepts]
 
-<Mermaid chart={"flowchart LR\n    Browser[\"Browser<br/>Web SDK + Collaboration Client\"]\n    Transport[\"Node Transport<br/>HTTP · WebSocket\"]\n    Endpoint[\"Collaboration Endpoint<br/>Protocol · Session · Room\"]\n    Service[\"Collaboration Service<br/>Unit · OT · Revision\"]\n    Adapter[\"Database Adapter<br/>Atomicity · CAS · Idempotency\"]\n    Store[(Collaboration Data)]\n\n    Browser --> Transport --> Endpoint --> Service --> Adapter --> Store"} />
+一份协作文档就是一个 **Unit**；客户端将本地编辑打包为一条 **Changeset** 提交给服务端，写入成功后文档的 **Revision** 顺序加 1；**Snapshot** 则是文档在某个 Revision 上的阶段性存档，用来加速打开文档。
 
-## Collaboration Client
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart TB\n    subgraph Unit[\"Unit（一份协作文档）\"]\n        direction TB\n\n        subgraph Write[\"版本演进：每次提交 Changeset 将 Revision 加 1\"]\n            direction LR\n            V1[\"rev 1<br/>初始 Snapshot\"] -->|\"Changeset\"| V2[\"rev 2\"]\n            V2 -->|\"...\"| VN[\"rev N<br/>阶段性 Snapshot\"]\n            VN -->|\"Changeset\"| VN1[\"rev N+1\"]\n            VN1 -->|\"Changeset\"| VN2[\"rev N+2\"]\n        end\n\n        subgraph Read[\"打开文档：从最近 Snapshot 起重放后续 Changeset\"]\n            direction LR\n            S[\"加载 Snapshot<br/>rev N\"] -->|\"重放 Changeset\"| Tail[\"应用 rev N+1、N+2\"]\n            Tail --> Latest[\"得到最新文档<br/>rev N+2\"]\n        end\n\n        Write ~~~ Read\n    end"} />
 
-浏览器端的 Collaboration Client 与 Web SDK 一同运行，负责协同中属于客户端的工作：
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-- 向服务端请求 Unit snapshot，以及自身缺失的 confirmed changeset。
-- 使用一次性 Session Ticket 建立 WebSocket 连接。
-- 加入 Unit Room，并与其他成员交换 Presence。
-- 将本地 mutation 以 changeset 的形式提交到服务端。
-- 接收 ACK 与广播，并在重连后补齐漏掉的内容。
+| 概念 | 含义 |
+| --- | --- |
+| `Unit` | 一份可独立加载和协同的 Univer 文档（Sheet、Doc、Slide、Board、Base 或 PDF），拥有唯一 `unitID` 与类型 |
+| `Revision` | Unit 编辑历史的连续版本号，创建时为 `1`，每次提交写入后递增 1[^collaboration-revision] |
+| `Changeset` | 一次编辑提交包含的操作集合，携带基准版本号与用于幂等的提交标识（`sid`、`reqId`） |
+| `Snapshot` | Unit 在某个 Revision 上持久化下来的内容存档；打开文档时从最近 Snapshot 起向后重放缺失的 Changeset |
 
-Client 不判断用户是否可信，也不是权威数据源。该判断由服务端负责，服务端在相应的 Middleware 中执行身份与权限策略。
+</div>
 
-## Node Transport
+运行中的文档通过编辑器 Command 或 Facade 修改并生成 Changeset；持久化 Snapshot 仅用于加载与恢复，直接改写 Snapshot 对象不会同步到在线客户端。
 
-`@univerjs-pro/collaboration-transport-node` 是 Node.js 侧的 HTTP 与 WebSocket 入口。它从宿主 HTTP Server 接收请求和 WebSocket upgrade，执行应用注册的入口 Middleware，再将流量路由到 Endpoint。
+## 分层设计与职责边界 [#layered-architecture]
 
-Transport 不涉及 OT、Unit 数据或 ACL 模型。组装时使用以下三个方法：
+浏览器协同流量按 `Transport → Endpoint → Service → Adapter` 依次穿过服务端；同时，应用自有的业务 API 或后台任务可以直接调用 `Service`：
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"浏览器<br/>Univer Web SDK（协同插件）\"]\n\n    subgraph Server[\"服务端\"]\n        direction LR\n        BizAPI[\"业务 API / 后台任务<br/>认证 · 创建文档\"]\n        Transport[\"Node Transport<br/>HTTP / WS 入口\"]\n        Endpoint[\"Collaboration Endpoint<br/>协议 · Session · Room\"]\n        Service[\"Collaboration Service<br/>Unit · OT · Revision\"]\n        Adapter[\"Database Adapter<br/>IDatabaseAdapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n        BizAPI -->|\"直接调用\"| Service\n    end\n\n    DB[(\"数据库 / 对象存储\")]\n\n    Browser <-->|\"业务请求\"| BizAPI\n    Browser <-->|\"协同（HTTP / WS）\"| Transport\n    Adapter --> DB"} />
+
+服务端拆分为四层，各自只承担一类关注点：
+
+1. **`Service` 独立于网络**：专注 Unit 生命周期、OT[^operational-transformation] 与连续 Revision，既支撑浏览器协议，也能被业务 API 和后台任务直接调用。
+2. **`Endpoint` 专注浏览器协议与在线房间**：将 `Service` 暴露为 Univer 浏览器端约定的 HTTP/WebSocket 协议，并承接 Session、Room、协作光标（Presence）与多节点广播；版本历史、评论等扩展模块同样以独立 Endpoint 接入。
+3. **`Transport` 统一挂载宿主服务**：将核心与扩展模块的 Endpoint 挂载到同一个 Node.js HTTP Server，并在最外层建立可信身份与请求路由。
+4. **`Adapter` 解耦持久化**：通过开放的 `IDatabaseAdapter` 契约对接官方开源实现或应用自有数据库。
+
+### Collaboration Client
+
+Collaboration Client 是 Univer Web SDK 的浏览器端协同插件，负责拉取 Unit Snapshot 与缺失的 Changeset、凭一次性 Session Ticket 建立 WebSocket 并加入 Room、提交本地编辑、接收 ACK 与广播，以及在断线重连后按 Revision 补齐遗漏变更。身份与访问权限校验统一由服务端 Middleware 执行。
+
+### Node Transport
+
+`@univerjs-pro/collaboration-transport-node` 对接宿主 HTTP Server，通过三个入口方法完成挂载与统一拦截：
+
+- `transport.use(httpMiddleware)`：拦截 HTTP 请求，建立 `userID`、`customData`、日志与链路追踪。
+- `transport.useUpgrade(upgradeMiddleware)`：拦截 WebSocket 握手，可在连接建立前拒绝非法请求。
+- `transport.register(endpoint)`：注册核心或扩展模块 Endpoint，并接管其停机释放。
+
+### Collaboration Endpoint
+
+`@univerjs-pro/collaboration-endpoint` 实现 Univer Collaboration Client 协议，向上服务浏览器、向下委托 `Service` 获取权威结果：
+
+- **加载与提交**：返回 Snapshot、Sheet 数据块与缺失 Changeset；接收提交、返回 ACK 并向 Room 广播本次变更。
+- **实时会话与多节点**：签发一次性 Session Ticket、维护 WebSocket Session / Room / Presence；多节点部署时通过可选的 pub/sub 与共享 Ticket 存储跨节点同步。
+- **删除与恢复路由**：将删除、恢复协议请求映射为对应的 Service 调用；创建文档等业务操作由应用 API 直接调用 Service 完成。
+
+### Collaboration Service
+
+`@univerjs-pro/collaboration-service` 是协同核心，覆盖 Sheet、Doc、Slide、Board、Base 与 PDF，执行 OT、Revision 推进、`(unitID, sid, reqId)` 重复提交识别、Service Middleware 与确认后 Event：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| 能力 | 常用 Service API |
+| --- | --- |
+| 加载 Unit | `getUnitLoadData()`、`getUnitLoadDataWithBlocks()` |
+| 读取增量数据 | `getChangesets()`、`getSheetBlock()` |
+| 创建 Unit | `createUnitFromData()`、`createUnitFromSnapshot()` |
+| 提交修改 | `submitChangeset()` |
+| 删除与恢复 | `deleteUnits()`、`recoverUnits()` |
+
+</div>
+
+应用可以在自有业务接口（如 `POST /api/units`）完成认证与参数校验后直接调用 `Service`：
 
 ```ts
-transport.use(httpMiddleware);
-transport.useUpgrade(upgradeMiddleware);
-transport.register(endpoint);
+// 直接调用 Service 同样会触发对应的 Service Middleware（如 createUnit）
+const result = await service.createUnitFromData(
+  { type: UniverType.UNIVER_SHEET, data: { ...initialWorkbookData, id: unitID, rev: 1 } },
+  { userID: currentUser.id, customData: { traceID } },
+);
 ```
 
-- `use()` 处理普通 HTTP 请求，`userID`、`customData`、日志与 trace 均在此建立。
-- `useUpgrade()` 处理 WebSocket handshake，可在连接建立之前拒绝该连接。
-- `register()` 注册协议 Endpoint，此后其生命周期由 Transport 管理。
+文档目录记录、初始 ACL、HTTP 响应映射与失败补偿由应用自身接口负责。
 
-## Collaboration Endpoint
+### Database Adapter
 
-`@univerjs-pro/collaboration-endpoint` 实现了 Univer Collaboration Client 使用的协议，负责以下能力：
+`IDatabaseAdapter` 定义了 Service 与底层存储之间的原子性、Revision CAS 与提交幂等契约。官方 Apache-2.0 开源实现选型与自定义接入方式见 [Database Adapter](/server/collaboration/database-adapters)。
 
-| 能力分类      | Endpoint 负责的内容                                                                            |
-| ------------- | ---------------------------------------------------------------------------------------------- |
-| 内容加载      | 返回 Unit snapshot 与 block，以及 Client 缺失的 confirmed changeset                               |
-| 修改提交      | 接收 changeset，返回 ACK，并将 confirmed changeset 广播到 Room                                   |
-| Session 连接  | 签发一次性 Session Ticket，建立并维护 WebSocket Session                                          |
-| Room 协同     | 处理 JOIN、LEAVE、成员状态与 Presence                                                            |
-| Unit 生命周期 | 将删除与恢复请求映射为对应的 Service 调用                                                        |
-| 多节点        | 通过可选的 pub/sub 适配器与共享的 Session Ticket 存储，将 Room、Presence 与广播转发到其他节点     |
+## 一次读取与一次编辑如何流转 [#request-flows]
 
-Endpoint 本身不执行 OT，也不直接保存协同数据。它向 Service 获取权威结果，再将结果映射回 Client 协议。创建文档这类产品操作应由应用 API 调用 Service 完成。
+### 打开文档（HTTP 读取）
 
-## Collaboration Service
+<Mermaid chart={"sequenceDiagram\n    participant C as 客户端\n    box rgba(128, 128, 128, 0.08) 服务端\n        participant T as Transport\n        participant E as Endpoint\n        participant S as Service\n        participant A as Adapter\n    end\n\n    C->>T: HTTP 请求加载 Unit\n    T->>E: 认证后的请求上下文\n    E->>S: getUnitLoadData()\n    S->>A: 读取最近 Snapshot 与后续 Changeset\n    A-->>S: 返回数据\n    S-->>E: 组装加载结果\n    E-->>C: 返回协议响应"} />
 
-`@univerjs-pro/collaboration-service` 是协同核心，不依赖网络，覆盖 Sheet、Doc、Slide、Board、Base 与 PDF：
+Transport Middleware 建立的 `userID` 与 `customData` 随当前 HTTP 请求透传至 Service Middleware 执行读取 ACL；通过 HTTP 加载文档无需先加入 WebSocket Room。
 
-- 读取 Unit 的恢复数据与 confirmed changeset。
-- 从 Unit Data 或 Snapshot 创建 Unit。
-- 提交 changeset 时执行 OT，并推进连续 revision[^collaboration-revision]。
-- 通过 `(unitID, sid, reqId)` 识别重复提交。
-- 软删除、恢复或永久删除 Unit。
-- 运行 Service Middleware，并在确认后发出 Event。
+### 提交编辑与实时同步
 
-Service 不包含 HTTP 与 WebSocket 层，也不涉及用户、角色、ACL、目录或文件管理。Endpoint 在 Service 之上实现浏览器协议；应用也可以直接在业务 API 或后台任务中调用其公开 API。
+<Mermaid chart={"sequenceDiagram\n    participant C1 as 客户端 A\n    box rgba(128, 128, 128, 0.08) 服务端\n        participant T as Transport\n        participant E as Endpoint\n        participant S as Service\n        participant A as Adapter\n    end\n    participant C2 as 其他在线客户端\n\n    C1->>T: 提交 Changeset（HTTP）\n    T->>E: 认证后的请求上下文\n    E->>S: submitChangeset()\n    Note over S: 执行 Service Middleware 与 OT\n    S->>A: 原子写入底层存储并推进 Revision\n    A-->>S: 返回新 Revision\n    S-->>E: 提交完成\n    E-->>C1: 推送 ACK（WS）\n    E-->>C2: Room 广播本次变更（WS）"} />
 
-### 核心 API
+写入 Database Adapter 后的 Revision 是文档的权威状态。ACK 与 Room 广播让在线客户端低延迟同步；客户端若漏收广播，可凭本地已知 Revision 拉取缺失的 Changeset 追平。
 
-| 能力         | Service API                                        |
-| ------------ | -------------------------------------------------- |
-| 加载 Unit    | `getUnitLoadData()`、`getUnitLoadDataWithBlocks()` |
-| 读取增量数据 | `getChangesets()`、`getSheetBlock()`               |
-| 创建 Unit    | `createUnitFromData()`、`createUnitFromSnapshot()` |
-| 提交修改     | `submitChangeset()`                                |
-| 删除与恢复   | `deleteUnits()`、`recoverUnits()`                  |
+## 组装与释放顺序 [#assembly-and-disposal]
 
-## Database Adapter
-
-Database Adapter 是 Service 与存储之间的合同，必须保证以下事项：
-
-- 初始 snapshot 及其依赖数据的原子创建；
-- revision compare-and-swap；
-- changeset 提交的幂等性；
-- 依赖全部就位后，snapshot 才对读取可见；
-- Unit 生命周期批次的全有或全无。
-
-应用通过 `IDatabaseAdapter` 接入存储。如何选择内置适配器或实现自定义适配器，见 [Database Adapter](/server/collaboration/database-adapters)。
-
-## 四个核心概念
-
-| 概念      | 含义                                                                       |
-| --------- | -------------------------------------------------------------------------- |
-| Unit      | 一份 Univer 内容，有唯一的 `unitID` 和类型，可以独立加载、独立协同          |
-| Snapshot  | Unit 在某个 revision 上持久化下来的内容，不是运行中的可变对象               |
-| Changeset | 一次提交中包含的 mutation 集合，带 base revision 和用于幂等的身份标识        |
-| Revision  | Unit 已确认状态的连续版本号，初始值为 `1`                                   |
-
-运行中的内容只能通过 Facade 或 Command 修改。修改 snapshot 对象不会更新 Client 或 Service 中的 live Unit。
-
-## 加载一个 Unit
-
-<Mermaid chart={"sequenceDiagram\n    participant Client\n    participant Transport\n    participant Endpoint\n    participant Service\n    participant Adapter\n\n    Client->>Transport: Load Unit over HTTP\n    Transport->>Endpoint: Authenticated request context\n    Endpoint->>Service: getUnitLoadData()\n    Service->>Adapter: Snapshot + changesets\n    Adapter-->>Service: Authoritative data\n    Service-->>Endpoint: Unit load data\n    Endpoint-->>Client: Protocol response"} />
-
-Transport Middleware 建立的 `userID/customData` 会随当前 HTTP 请求传入 Service Middleware。是否允许本次读取由应用策略决定。通过 HTTP 直接读取之前，客户端不需要先加入 Room。
-
-## 提交一次修改
-
-```text
-Facade / Command
-  → Mutation
-  → Client Changeset
-  → Endpoint submit
-  → Service Middleware
-  → OT + Revision CAS
-  → Adapter atomic commit
-  → confirmed Changeset
-  → ACK / Room broadcast
-```
-
-Database Adapter 中的 confirmed revision 是权威状态。ACK 与广播使在线客户端以较低的延迟保持同步。客户端如果漏掉消息，可以使用已知的 revision 拉取缺失的 confirmed changeset。
-
-## 最小服务端组装
+服务端按依赖关系**由内向外**组装（`Adapter → Service → Endpoint → Transport → HTTP Server`），完整可运行的前后端示例见[快速开始](/server/collaboration/quick-start)：
 
 ```ts
 import { createServer } from "node:http";
-
 import { MemoryDatabaseAdapter } from "@univerjs-pro/collaboration-database-memory";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 
-const database = new MemoryDatabaseAdapter();
-const service = new UniverCollabService({ dbAdapter: database });
+const dbAdapter = new MemoryDatabaseAdapter();
+const service = new UniverCollabService({ dbAdapter });
 const endpoint = new UniverCollabEndpoint(service);
 const transport = createNodeTransport();
 
-transport.use(async (context, next) => {
-  context.userID = "demo-user";
-  await next();
-});
+transport.use(authMiddleware); // 在入口建立可信 userID，见「身份与权限」
 transport.register(endpoint);
 
 const server = createServer();
@@ -147,71 +128,16 @@ transport.attach(server);
 server.listen(3010);
 ```
 
-此处写死的用户与 Memory Adapter 仅用于演示模块的组装方式。真实应用通过 Middleware 建立 Context，并根据自身数据需求选择 Adapter。
-
-### 通过应用 API 创建 Unit
-
-应用可以自行定义 HTTP 或 RPC 接口，在认证、参数校验与业务检查通过后，调用上文创建的 `service`：
-
-```text
-业务客户端
-  → POST /api/units
-  → 应用认证与参数校验
-  → service.createUnitFromData()
-  → Database Adapter
-```
-
-下面的 Express 示例假设认证 Middleware 已设置 `response.locals.user`，且 `request.body.data` 已按 Workbook Data 完成校验：
-
-```ts
-import { randomUUID } from "node:crypto";
-
-import { json } from "express";
-import { UniverType } from "@univerjs/protocol";
-
-app.post("/api/units", json({ limit: "1mb" }), async (request, response, next) => {
-  try {
-    const user = response.locals.user as { readonly userID: string };
-    const unitID = randomUUID();
-
-    const result = await service.createUnitFromData(
-      {
-        type: UniverType.UNIVER_SHEET,
-        data: {
-          ...request.body.data,
-          id: unitID,
-          rev: 1,
-        },
-      },
-      {
-        userID: user.userID,
-        customData: { traceID: randomUUID() },
-      },
-    );
-
-    response.status(result.status === "created" ? 201 : 200).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-```
-
-`POST /api/units` 是应用自己的路由，不属于 Collaboration Client 协议。调用 `createUnitFromData()` 时，Service 的 `createUnit` Middleware 仍会执行。产品记录、owner ACL、错误响应映射与失败补偿仍由应用负责。
-
-## 资源释放
-
-`transport.dispose()` 释放通过 `register()` 注册的 Endpoint。应用注入的 Service 与 Database Adapter 需要分别释放，顺序与组装时相反：
+停机时按**与组装相反的顺序**释放：`transport.dispose()` 会一并释放已注册的 Endpoint；随后依次释放 `service` 以及应用持有的底层存储与多节点连接（例如 Memory / SQLite 调用 `dbAdapter.dispose()`，PostgreSQL 关闭 `pool.end()`，多节点场景在释放 Transport 后关闭 Redis `pubSub` 与 Ticket 存储连接）：
 
 ```ts
 await transport.dispose();
 await service.dispose();
-await database.dispose();
+await dbAdapter.dispose(); // PostgreSQL 场景改为 await pool.end()
 ```
 
-如果应用提供了 pub/sub 适配器，还应在释放 Transport 之后释放该适配器及其连接。Endpoint 不会代为释放。
+接下来可跟随[快速开始](/server/collaboration/quick-start)在本地跑通完整链路，或阅读 [Middleware 与 Event](/server/collaboration/middleware-and-events) 了解如何在这些边界上接入认证、权限与业务观测。
 
-如需在上述模块边界上扩展行为，请继续阅读 [Middleware 与 Event](/server/collaboration/middleware-and-events)。
+[^operational-transformation]: *操作转换（OT）* 会调整基于不同文档版本并发产生的编辑操作，使多个用户的修改能够一致合并，而不是用最后到达的整份文档覆盖他人更改。
 
-[^operational-transformation]: *操作转换（OT）* 会调整基于不同文档修订号并发产生的操作，使它们能够一致地应用。它处理的是编辑操作，而不是用最后到达的快照覆盖整份文档。
-
-[^collaboration-revision]: 修订号（revision）标识 Unit 已确认编辑历史中的位置。变更集（changeset）包含一次提交中的操作，确认后会推进历史。修订号不是 SDK 包版本，也不是时间戳。
+[^collaboration-revision]: 修订号（revision）标识 Unit 编辑历史中的位置。变更集（changeset）包含一次提交中的操作，写入后会推进历史。修订号不是 SDK 包版本，也不是时间戳。

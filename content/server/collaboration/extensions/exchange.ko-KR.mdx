@@ -4,11 +4,13 @@ title: Office 가져오기 및 내보내기
 description: 협업 환경에서 Office / PDF 가져오기·내보내기의 비동기 아키텍처와 Middleware 경계를 이해하고 프런트엔드·백엔드를 연동합니다.
 ---
 
-Office 가져오기 및 내보내기 모듈은 [핵심 협업](/server/collaboration/quick-start)과 [파일 스토리지](/server/collaboration/extensions/file-storage)가 연동된 애플리케이션에 서버 측 형식 변환 기능을 제공합니다. 사용자가 Excel, Word, PowerPoint 또는 PDF 파일을 업로드하면 곧바로 협업 Unit을 생성할 수 있고, 다중 사용자 편집 후에는 서버에서 확정된 리비전을 기준으로 다시 해당 형식으로 내보낼 수 있습니다. Exchange 서버 패키지는 `@univerjs-pro/exchange-node`를 기반으로 구축되었으며 File 서버 패키지와 함께 **Apache-2.0** 라이선스로 오픈 소스 공개되어 있습니다(소스는 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 참고). 지원 제품 및 형식 매트릭스는 [가져오기 및 내보내기 개요](/server/import-export#supported-formats)를 참고하세요.
+Office 가져오기 및 내보내기 모듈은 [핵심 협업](/server/collaboration/quick-start)과 [파일 스토리지](/server/collaboration/extensions/file-storage)가 연동된 애플리케이션에 서버 측 형식 변환 기능을 제공합니다. 사용자가 Excel, Word, PowerPoint 또는 PDF 파일을 업로드하면 곧바로 협업 Unit을 생성할 수 있고, 다중 사용자 편집 후에는 서버에 저장된 버전을 기준으로 다시 해당 형식으로 내보낼 수 있습니다. Exchange 서버 패키지는 `@univerjs-pro/exchange-node`를 기반으로 구축되었으며 File 서버 패키지와 함께 **Apache-2.0** 라이선스로 오픈 소스 공개되어 있습니다(소스는 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 참고). 지원 제품 및 형식 매트릭스는 [가져오기 및 내보내기 개요](/server/import-export#supported-formats)를 참고하세요.
 
-<Callout title="실행 가능한 예제">
-  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 저장소 루트에서 `pnpm example:exchange`를 실행해 로컬에서 체험할 수 있습니다(소스는 [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) 및 [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts) 참고).  
-  원리를 이미 이해했다면 [연동 단계](#integration)나 [권한 Middleware 설정](#authorization)으로 바로 이동할 수 있습니다.
+<Callout title="빠른 경로">
+
+- **실행 가능한 예제**: [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)에서 `pnpm example:exchange`를 실행해 Office 파일의 비동기 가져오기 및 내보내기를 로컬에서 체험할 수 있습니다.
+- **연동 단계**: 원리를 이미 이해했다면 [연동 단계](#integration)로 바로 이동해 서버 조립, 권한 설정 및 브라우저 연동을 확인할 수 있습니다.
+
 </Callout>
 
 ## 아키텍처와 경계 [#architecture]
@@ -18,7 +20,7 @@ Exchange는 핵심 협업, 파일 스토리지와 동일한 서버 프로세스�
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"브라우저<br/>업로드 · 작업 · 다운로드\"]\n\n    subgraph Server[\"애플리케이션 서버 (동일 프로세스)\"]\n        direction LR\n        Transport[\"Node Transport<br/>인증 · 라우팅\"]\n\n        subgraph Endpoints[\"Endpoint 계층\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 계층\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>exchange-node 호출\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"협업 편집\"| CE\n        Transport -->|\"작업 생성 · 폴링\"| EE\n        Transport -->|\"파일 업로드 · 다운로드\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Unit 생성 / 읽기\"| CS\n        ES -.->|\"원본 · 결과물 읽기·쓰기\"| FS\n    end\n\n    subgraph Storage[\"영속성 계층\"]\n        CDB[(\"Core Adapter<br/>권위 문서 및 변경 집합\")]\n        FDB[(\"Metadata + Blob<br/>파일 메타데이터 및 본문\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
 1. **비동기 작업 모델과 인메모리 상태**: 가져오기 또는 내보내기 작업을 생성할 때 서버는 요청 단계에서 매개변수 검증, 출처 확인 및 Middleware를 완료한 뒤 즉시 `taskID`를 반환하고, 실제 형식 변환은 백그라운드에서 수행합니다(검증에 실패하면 작업이 생성되지 않습니다). 클라이언트는 폴링을 통해 진행 상태와 결과를 확인합니다. 기본 `UniverExchangeService`는 작업 상태를 단일 프로세스 메모리에 보관하므로(종료 상태 작업은 1시간 유지), 다중 복제본 독립 배포 시에는 동일 작업에 대한 라우팅 고정(sticky routing)을 유지하거나 오픈 소스 코드를 기반으로 공유 작업 저장소로 교체해야 합니다.
-2. **File 및 핵심 Service 의존, 내보내기는 확정 리비전 기준**: 가져오기 시 File Service에서 업로드된 원본 파일을 읽어 변환한 뒤 핵심 Service로 새 Unit을 생성합니다(문서 내장 이미지와 첨부 파일은 자동으로 분리되어 File Service에 저장됩니다). 내보내기 시에는 핵심 Service에서 확정된 리비전을 읽어 변환한 결과를 File Service에 기록하고 클라이언트가 서명 링크로 다운로드할 수 있게 합니다. 작업이 종료 상태에 도달하면 임시 입력 파일은 자동으로 정리됩니다.
+2. **File 및 핵심 Service 의존, 내보내기는 저장된 버전 기준**: 가져오기 시 File Service에서 업로드된 원본 파일을 읽어 변환한 뒤 핵심 Service로 새 Unit을 생성합니다(문서 내장 이미지와 첨부 파일은 자동으로 분리되어 File Service에 저장됩니다). 내보내기 시에는 핵심 Service에서 저장된 버전을 읽어 변환한 결과를 File Service에 기록하고 클라이언트가 서명 링크로 다운로드할 수 있게 합니다. 작업이 종료 상태에 도달하면 임시 입력 파일은 자동으로 정리됩니다.
 3. **일괄 라이선스 검증 및 고부하 분리**: 내보내기 상용 라이선스와 월간 할당량은 `@univerjs-pro/exchange-node`에서 일괄 검증합니다(HTTP 인터페이스는 이를 `@univerjs/protocol`의 `ErrorCode`로 매핑합니다). 형식 변환은 CPU 집약적 작업이므로 부하가 큰 환경에서는 가져오기·내보내기를 독립 노드로 분리할 수 있습니다([내보내기 라이선스 및 할당량](/server/import-export/license) 및 [배포 가이드](/server/deployment) 참고).
 
 ## 라우트와 Middleware [#middleware]
@@ -146,7 +148,7 @@ const exported = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat
 if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
 ```
 
-- **내보내기 전 동기화**: 내보내기는 서버에서 확정된 리비전을 읽으므로 실행 전에 반드시 `await univerAPI.getCollaboration().flush(unitId)`를 호출하세요. 동기화 상태 표시는 [동기화 상태와 재전송](/server/collaboration/browser-integration#sync-status)을 참고하세요.
+- **내보내기 전 동기화**: 내보내기는 서버에 저장된 버전을 읽으므로 실행 전에 반드시 `await univerAPI.getCollaboration().flush(unitId)`를 호출하세요. 동기화 상태 표시는 [동기화 상태와 재전송](/server/collaboration/browser-integration#sync-status)을 참고하세요.
 - **사용자 정의 라우트, 폴링 타임아웃 및 OLE 첨부 파일**: [브라우저 설정 및 OLE 첨부 파일](/server/import-export/browser)을 참고하세요. 문서에 이미지나 첨부 파일이 포함된 경우 [파일 스토리지 브라우저 연동](/server/collaboration/extensions/file-storage#web-file-storage)도 함께 완료해야 합니다.
 - **내보내기 할당량 및 오류 처리**: `IExchangeService.requestState$`를 구독하고 `ErrorCode`에 따라 라이선스 또는 할당량 오류를 처리하는 방법은 [내보내기 라이선스 및 할당량](/server/import-export/license#export-errors)을 참고하세요.
 - **기타 제품 및 전체 예제**: Docs, Slides, Boards, Bases, PDFs의 플러그인과 Facade 진입점은 [가져오기 및 내보내기 지원 형식](/server/import-export#supported-formats) 하단의 제품 가이드를, 전체 상호 작용 구현은 [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)를 참고하세요.

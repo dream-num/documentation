@@ -1,145 +1,126 @@
 ---
 icon: Blocks
 title: Límites y relaciones entre módulos
-description: Comprende las responsabilidades, flujos de datos y montaje de Collaboration Client, Transport, Endpoint, Service y Database Adapter.
+description: Comprende los conceptos clave de datos, la arquitectura en capas, el flujo de lectura y escritura, y el orden de ensamblaje y liberación.
 ---
 
-Univer La colaboración consiste en un cliente del navegador y un conjunto de módulos del lado del servidor. Cada módulo posee una clase de responsabilidad. Las aplicaciones componen los módulos a través de interfaces públicas, por lo que su código no depende de los internos de la implementación OT[^operational-transformation], el protocolo o la capa de persistencia.
+La cadena colaborativa de Univer abarca el plugin colaborativo del navegador y cuatro capas de módulos en el servidor. Esta página presenta primero los cuatro conceptos clave de datos y explica después por qué se dividen las capas del servidor, cómo circula una solicitud de lectura o escritura y en qué límites debe intervenir el código de negocio.
 
-## Diagrama completo
+## Cuatro conceptos clave [#core-concepts]
 
-<Mermaid chart={"flowchart LR\n    Browser[\"Navegador<br/>Web SDK + Collaboration Client\"]\n    Transport[\"Node Transport<br/>HTTP · WebSocket\"]\n    Endpoint[\"Collaboration Endpoint<br/>Protocolo · Session · Room\"]\n    Service[\"Collaboration Service<br/>Unit · OT · Revisión\"]\n    Adapter[\"Database Adapter<br/>Atomicidad · CAS · Idempotencia\"]\n    Store[(Datos colaborativos)]\n\n    Browser --> Transport --> Endpoint --> Service --> Adapter --> Store"} />
+Cada documento colaborativo es una **Unit**; el cliente empaqueta sus ediciones locales en un **Changeset** y lo envía al servidor, que al confirmarlo incrementa secuencialmente en 1 la **Revision** del documento; un **Snapshot** es una instantánea periódica del documento en una Revision concreta que acelera su apertura.
 
-## Collaboration Client
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart TB\n    subgraph Unit[\"Unit (un documento colaborativo)\"]\n        direction TB\n\n        subgraph Write[\"Evolución de versiones: cada Changeset incrementa Revision en 1\"]\n            direction LR\n            V1[\"rev 1<br/>Snapshot inicial\"] -->|\"Changeset\"| V2[\"rev 2\"]\n            V2 -->|\"...\"| VN[\"rev N<br/>Snapshot periódico\"]\n            VN -->|\"Changeset\"| VN1[\"rev N+1\"]\n            VN1 -->|\"Changeset\"| VN2[\"rev N+2\"]\n        end\n\n        subgraph Read[\"Abrir documento: reproducir Changesets desde el último Snapshot\"]\n            direction LR\n            S[\"Cargar Snapshot<br/>rev N\"] -->|\"Reproducir Changesets\"| Tail[\"Aplicar rev N+1, N+2\"]\n            Tail --> Latest[\"Obtener último documento<br/>rev N+2\"]\n        end\n\n        Write ~~~ Read\n    end"} />
 
-El navegador Collaboration Client corre junto al Web SDK y maneja el lado cliente de la colaboración:
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-- Pide instantáneas de la unidad y cualquier cambio confirmado que no está.
-- Utiliza un boleto de sesión de una sola vez para abrir una conexión WebSocket.
-- Se une a Unit Rooms e intercambia Presence con otros miembros.
-- Presenta mutaciones locales al servidor como cambiaformas.
-- Recibe ACKs y transmisiones, y después de una reconexión, sembra los cambios que perdió.
-
-El Cliente no determina si un usuario es confiable, y no es la fuente de datos autorizada. Esa decisión pertenece al servidor, que impone la identidad y la autorización en el correspondiente Middleware.
-
-## Node Transport
-
-`@univerjs-pro/collaboration-transport-node` es el punto de entrada Node.js para el tráfico HTTP y WebSocket. Recibe solicitudes y actualizaciones WebSockets desde el servidor HTTP host, ejecuta la entrada Middleware registrado por la aplicación, y rutas de tráfico a Endpoints.
-
-El transporte no comprende los modelos OT, Unit data o ACL. Assembly utiliza tres métodos:
-
-```ts
-transport.use(httpMiddleware);
-transport.useUpgrade(upgradeMiddleware);
-transport.register(endpoint);
-```
-
-- `use()` maneja solicitudes HTTP ordinarias y puede establecer `userID`, `customData` , registros , o trazas .
-- `useUpgrade()` maneja el apretón de manos WebSocket y puede rechazar la conexión antes de que se establezca.
-- `register()` registra un protocolo Endpoint, cuyo ciclo de vida el Transporte entonces maneja.
-
-## Collaboration Endpoint
-
-`@univerjs-pro/collaboration-endpoint` implementa el protocolo utilizado por el Cliente de Colaboración Univer y posee las siguientes capacidades:
-
-| Función | Responsabilidad de Endpoint |
+| Concepto | Significado |
 | --- | --- |
-| Carga de contenido | Devuelve instantáneas y bloques de la unidad, junto con cualquier cambio confirmado que el cliente carece |
-| Envío de cambios | Recibe cambios, devuelve ACK y difunde cambios confirmados a la Room |
-| Conexión Session | Temas de sesión de una sola vez Tickets, luego establece y mantiene WebSocket Sessions |
-| Colaboración Room | Gestiona JOIN, LEAVE, estado de miembros y Presence |
-| Ciclo de vida Unit | Asocia solicitudes de eliminación y recuperación con llamadas Service |
-| Varios nodos | Relays Rooms, Presence y transmisiones a través de nodos a través de un adaptador opcional de pub/sub y una tienda de entradas compartida |
+| `Unit` | Un documento de Univer que se puede cargar y editar colaborativamente de forma independiente (Sheet, Doc, Slide, Board, Base o PDF), con un `unitID` único y un tipo |
+| `Revision` | Número de versión consecutivo del historial de ediciones de una Unit; empieza en `1` al crearse y aumenta en 1 con cada envío confirmado[^collaboration-revision] |
+| `Changeset` | Conjunto de operaciones de un envío de edición, con su revisión base y los identificadores de idempotencia (`sid`, `reqId`) |
+| `Snapshot` | Contenido persistido de una Unit en una Revision concreta; al abrir el documento se reproduce la secuencia de Changesets posteriores al Snapshot más reciente |
 
-El Endpoint no realiza OT y no almacena datos de colaboración en sí mismo. Obtiene el resultado autorizado del Servicio y los mapas que dan lugar al protocolo del Cliente. Operaciones de productos como la creación de un documento pertenecen a una API de aplicación que llama al Servicio.
+</div>
 
-## Collaboration Service
+Los documentos en ejecución se modifican mediante Command o Facade del editor para generar Changesets; los Snapshots persistidos solo sirven para carga y recuperación, por lo que mutar directamente un objeto Snapshot no se sincronizará con los clientes en línea.
 
-`@univerjs-pro/collaboration-service` es el núcleo de colaboración y no depende de la red. Cubre la hoja, Doc, Slide, Board, Base y PDF:
+## Diseño en capas y límites de responsabilidad [#layered-architecture]
 
-- Lee datos de recuperación de la unidad y cambios confirmados.
-- Crea Unidades de Datos de Unidad o instantáneas.
-- Presentar un cambio de funcionamiento OT y adelanta la revisión continua[^collaboration-revision].
-- Identifica las presentaciones duplicadas a través de `(unitID, sid, reqId)`.
-- Suave-deletes, recupera o elimina permanentemente Unidades.
-- Funciona Service Middleware y emite Eventos después de la confirmación.
+El tráfico colaborativo del navegador atraviesa el servidor en orden `Transport → Endpoint → Service → Adapter`; al mismo tiempo, las API de negocio o tareas en segundo plano de tu aplicación pueden invocar directamente a `Service`:
 
-El Servicio no tiene capa HTTP o WebSocket, y no sabe sobre usuarios, roles, ACLs, jerarquía o gestión de archivos. El Endpoint construye el protocolo del navegador en la parte superior del Servicio. Las aplicaciones también pueden llamar la API pública del Servicio directamente desde APIs de negocios o tareas de fondo.
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navegador<br/>Univer Web SDK (plugin colaborativo)\"]\n\n    subgraph Server[\"Servidor\"]\n        direction LR\n        BizAPI[\"API de negocio / Tareas<br/>Auth · Crear documento\"]\n        Transport[\"Node Transport<br/>Entrada HTTP / WS\"]\n        Endpoint[\"Collaboration Endpoint<br/>Protocolo · Session · Room\"]\n        Service[\"Collaboration Service<br/>Unit · OT · Revision\"]\n        Adapter[\"Database Adapter<br/>IDatabaseAdapter\"]\n\n        Transport --> Endpoint --> Service --> Adapter\n        BizAPI -->|\"Llamada directa\"| Service\n    end\n\n    DB[(\"Base de datos / Almacenamiento\")]\n\n    Browser <-->|\"Solicitudes de negocio\"| BizAPI\n    Browser <-->|\"Colaboración (HTTP / WS)\"| Transport\n    Adapter --> DB"} />
 
-### API principales
+El servidor se divide en cuatro capas, cada una enfocada en una única responsabilidad:
 
-| Función | API de Service |
+1. **`Service` independiente de la red**: gestiona el ciclo de vida de la Unit, OT[^operational-transformation] y la secuencia continua de Revisions; da soporte al protocolo del navegador y puede invocarse directamente desde API de negocio y tareas en segundo plano.
+2. **`Endpoint` dedicado al protocolo de navegador y salas en línea**: expone `Service` mediante el protocolo HTTP/WebSocket acordado con el cliente de Univer y gestiona Session, Room, cursores colaborativos (Presence) y difusión multinodo; módulos de extensión como historial o comentarios también se integran como Endpoints independientes.
+3. **`Transport` como punto único de montaje en el servidor anfitrión**: monta los Endpoints del núcleo y de las extensiones en el mismo servidor HTTP de Node.js, y establece en la capa más externa la identidad de confianza y el enrutamiento de solicitudes.
+4. **`Adapter` para desacoplar la persistencia**: se conecta a implementaciones oficiales de código abierto o a la base de datos propia de la aplicación mediante el contrato abierto `IDatabaseAdapter`.
+
+### Collaboration Client
+
+Collaboration Client es el plugin colaborativo de navegador del Univer Web SDK. Se encarga de descargar el Snapshot de la Unit y los Changesets faltantes, abrir la conexión WebSocket con un Session Ticket de un solo uso y unirse a la Room, enviar ediciones locales, recibir ACK y difusiones, y recuperar cambios perdidos por Revision tras una reconexión. La validación de identidad y permisos se ejecuta siempre en el Middleware del servidor.
+
+### Node Transport
+
+`@univerjs-pro/collaboration-transport-node` se acopla al servidor HTTP anfitrión y realiza el montaje y la interceptación unificada mediante tres métodos de entrada:
+
+- `transport.use(httpMiddleware)`: intercepta solicitudes HTTP para establecer `userID`, `customData`, logs y trazabilidad.
+- `transport.useUpgrade(upgradeMiddleware)`: intercepta el handshake de WebSocket y puede rechazar solicitudes no autorizadas antes de establecer la conexión.
+- `transport.register(endpoint)`: registra Endpoints del núcleo o de módulos de extensión y asume su liberación al apagar el servidor.
+
+### Collaboration Endpoint
+
+`@univerjs-pro/collaboration-endpoint` implementa el protocolo de Univer Collaboration Client, atendiendo al navegador hacia arriba y delegando en `Service` hacia abajo para obtener el resultado autoritativo:
+
+- **Carga y envío**: devuelve Snapshots, bloques de datos de Sheet y Changesets faltantes; recibe envíos, devuelve ACK y difunde el cambio a la Room.
+- **Sesiones en tiempo real y multinodo**: emite Session Tickets de un solo uso y mantiene WebSocket Session / Room / Presence; en despliegues multinodo sincroniza entre nodos mediante un pub/sub opcional y un almacén compartido de Tickets.
+- **Rutas de eliminación y recuperación**: traduce las solicitudes de protocolo de eliminación y recuperación en llamadas a Service; operaciones de negocio como crear documentos se realizan invocando Service directamente desde la API de la aplicación.
+
+### Collaboration Service
+
+`@univerjs-pro/collaboration-service` es el núcleo colaborativo para Sheet, Doc, Slide, Board, Base y PDF. Ejecuta OT, avanza las Revisions, detecta envíos duplicados mediante `(unitID, sid, reqId)` y ejecuta los Service Middleware y los Events posteriores a la confirmación:
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Capacidad | API habituales de Service |
 | --- | --- |
 | Cargar Unit | `getUnitLoadData()`, `getUnitLoadDataWithBlocks()` |
 | Leer datos incrementales | `getChangesets()`, `getSheetBlock()` |
 | Crear Unit | `createUnitFromData()`, `createUnitFromSnapshot()` |
-| Enviar cambios | `submitChangeset()` |
+| Enviar ediciones | `submitChangeset()` |
 | Eliminar y recuperar | `deleteUnits()`, `recoverUnits()` |
 
-## Database Adapter
+</div>
 
-Es el contrato entre Service y almacenamiento. Debe garantizar:
+La aplicación puede invocar `Service` directamente desde sus propios endpoints de negocio (por ejemplo, `POST /api/units`) tras autenticar y validar parámetros:
 
-- creación atómica de instantánea inicial y dependencias;
-- comparación e intercambio de revisión;
-- idempotent changeset submission;
-- la visibilidad instantánea sólo después de que todas sus dependencias existan;
-- lotes del ciclo de vida Unit de todo o nada.
-
-La aplicación conecta el almacenamiento mediante `IDatabaseAdapter`. Para elegir un adaptador integrado o implementar uno propio, consulta la guía de [adaptadores de base de datos](/server/collaboration/database-adapters).
-
-## Cuatro conceptos principales
-
-| Concepto | Significado |
-| --- | --- |
-| Unit | Contenido Univer de carga independiente y colaborativo, con un `unitID` único y un tipo |
-| Snapshot | El contenido de la unidad persiste en una revisión, no en el objeto mutable en vivo |
-| Changeset | Un lote de mutaciones presentadas conjuntamente, con una revisión de base y una identidad para la idempotencia |
-| Revision | El número de versión continua del estado de unidad confirmado, comenzando en `1` |
-
-Todos los cambios en el contenido de ejecución pasan por Facade APIs o Comandos. Mutar un objeto de instantáneas no actualiza la Unidad en vivo en el Cliente o el Servicio.
-
-## Cargar una Unit
-
-<Mermaid chart={"sequenceDiagram\n    participant Client\n    participant Transport\n    participant Endpoint\n    participant Service\n    participant Adapter\n\n    Client->>Transport: Cargar Unit por HTTP\n    Transport->>Endpoint: Context de solicitud autenticado\n    Endpoint->>Service: getUnitLoadData()\n    Service->>Adapter: Instantánea + cambios\n    Adapter-->>Service: Datos autoritativos\n    Service-->>Endpoint: Datos de carga Unit\n    Endpoint-->>Client: Respuesta del protocolo"} />
-
-El `userID/customData` establecido por Transport Middleware viaja con la actual solicitud HTTP en Service Middleware. La aplicación decide si se permite una lectura. Un cliente no necesita unirse a una habitación antes de leer sobre HTTP simple.
-
-## Enviar una edición
-
-```text
-Facade / Command
-  → Mutation
-  → Changeset del Client
-  → envío a Endpoint
-  → Middleware de Service
-  → OT + CAS de revisión
-  → commit atómico de Adapter
-  → Changeset confirmado
-  → ACK / difusión a Room
+```ts
+// Llamar directamente a Service también dispara el Service Middleware correspondiente (por ejemplo, createUnit)
+const result = await service.createUnitFromData(
+  { type: UniverType.UNIVER_SHEET, data: { ...initialWorkbookData, id: unitID, rev: 1 } },
+  { userID: currentUser.id, customData: { traceID } },
+);
 ```
 
-La revisión confirmada en el Adaptador de Bases de Datos es el estado autoritativo. ACKs y transmisiones mantienen a los clientes en línea sincronizados con baja latencia. Un cliente que pierde un mensaje puede buscar los cambios confirmados que falta utilizando la revisión que ya sabe.
+Los registros de directorio, la ACL inicial, el mapeo de respuestas HTTP y la compensación de fallos quedan bajo responsabilidad de la API de la aplicación.
 
-## Montaje mínimo del servidor
+### Database Adapter
+
+`IDatabaseAdapter` define el contrato de atomicidad, CAS de Revision e idempotencia de envíos entre Service y el almacenamiento subyacente. Consulta la selección de implementaciones oficiales de código abierto bajo Apache-2.0 y la integración personalizada en [Adaptadores de base de datos](/server/collaboration/database-adapters).
+
+## Flujo de una lectura y una edición [#request-flows]
+
+### Abrir un documento (lectura HTTP)
+
+<Mermaid chart={"sequenceDiagram\n    participant C as Cliente\n    box rgba(128, 128, 128, 0.08) Servidor\n        participant T as Transport\n        participant E as Endpoint\n        participant S as Service\n        participant A as Adapter\n    end\n\n    C->>T: Solicitud HTTP para cargar Unit\n    T->>E: Contexto de solicitud autenticado\n    E->>S: getUnitLoadData()\n    S->>A: Leer último Snapshot y Changesets posteriores\n    A-->>S: Devolver datos\n    S-->>E: Ensamblar datos de carga\n    E-->>C: Devolver respuesta de protocolo"} />
+
+El `userID` y `customData` establecidos por Transport Middleware viajan con la solicitud HTTP hasta el Service Middleware para comprobar la ACL de lectura; cargar un documento por HTTP no requiere haberse unido antes a una WebSocket Room.
+
+### Enviar ediciones y sincronización en tiempo real
+
+<Mermaid chart={"sequenceDiagram\n    participant C1 as Cliente A\n    box rgba(128, 128, 128, 0.08) Servidor\n        participant T as Transport\n        participant E as Endpoint\n        participant S as Service\n        participant A as Adapter\n    end\n    participant C2 as Otros clientes en línea\n\n    C1->>T: Enviar Changeset (HTTP)\n    T->>E: Contexto de solicitud autenticado\n    E->>S: submitChangeset()\n    Note over S: Ejecutar Service Middleware y OT\n    S->>A: Escritura atómica y avance de Revision\n    A-->>S: Devolver nueva Revision\n    S-->>E: Envío confirmado\n    E-->>C1: Enviar ACK (WS)\n    E-->>C2: Difusión a la Room (WS)"} />
+
+La Revision confirmada en Database Adapter constituye el estado autoritativo del documento. Los ACK y las difusiones en Room mantienen a los clientes en línea sincronizados con baja latencia; si un cliente pierde alguna difusión, puede solicitar los Changesets faltantes a partir de su Revision local para ponerse al día.
+
+## Orden de ensamblaje y liberación [#assembly-and-disposal]
+
+El servidor se ensambla **de dentro hacia fuera** según las dependencias (`Adapter → Service → Endpoint → Transport → HTTP Server`); consulta un ejemplo completo y ejecutable de cliente y servidor en [Inicio rápido](/server/collaboration/quick-start):
 
 ```ts
 import { createServer } from "node:http";
-
 import { MemoryDatabaseAdapter } from "@univerjs-pro/collaboration-database-memory";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 
-const database = new MemoryDatabaseAdapter();
-const service = new UniverCollabService({ dbAdapter: database });
+const dbAdapter = new MemoryDatabaseAdapter();
+const service = new UniverCollabService({ dbAdapter });
 const endpoint = new UniverCollabEndpoint(service);
 const transport = createNodeTransport();
 
-transport.use(async (context, next) => {
-  context.userID = "demo-user";
-  await next();
-});
+transport.use(authMiddleware); // Establece un userID de confianza en la entrada; consulta «Identidad y autorización»
 transport.register(endpoint);
 
 const server = createServer();
@@ -147,71 +128,16 @@ transport.attach(server);
 server.listen(3010);
 ```
 
-El usuario codificado y el adaptador de memoria sólo muestran montaje de módulos. Aplicaciones reales establecen Contexto a través de Middleware y selecciona un adaptador que se ajuste a sus requisitos de datos.
-
-### Crear una Unit con una API de aplicación
-
-Las aplicaciones pueden definir sus propios puntos finales HTTP o RPC y llamar al `service` creado anteriormente después de la autenticación, validación de entrada y cheques de negocio pasan:
-
-```text
-Cliente de negocio
-  → POST /api/units
-  → autenticación y validación de la aplicación
-  → service.createUnitFromData()
-  → Database Adapter
-```
-
-El ejemplo Express a continuación supone que la autenticación Middleware ha establecido `response.locals.user` y que `request.body.data` ya ha sido validada como Datos del Cuaderno de Trabajo:
-
-```ts
-import { randomUUID } from "node:crypto";
-
-import { json } from "express";
-import { UniverType } from "@univerjs/protocol";
-
-app.post("/api/units", json({ limit: "1mb" }), async (request, response, next) => {
-  try {
-    const user = response.locals.user as { readonly userID: string };
-    const unitID = randomUUID();
-
-    const result = await service.createUnitFromData(
-      {
-        type: UniverType.UNIVER_SHEET,
-        data: {
-          ...request.body.data,
-          id: unitID,
-          rev: 1,
-        },
-      },
-      {
-        userID: user.userID,
-        customData: { traceID: randomUUID() },
-      },
-    );
-
-    response.status(result.status === "created" ? 201 : 200).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-```
-
-`POST /api/units` es una ruta de aplicación y no forma parte del protocolo del cliente de colaboración. Llamando a `createUnitFromData()` sigue ejecutando el `createUnit` Middleware del Servicio. Registros de productos, ACLs propietario, asignación de responsabilidad de errores y compensación de fallos siguen siendo la responsabilidad de la aplicación.
-
-## Liberar recursos
-
-`transport.dispose()` dispone los puntos finales registrados con `register()`. El Servicio y el Adaptador de bases de datos que la aplicación inyectada debe ser eliminado por separado, en el reverso de la orden de montaje:
+Al apagar, libera los recursos en **orden inverso al ensamblaje**: `transport.dispose()` libera también los Endpoints registrados; a continuación libera `service` y los recursos de almacenamiento y conexiones multinodo propiedad de la aplicación (por ejemplo, `dbAdapter.dispose()` en Memory / SQLite, `pool.end()` en PostgreSQL, y en despliegues multinodo cierra las conexiones Redis de `pubSub` y del almacén de Tickets tras liberar Transport):
 
 ```ts
 await transport.dispose();
 await service.dispose();
-await database.dispose();
+await dbAdapter.dispose(); // En PostgreSQL, sustituir por await pool.end()
 ```
 
-Si la aplicación suministra un adaptador de pub/sub, también debe disponer de ese adaptador y sus conexiones después del Transporte. El Endpoint no los dispone.
+A continuación puedes seguir el [Inicio rápido](/server/collaboration/quick-start) para ejecutar el flujo completo en local, o leer [Middleware y Events](/server/collaboration/middleware-and-events) para conectar autenticación, permisos y observabilidad en estos límites.
 
-Para ampliar el comportamiento en estos límites de módulos, continúe con [Medios y Eventos](/server/collaboration/middleware-and-events).
+[^operational-transformation]: La *transformación operacional (OT)* ajusta operaciones de edición concurrentes generadas sobre distintas revisiones del documento para fusionar los cambios de varios usuarios de forma coherente, en lugar de sobrescribir el documento completo con la última versión recibida.
 
-[^operational-transformation]: La transformación operacional (OT) ajusta operaciones concurrentes creadas sobre distintas revisiones para aplicarlas de forma coherente. Trabaja con las ediciones, sin sustituir todo el documento por la última instantánea recibida.
-
-[^collaboration-revision]: Una revisión identifica una posición en el historial confirmado de una Unit. Un changeset contiene las operaciones de un envío; su confirmación hace avanzar el historial. No es una versión del SDK ni una marca de tiempo.
+[^collaboration-revision]: Una revisión (revision) identifica una posición en el historial de ediciones de una Unit. Un changeset contiene las operaciones de un envío y, al guardarse, hace avanzar el historial. No es una versión de paquete del SDK ni una marca de tiempo.
