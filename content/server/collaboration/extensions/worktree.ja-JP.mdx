@@ -23,7 +23,7 @@ Worktree[^document-worktree] は、[共同編集コア](/server/collaboration/qu
 
 - **ドラフト作業（`draft`）**：Agent の変更はドラフト自身のバージョンだけを進め、オンラインのトランクには影響しません。人間も同時にドラフトを開いて閲覧・共同編集でき、編集途中で `discardWorktree()` を呼んでドラフトを破棄することもできます。
 - **凍結レビュー（`ready`）**：Agent はセルフチェック完了後に `markReady()` を呼び出し、各 Unit の現在のドラフトバージョンを凍結して読み取り専用状態へ切り替えます。以降の書き込みは拒否されるため、人間は安定した結果をレビューできます。修正が必要な場合は、先に `reopenWorktree()` を呼び出して `draft` に戻します。
-- **レビュー判断と終端状態**：人間がマージを承認（`mergeWorktree()`）すると、システムは `merging` 状態に入って Unit ごとにトランクへマージし、すべて完了すると終端状態 `merged` に移行します（競合または失敗が発生した場合は `ready` に戻ります。詳細は下記参照）。`merged` または `discarded` になるとドラフトチャネルは閉じられるため、画面はトランク表示へ切り替える必要があります。
+- **レビュー判断と終端状態**：人間がマージを承認（`mergeWorktree()`）すると、システムは `merging` 状態に入って Unit ごとにトランクへマージし、すべて完了すると終端状態 `merged` に移行します（競合または失敗が発生した場合は `ready` に戻ります。詳細は下記参照）。`merged` または `discarded` の終端状態に入るとドラフトへの書き込みは受け付けられなくなるため、画面をトランク表示へ切り替えてください。
 
 ### トランクとドラフトの関係
 
@@ -62,7 +62,7 @@ Worktree は共同編集コアと同一のサーバープロセス上で動作�
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー / Agent<br/>トランク · ドラフトレビュー\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"トランク共同編集\"| CE\n        Transport -->|\"ドラフト共同編集 · 管理\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"ベースライン読取 · OT マージ\"| CS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>トランク文書と変更セット\")]\n        WDB[(\"Worktree Adapter<br/>ドラフト変更セットと状態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
 
-1. **隔離された永続化、共有されるセッションチケットとライセンス枠**：Worktree は `(worktreeID, unitID)` ごとにドラフトのスナップショット、変更セット、状態を独立して保存します。Worktree Endpoint はトランクの Collaboration Endpoint と同一の `ticketStore` を共有する必要があります（複数ノード構成では `pubSub` も共有）。また、ドラフト共同編集とトランクは同一ライセンスの編集接続枠を共有します。
+1. **隔離された永続化、共有されるセッションチケットとライセンス枠**：Worktree は `(worktreeID, unitID)` ごとにドラフトの変更セット、状態、およびドラフト内で新規作成したドキュメントの初期スナップショットを独立して保存します（トランクから取り込んだ Unit については定期的なドラフトスナップショットを別途保存しません）。Worktree Endpoint はトランクの Collaboration Endpoint と同一の `ticketStore` を共有する必要があります（複数ノード構成では `pubSub` も共有）。また、ドラフト共同編集とトランクは同一ライセンスの編集接続枠を共有します。
 2. **マージ時もトランクの権限境界を通過**：`mergeWorktree()` がトランクへ書き込む際はコアの `UniverCollabService` の送信フローを再利用するため、コア Service の Middleware がそのまま実行されます（既存トランク Unit は `submitChangeset` / `commitChangeset`、ドラフト新規作成 Unit は `createUnit` を通過）。
 3. **AI Agent 側との連携**：AI Agent が Headless Runtime を通じてドラフト内で編集、構造チェック、視覚チェックを実行する手順については、[Worktree：AI Agent の編集と人によるレビュー](/ai/worktree) を参照してください。
 
@@ -198,7 +198,7 @@ await worktreeClient.createWorktree({
   units: [unitID],
 });
 
-// 2. ドラフト共同編集用 URL を生成し、共同編集コアの 4 つの既定 URL を上書き
+// 2. ドラフト共同編集用設定を生成し、共同編集コアの 4 つの既定 URL を上書き（既存のカスタム override がある場合は options.override で渡す）
 const draftConfig = createWorktreeCollaborationConfig({
   origin: location.origin,
   worktreeID,
@@ -223,7 +223,7 @@ const result = await worktreeClient.mergeWorktree(worktreeID);
 // result.units 内の各 Unit の mergeResult に応じてマージ結果や競合通知を表示
 ```
 
-- **トランクビューとドラフトビューの切り替え**：トランク閲覧時は共同編集コアの URL を渡し、ドラフトレビューへ入る際は `draftConfig` を展開します（`snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl`、`wsSessionTicketUrl` を上書き）。Worktree が `merged` または `discarded` になるとドラフトチャネルは閉じられるため、画面をトランクビューへ切り替えてください。
+- **トランクビューとドラフトビューの切り替え**：トランク閲覧時は共同編集コアの URL を渡し、ドラフトレビューへ入る際は `draftConfig` を展開します（`snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl`、`wsSessionTicketUrl` および `override` を上書きします。アプリケーションに既存のカスタム `override` がある場合は `createWorktreeCollaborationConfig({ ..., override })` で渡してください）。Worktree が `merged` または `discarded` の終端状態に入るとドラフトへの書き込みは受け付けられなくなるため、画面をトランクビューへ切り替えてください。
 - **静的マージプレビューとリアルタイム状態プッシュ（任意）**：
   - `evaluation.status === "preview"` の場合、`evaluation.preview` を `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` に渡し、`UniverCollaborationClientPlugin` へ渡すことでマージ後の読み取り専用静的スナップショットをレンダリングできます（WebSocket 接続や追加のスナップショットリクエストは発生しません）。
   - Agent や他のレビュー担当者による状態変化に追従したい場合は、`WorktreeEventClient` で `/events` プッシュを購読し、`onChange(worktree => ...)` コールバック内で状態や操作ボタンを同期更新できます（完全な API は `@univerjs-pro/collaboration-worktree-client` の npm パッケージ README を参照してください）。
