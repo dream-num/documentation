@@ -1,51 +1,51 @@
 ---
 icon: ArrowRightLeft
-title: ファイルのインポートとエクスポートの概要
-description: 共同編集の有無にかかわらず、Univer アプリケーションにファイルの入出力を追加します。
+title: 概要とアーキテクチャ
+description: Univer のファイルインポート・エクスポートの 3 層アーキテクチャ、オープンソースの HTTP サービスパッケージ、および基盤となる Node.js 変換関数を理解し、ユースケースに応じて導入パスを選択します。
 ---
 
-エディタは、直接Excelファイルを開くことができません。 サーバは、最初にファイルをUniverドキュメントデータに変換し、エクスポート上で、編集されたデータをExcelファイルに変換します。 どちらの指示も、サーバー側`@univerjs-pro/exchange-node`モジュールを使用します。 ブラウザはファイルをアップロードし、ドキュメントを開き、結果をダウンロードします。
+ブラウザーエディターでは Excel、Word、PowerPoint のファイルを直接開くことはできません。ファイルはサーバー側で Univer ドキュメントデータに変換し、エクスポート時にはサーバー側で目的の形式へ変換し直す必要があります。
 
-<Mermaid chart={'flowchart LR; A["Excel ファイル"] -->|サーバーで取り込み| B["Univer ドキュメント<br/>ブラウザーで編集"]; B -->|サーバーで出力| C["Excel ファイル"];'} />
+## コアアーキテクチャ [#architecture]
 
-## 共同編集を使わない場合
+<Mermaid chart={"flowchart LR\n    Browser[\"<b>ブラウザープラグイン</b><br/>exchange-client\"]\n    Http[\"<b>HTTP サービス層 · OSS</b><br/>file / exchange service\"]\n    Core[\"<b>Node.js 変換ライブラリ</b><br/>@univerjs-pro/exchange-node\"]\n    Storage[(\"ファイル・共同編集ストレージ\")]\n    Browser -->|\"アップロード · タスク · ダウンロード\"| Http\n    Http -->|\"形式変換\"| Core\n    Http <--> Storage\n    classDef default rx:8,ry:8,stroke-width:1px"} />
 
-典型的なシナリオでは、ユーザーはExcelファイルをアップロードし、ページ上で編集し、結果をExcelファイルとしてダウンロードします。
+- **Node.js 変換ライブラリ（`@univerjs-pro/exchange-node`）**：ファイルと Univer データの相互変換を実行します。HTTP フレームワークやストレージには依存しません。
+- **HTTP サービス層（Apache-2.0 オープンソース）**：変換ライブラリの上にアップロード、ストレージ、非同期タスク、共同編集の読み書きをカプセル化しています（`collaboration-file-*`、`collaboration-exchange-*`、ソースコードは [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）。そのまま組み込むことも、参考にして独自実装することもできます。
+- **ブラウザープラグイン**：`@univerjs-pro/exchange-client` と各製品プラグインがこの HTTP プロトコルに接続し、Facade 経由でインポート・エクスポートを実行します。
 
-1. ブラウザはファイルをアップロードします。サーバーはファイルをUniverドキュメントデータに変換し、データを返します。
-2. ブラウザは、そのデータからスプレッドシートを開き、編集の準備が整いました。
-3. エクスポートでは、ブラウザは編集したデータをサーバーに送信し、サーバーはダウンロード用にExcelファイルを生成します。
+## ユースケース別の導入パス [#choose-path]
 
-このパスにはコラボレーションサービスはありません。ブラウザ API の *snapshot* は、ここで使用されているドキュメントデータです。スナップショットのインポートやエクスポートは、サーバー側の変換が必要です。ユーザーが自分の仕事を保存し、後で返すようにするには、アプリケーションは、そのデータを格納する必要があります。
+| ユースケース | 推奨する導入方式 | 開始ページ |
+| --- | --- | --- |
+| **複数ユーザーでの共同編集アプリ** | オープンソースの File + Exchange サービスパッケージを組み込み、フロントエンドに Exchange プラグインを接続 | [共同編集アプリへの統合](/server/import-export/collaboration) |
+| **非共同編集の Web アプリまたは独自バックエンド** | `@univerjs-pro/exchange-node` の変換関数を直接呼び出すか、オープンソースのサービスパッケージを参考に独自の HTTP API を実装 | [Node.js 変換ライブラリ](/server/import-export/node) |
+| **Headless Node.js（バッチ処理 / CLI）** | HTTP 層を省略し、Node.js プロセスから `importFile()` と `exportToFile()` を直接呼び出す | [Node.js 変換ライブラリ](/server/import-export/node)（CLI との組み合わせは[Office ファイルのインポートとエクスポート](/ai/file-exchange)を参照） |
 
-[オフィスファイルのインポートとエクスポート](/server/import-export/node)にコンバージョンモジュールをインストールして使用しています。このページは、アプリケーションがNode.jsでファイル処理のみを必要とする場合の開始点です。
+## 対応製品とファイル形式 [#supported-formats]
 
-## 共同編集を使う場合
+下表は `@univerjs-pro/exchange-node` が現在サポートする変換形式です（オープンソースの Exchange サービス層も内部でこのパッケージを呼び出しています）。
 
-このシナリオでは、ユーザーはExcelファイルをインポートし、文書を同僚と共有し、それらを編集し、後でそれをエクスポートします。
+<div className="[&_code]:whitespace-nowrap">
 
-1. サーバーがファイルを変換し、結果を共同編集ドキュメントとして保存します。
-2. サーバはドキュメント ID を返します。ブラウザは、その ID によってドキュメントを開き、他のユーザーは同じ ID でドキュメントに参加します。
-3. エクスポートでは、サーバーはドキュメントの最新のコンテンツを読み込み、ダウンロード用のExcelファイルを生成します。
+| 製品 | インポート対応形式 | エクスポート対応形式 | 備考 |
+| --- | --- | --- | --- |
+| Sheet | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV は単一のワークシートに対応 |
+| Doc | `.doc`, `.docx` | `.docx` | — |
+| Slide | `.ppt`, `.pptx` | `.pptx` | — |
+| Base | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV は単一のデータテーブルに対応 |
+| Board | `.mmd`, `.mermaid` | `.pptx` | インポートには [`/mermaid`](/server/import-export/node#advanced) エントリーポイントの読み込みが必要 |
+| PDF | `.pdf` | `.pdf` | PDF バインディングのインストールと [`/pdf`](/server/import-export/node#advanced) エントリーポイントの読み込みが必要 |
 
-そのドキュメント ID は、ブラウザ API の `unitId` です。[コラボレーション統合](/server/collaboration/browser-integration)を最初に設定し、[交換例](/server/collaboration/examples#exchange). を実行します。例は、ブラウザ、サーバー、およびコンバージョンコードをサイドで表示します。
+</div>
 
-Pending 編集はエクスポート前に同期しなければなりません。 それ以外の場合は、エクスポートされたファイルは最新の変更を見逃すことができます。 共同文書を読んで変換するには、[拡張モジュール](/server/collaboration/extensions) のサーバー側 Office Exchange セクションを参照してください。
+各製品のブラウザー側統合と詳細については、[Sheets](/guides/sheets/features/import-export)、[Docs](/guides/docs/features/import-export)、[Slides](/guides/slides/features/import-export)、[Boards](/guides/boards/features/import-export)、[Bases](/guides/bases/features/import-export)、[PDFs](/guides/pdfs/features/import-export) を参照してください。
 
-## 入出力ボタンの接続
+## ライセンスと本番運用の準備 [#production]
 
-サーバ側のコンバージョンが機能したら、次のステップはページに接続することです。
+エクスポートのライセンス検証と月間利用枠は `@univerjs-pro/exchange-node` が一元的に管理します。どの導入方式でも同じライセンスと利用枠のルールが適用されます（Node.js 変換ライブラリは文字列の `ExchangeError.code` を返し、共同編集 HTTP API は `@univerjs/protocol` の数値 `ErrorCode` にマッピングします）。
 
-- UniverのメニューやファサードAPIを使用するアプリケーションは、[交換例](/server/collaboration/examples#exchange)と同じ方法でFile EndpointとExchange Endpointを登録し、ブラウザプラグインを設定します。
-- 独自のボタンを提供するアプリケーションは、アプリケーション API を呼び出します。ドキュメントデータやドキュメント ID をインポートで返し、エクスポート後に生成されたファイルをダウンロードします。
-
-各製品のブラウザ構成は[シート](/guides/sheets/features/import-export)、[ドキュメント](/guides/docs/features/import-export)の[スライド](/guides/slides/features/import-export)は、[ボード](/guides/boards/features/import-export)と[ベース](/guides/bases/features/import-export)および[PDFファイル](/guides/pdfs/features/import-export)にあります。 コラボレーション例はシートを示しています。 他の製品については、[オフィスファイルのインポートとエクスポート](/server/import-export/node)を参照してください。 インストールされたリリースがどのフォーマットをサポートしていますかを確認してください。
-
-## 統合の検証
-
-インポート、編集、およびエクスポートを通じて、アプリケーションから実際のファイルを取ります。 結果をOfficeアプリケーションで開き、編集、式、画像、レイアウトを確認します。 コラボレーションにより、他のユーザーは同じ文書を開くことができ、コンテンツがサーバーの再起動を生き延ばすことができることを確認します。
-
-展開前に、アップロードサイズを制限し、変換の失敗とタイムアウトを処理します。 アップロード、タスクのクエリ、ダウンロードはすべてアクセスチェックを必要とします。 [アイデンティティと権限](/server/collaboration/identity-and-authorization)を参照してください。
-
-- [ブラウザー設定と OLE 添付ファイル](/server/import-export/browser)
-- [エクスポート失敗とライセンス制限](/server/import-export/license#export-errors)
+- 共同編集のフロントエンド・バックエンド主経路を接続する：[共同編集アプリへの統合](/server/import-export/collaboration)
+- 基盤となる変換関数を直接利用する：[Node.js 変換ライブラリ](/server/import-export/node)
+- フロントエンドのエンドポイントプレフィックスと埋め込み添付ファイルをカスタマイズする：[ブラウザー設定と OLE 添付ファイル](/server/import-export/browser)
+- ライセンスの設定、残枠の確認、エラー処理：[エクスポートのライセンスと利用枠](/server/import-export/license)

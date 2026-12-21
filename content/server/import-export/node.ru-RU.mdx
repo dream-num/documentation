@@ -1,101 +1,220 @@
 ---
 icon: Files
-title: Импорт и экспорт файлов Office
-description: Использование Exchange для обмена содержимым между файлами Office и совместными Units.
+title: Библиотека конвертации Node.js
+description: Вызывайте @univerjs-pro/exchange-node напрямую в Node.js для двустороннего преобразования файлов и данных Univer в несовместных веб-бэкендах, пакетных скриптах и собственных сервисах конвертации.
 ---
 
-Конвертация файлов Office обрабатывается `@univerjs-pro/exchange-node`, а не AI SDK. На границе файла приложение CLI вызывает `importFile()` и `exportToFile()` , а затем использует AI SDK или Collaboration SDK для работы на блоке.
+`@univerjs-pro/exchange-node` выполняет двустороннюю конвертацию между файлами и данными Univer в Node.js на базе нативных привязок и не зависит от браузера, HTTP-фреймворка или сервиса совместной работы.
 
-## Соблюдение границ SDK
+Если ваше приложение уже поддерживает совместное редактирование, начните с раздела [Интеграция в совместное приложение](/server/import-export/collaboration), чтобы напрямую собрать открытые сервисные пакеты File и Exchange. Начните с этой страницы, если вы реализуете **импорт и экспорт для несовместного веб-приложения**, **headless-скрипты пакетной обработки** или **собственный серверный интерфейс конвертации по образцу открытых сервисных пакетов**. Полный список поддерживаемых форматов см. в разделе [Обзор и архитектура](/server/import-export#supported-formats).
 
-```ts
-import { exportToFile, importFile } from "@univerjs-pro/exchange-node";
+## Установка и поддерживаемые платформы [#install]
+
+Установите `@univerjs-pro/exchange-node` и поддерживайте его в той же версии выпуска, что и все пакеты `@univerjs/*`, а также пакеты совместной работы и клиента `@univerjs-pro/*` в приложении (пакеты нативных привязок подбираются автоматически по совместимой версии, объявленной в `@univerjs-pro/exchange-node`):
+
+```bash
+pnpm add @univerjs-pro/exchange-node
 ```
 
-| Возможность | Ответственный |
+Если требуется конвертация PDF, дополнительно установите нативную привязку PDF:
+
+```bash
+pnpm add @univerjs-pro/exchange-node @univerjs-pro/exchange-pdf-node-binding
+```
+
+Предварительно собранные нативные пакеты поддерживают **Linux (x64 / arm64, включая GNU и musl)**, **Windows (x64)** и **macOS (x64 / arm64)**.
+
+## Минимальный пример использования [#quick-usage]
+
+Читает и записывает данные документа в памяти (`IWorkbookData`, `IDocumentData`, `ISlideData` и др.) напрямую через `Buffer` или путь к файлу:
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  exportToFile,
+  importBuffer,
+  importFile,
+} from "@univerjs-pro/exchange-node";
+
+// Импорт из загруженного Buffer (fileName — обязательный параметр)
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "report.xlsx",
+});
+
+// Экспорт в Buffer для HTTP-ответа или записи в объектное хранилище
+const outputBuffer = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+
+// Локальный скрипт: прямое чтение и запись по пути к файлу
+const localWorkbook = await importFile("./report.xlsx", {
+  type: UniverInstanceType.UNIVER_SHEET,
+});
+await exportToFile(localWorkbook, "./output.xlsx", {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+## Два семейства API [#api-families]
+
+| Семейство API | Методы | Представление данных | Сценарии применения |
+| --- | --- | --- | --- |
+| **UnitData API** | `importFile`, `importBuffer`, `exportToFile`, `exportToBuffer` | Данные документа в памяти (`IWorkbookData`, `IDocumentData` и др.) | Несовместные веб-бэкенды, headless-скрипты, `UniverCollabService.createUnitFromData()` |
+| **Snapshot API** | `importFileToSnapshot`, `importBufferToSnapshot`, `exportSnapshotToFile`, `exportSnapshotToBuffer` | Снимок и блоки данных `ISnapshotWithBlocks` (`{ snapshot, sheetBlocks }`) | Собственные сервисы совместного импорта/экспорта, прямая интеграция с `UniverCollabService.createUnitFromSnapshot()` |
+
+### Прямое чтение и запись снимков (Snapshot API)
+
+При интеграции собственного сервиса с хранилищем совместной работы Snapshot API позволяет избежать лишнего преобразования между UnitData в памяти и Snapshot:
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportSnapshotToBuffer,
+  importBufferToSnapshot,
+} from "@univerjs-pro/exchange-node";
+
+const snapshotWithBlocks = await importBufferToSnapshot(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  fileName: "budget.xlsx",
+  unitId: "unit-budget-2026",
+});
+
+const exported = await exportSnapshotToBuffer(snapshotWithBlocks, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+Для Sheet и Base объект `ISnapshotWithBlocks` должен содержать все `sheetBlocks`, на которые ссылается снимок; для Doc, Slide и Board этот массив обычно пуст.
+
+## Минимальный цикл для несовместного веб-бэкенда [#non-collab-web]
+
+Для приложений, которым нужно только открывать и редактировать файлы в браузере без многопользовательской совместной работы, полный цикл импорта и экспорта реализуется двумя эндпоинтами:
+
+```ts
+import express from "express";
+import { UniverInstanceType, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat, exportToBuffer, importBuffer } from "@univerjs-pro/exchange-node";
+
+const app = express();
+
+// В продакшене подключите здесь middleware аутентификации, белый список типов файлов и контроль таймаутов
+app.post("/api/sheets/import", express.raw({ type: "*/*", limit: "20mb" }), async (req, res, next) => {
+  try {
+    // Имена файлов с не-ASCII символами клиент должен закодировать через encodeURIComponent перед передачей в заголовок
+    const fileName = decodeURIComponent(String(req.headers["x-file-name"] ?? "upload.xlsx"));
+    const workbook = await importBuffer(req.body as Buffer, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      fileName,
+    });
+    res.json(workbook);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/sheets/export", express.json({ limit: "20mb" }), async (req, res, next) => {
+  try {
+    const output = await exportToBuffer(req.body as IWorkbookData, {
+      type: UniverInstanceType.UNIVER_SHEET,
+      format: ExchangeFormat.XLSX,
+    });
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader("Content-Disposition", 'attachment; filename="export.xlsx"');
+    res.send(output);
+  } catch (error) {
+    next(error);
+  }
+});
+```
+
+При использовании такого пользовательского синхронного интерфейса браузер может работать напрямую через `fetch` в связке с `univerAPI.createWorkbook()` и `fWorkbook.save()` без регистрации `@univerjs-pro/exchange-client`. Если нужны асинхронные задачи для больших файлов или интеграция с Snapshot API плагина `UniverExchangeClientPlugin`, обратитесь к открытым пакетам `collaboration-exchange-service` и `collaboration-file-service` в [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community).
+
+## Дополнительные точки входа и расширенная настройка [#advanced]
+
+### CSV / TSV, Mermaid и PDF
+
+- **Экспорт CSV / TSV**: за один вызов экспортируется один рабочий лист или таблица данных; цель задаётся через параметр `csv` (например, `csv: { worksheetName: "Sheet1" }` или `csv: { tableName: "Tasks" }`).
+- **Mermaid и PDF**: подключите соответствующую подпуть-точку входа до первой конвертации или вызова `configureExchange()`, после чего вызывайте обычные методы API:
+
+```ts
+// Включает импорт Mermaid для Board (или позволяет напрямую вызвать compileMermaid() для получения промежуточного черновика)
+import "@univerjs-pro/exchange-node/mermaid";
+// Включает импорт и экспорт PDF (требуется установленный @univerjs-pro/exchange-pdf-node-binding)
+import "@univerjs-pro/exchange-node/pdf";
+```
+
+### Внешнее хранилище изображений и вложений (`files`)
+
+По умолчанию изображения и вложения сохраняются встроенными (inline) внутри данных документа или снимка. При передаче параметра `files`, если обработчик импорта возвращает `{ mode: "reference", source }`, ресурс преобразуется в ссылку `UUID` (если вернуть `{ mode: "inline" }`, он останется встроенным); импорт поддерживается для Sheet, Doc, Slide, Board и PDF, а экспорт — для Sheet XLSX, Doc, Slide, Board и PDF (Base и CSV/TSV не поддерживаются):
+
+```ts
+// При импорте записывает изображения и вложения в объектное хранилище; исключение из колбэка пробрасывается без изменений и прерывает импорт
+const imported = await importBufferToSnapshot(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  fileName: "report.xlsx",
+  files: {
+    store: async (file) => {
+      const saved = await storage.save(file.bytes, { name: file.name, mimeType: file.mimeType });
+      return { mode: "reference", source: saved.fileID };
+    },
+  },
+});
+
+// При экспорте дочитывает байты по ссылке, проверяя тип источника и права вызывающего на чтение целевой unitId
+const exported = await exportSnapshotToBuffer(imported, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  files: {
+    load: async (ref) => {
+      if (ref.sourceType !== "UUID") throw new Error(`Unsupported file source: ${ref.sourceType}`);
+      await authorize(ref.unitId, ref.source);
+      return { bytes: await storage.read(ref.source) };
+    },
+  },
+});
+```
+
+### Встроенные вложения OLE (`ole`)
+
+По умолчанию при экспорте обратно записывается исходный файл вложения OLE (`attachmentSource: "original"`). Чтобы встроить последнюю подтверждённую версию преобразованных онлайн-документов, передайте параметр `ole` (вложенный экспорт целиком расходует одну единицу квоты; ошибка чтения любого дочернего документа сразу приводит к отказу для сохранения строгой согласованности):
+
+```ts
+const exported = await exportSnapshotToBuffer(hostSnapshot, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  ole: {
+    attachmentSource: "online",
+    loadOnlineUnit: (ref) => readConfirmedSnapshot(ref.unitId, ref.type),
+  },
+});
+```
+
+Для детальных параметров конкретных форматов (кодировка и разделитель CSV, сопоставление полей Base, режим совместимости Docx, диагностический колбэк `onDiagnostics` и др.) обратитесь напрямую к определениям типов TypeScript и файлу README пакета `@univerjs-pro/exchange-node`.
+
+## Проверка и диагностика [#verify-and-troubleshoot]
+
+Выберите реальный файл с формулами, стилями и изображениями, пройдите цикл «импорт → редактирование → экспорт» и откройте результат в настольном Office для проверки.
+
+| Симптом или код ошибки | Направление диагностики |
 | --- | --- |
-| Преобразование файлов Office в UnitData и из него | Exchange |
-| Среда без интерфейса, проверка содержимого и выполнение Facade | AI SDK |
-| Снимки, наборы изменений, ревизии и сохранение | Collaboration SDK |
-| Пути, политика форматов, бизнес-API и сопоставление ошибок | Бизнес-приложение |
+| `NATIVE_LOAD_FAILED` | Убедитесь, что платформа входит в список поддерживаемых предсобранных платформ, а пакет и совместимая нативная привязка установлены полностью; для PDF проверьте установку `@univerjs-pro/exchange-pdf-node-binding` |
+| `INVALID_ARGUMENT` | Проверьте, что в `importBuffer()` передан непустой `fileName`, `id` экспортируемых UnitData не пуст, `type` и `format` соответствуют друг другу, при экспорте CSV/TSV указан селектор `csv`, а перед импортом Mermaid выполнен импорт `/mermaid` |
+| `UNSUPPORTED_FORMAT` | Проверьте, поддерживается ли расширение имени файла (см. [таблицу поддерживаемых форматов](/server/import-export#supported-formats)), и импортирован ли `@univerjs-pro/exchange-node/pdf` перед конвертацией PDF |
+| Экспорт отклонён из-за квоты или лицензии | Обрабатывайте ошибку по `ExchangeError.code`, см. [Лицензирование и квоты экспорта](/server/import-export/license#errors) |
 
-## Импорт совместной Unit
+## Следующие шаги
 
-Бизнес-приложение считывает файл Office через Exchange и передает полученный UnitData на сервер Collaboration Server, который создает блок:
-
-```text
-файл Office
-→ importFile()
-→ UnitData
-→ API бизнес-сервера
-→ совместная Unit
-```
-
-Приложение определяет первоначальную правку, бизнес-метаданные и результат, который возвращается.Как только Единица существует, как CLI, так и Web управляют ею через Сервер.
-
-## Экспорт актуальной ревизии
-
-Для экспорта CLI загружает последнюю подтвержденную версию через Collaboration Runtime, а затем передает полный UnitData для обмена:
-
-```text
-совместная Unit
-→ актуальные UnitData
-→ exportToFile()
-→ файл Office
-```
-
-Расширение выходного файла определяет формат.
-
-## Предоставление файловых операций через Commander
-
-AI SDK не предоставляет предустановленный пакет команд для импорта и экспорта файлов Office.В бизнес-приложении Commander используется для объединения Exchange, Collaboration Runtime и собственного Server API:
-
-```ts
-import { Command } from "commander";
-
-interface IFileExchangeDependencies {
-  importFile(path: string): Promise<unknown>;
-  createUnit(unitData: unknown): Promise<unknown>;
-  loadLatestUnitData(unitId: string): Promise<unknown>;
-  exportFile(unitData: unknown, path: string): Promise<void>;
-  writeResult(result: unknown): void;
-}
-
-function addFileExchangeCommands(program: Command, dependencies: IFileExchangeDependencies): void {
-  program.addCommand(
-    new Command("import").argument("<office-file>").action(async (sourcePath) => {
-      const unitData = await dependencies.importFile(sourcePath);
-      const created = await dependencies.createUnit(unitData);
-      dependencies.writeResult(created);
-    }),
-  );
-
-  program.addCommand(
-    new Command("export")
-      .argument("<office-file>")
-      .requiredOption("--unit <id>")
-      .action(async (outputPath, { unit }) => {
-        const unitData = await dependencies.loadLatestUnitData(unit);
-        await dependencies.exportFile(unitData, outputPath);
-      }),
-  );
-}
-```
-
-Все возможности за пределами Commander объявлены явно в `IFileExchangeDependencies`, поэтому команды не полагаются на скрытых помощников.Приложение выполняет преобразование файлов, вызывая `importFile()` и `exportToFile()` Exchange, реализует `loadLatestUnitData()` на Collaboration Runtime , и впрыскивает свой собственный API сервера и вывод результатов.
-
-## Поддерживаемые форматы
-
-| Unit | Импорт | Экспорт |
-| --- | --- | --- |
-| Sheet | `.xls`, `.xlsx`, `.xlsm`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` |
-| Doc | `.doc`, `.docx` | `.docx` |
-| Slide | `.ppt`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx` | `.pptx` |
-
-Приложение должно отклонить расширение, которое не соответствует типу Unit, прежде чем оно сгенерирует файл.
-
-## Только локальная CLI
-
-Приложение может обходить сервер совместной работы, передавая импортированный контент непосредственно в локальную среду выполнения без головы и экспортируя файл Office. Этот подход подходит для разовой обработки, но он не предоставляет общие изменения, предварительный просмотр в реальном времени, историю или Worktree.
-
-Имена команд, аргументы пути и представление результатов остаются ответственностью бизнес-приложения. Для пути совместного блока см. [Операции загрузки документов и контента](/ai/content-operations). После того, как граница файла установлена, продолжайте с [Визуальный осмотр](/ai/visual-inspection), что позволяет агенту проверить визуализированный UnitData .
+- Настройка коммерческой лицензии, проверка оставшейся квоты и обработка кодов ошибок: [Лицензирование и квоты экспорта](/server/import-export/license)
+- Сборка открытых сервисов File и Exchange в совместном приложении: [Интеграция в совместное приложение](/server/import-export/collaboration)
+- Комбинирование конвертации файлов и операций с содержимым в рабочих процессах AI Agent / CLI: [Импорт и экспорт файлов Office](/ai/file-exchange)

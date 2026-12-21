@@ -1,0 +1,166 @@
+---
+icon: Users
+title: Интеграция в совместное приложение
+description: Соберите открытые сервисные пакеты File и Exchange поверх существующего бэкенда Collaboration SDK и подключите браузерные плагины для совместного импорта и экспорта.
+---
+
+Подходит для приложений, уже использующих [Collaboration SDK](/server/collaboration/quick-start): пользователи загружают файлы Office, напрямую создавая совместные документы, редактируют их вместе и затем экспортируют обратно в файлы.
+
+Серверные пакеты File и Exchange, взаимодействующие с фронтендом, построены на базе `@univerjs-pro/exchange-node` и полностью **открыты под лицензией Apache-2.0** (исходный код находится в [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)). Вы можете собрать их напрямую по этой инструкции или адаптировать очередь задач, хранилище и HTTP-протокол на основе исходного кода.
+
+## Рабочий пример [#runnable-example]
+
+Запустите `pnpm example:exchange` в корне репозитория [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) и откройте `http://127.0.0.1:3010/?unit=exchange-sheet`:
+
+1. Нажмите **Import** в верхней части страницы, выберите файл `.xlsx` и убедитесь, что создаётся новый совместный документ с автоматическим переходом на него.
+2. Откройте тот же URL в другом окне браузера, измените ячейки и убедитесь, что правки синхронизируются в реальном времени у обоих пользователей.
+3. Нажмите **Export XLSX** или **Export CSV** и откройте экспортированный файл в настольном табличном редакторе для проверки результата.
+
+Вы можете напрямую изучить исходный код [серверной точки входа](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) и [браузерной точки входа](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts). Для интеграции в существующее приложение выполните шаги ниже.
+
+## Поток данных [#workflow]
+
+<Mermaid chart={"%%{init: {\"sequence\": {\"mirrorActors\": false, \"messageMargin\": 26, \"noteMargin\": 8}}}%%\nsequenceDiagram\n    participant B as Браузер\n    participant F as File Service\n    participant E as Exchange Service\n    participant C as Collaboration Service\n    Note over B,C: Импорт\n    B->>F: Загрузка исходного файла\n    B->>E: Создание задачи импорта\n    E->>F: Чтение исходного файла\n    E->>C: Конвертация и создание совместной Unit\n    E-->>B: Возврат unitId\n    Note over B,C: Экспорт\n    B->>E: Создание задачи экспорта (unitId)\n    E->>C: Чтение подтверждённой версии\n    E->>F: Конвертация и сохранение результата\n    B->>F: Подписание ссылки и скачивание"} />
+
+## 1. Установка зависимостей [#install]
+
+В существующий проект совместной работы добавьте серверные пакеты File / Exchange и браузерные плагины Exchange (ниже приведён пример для SQLite + локального файлового хранилища + Sheet; все пакеты `@univerjs/*`, а также пакеты совместной работы и клиента `@univerjs-pro/*` должны быть одной версии выпуска, а нативная привязка устанавливается в совместимой версии, указанной в `@univerjs-pro/exchange-node`):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local \
+  @univerjs-pro/collaboration-exchange-service \
+  @univerjs-pro/collaboration-exchange-endpoint \
+  @univerjs-pro/exchange-node \
+  @univerjs-pro/exchange-client \
+  @univerjs-pro/sheets-exchange-client
+```
+
+В продакшене хранилище метаданных и файловое хранилище можно заменить на `@univerjs-pro/collaboration-file-database-postgres` и `@univerjs-pro/collaboration-file-blob-s3` (полный перечень пакетов см. в [Списке пакетов Collaboration SDK](/server/collaboration/packages)).
+
+## 2. Сборка File и Exchange на сервере [#server-setup]
+
+Добавьте File и Exchange к существующим `service` (`UniverCollabService`), `endpoint` (`UniverCollabEndpoint`) и `transport`:
+
+```ts
+import { resolve } from "node:path";
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// Для демонстрации используются SQLite и локальный каталог; в продакшене замените на PostgresFileDatabaseAdapter + S3FileBlobStore
+const fileService = new UniverFileService({
+  database: new SQLiteFileDatabaseAdapter({ filename: ".data/collaboration.sqlite" }),
+  blobStore: new LocalFileBlobStore({ directory: resolve(".data/files") }),
+});
+
+const exchangeService = new UniverExchangeService({
+  collabService: service,
+  fileService,
+});
+
+transport.register(new UniverFileEndpoint(fileService));
+transport.register(new UniverExchangeEndpoint(exchangeService));
+```
+
+## 3. Регистрация плагинов в браузере и вызов Facade [#browser-setup]
+
+В существующей инициализации совместного браузерного редактора зарегистрируйте `UniverExchangeClientPlugin` и плагин Exchange для нужного продукта, а также импортируйте их расширения Facade:
+
+```ts
+import { ExchangeFormat, UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
+import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
+import "@univerjs-pro/exchange-client/facade";
+import "@univerjs-pro/sheets-exchange-client/facade";
+
+const { univerAPI } = createUniver({
+  // ...сохраните существующую конфигурацию
+  plugins: [
+    // ...сохраните существующие плагины совместной работы и редактора
+    UniverExchangeClientPlugin, // По умолчанию используется префикс /universer-api на том же origin; о настройке префикса см. «Настройка браузера и вложений OLE»
+    [UniverSheetsExchangeClientPlugin, { minSheetRowCount: 100, minSheetColumnCount: 26 }],
+  ],
+});
+```
+
+Кнопки импорта и экспорта предоставляет интерфейс самого приложения, вызывая методы Facade при нажатии (если требуется встроить пункты меню в панель инструментов редактора, воспользуйтесь схемой миграции на пользовательский плагин, например [примером миграции меню Sheets](/guides/sheets/features/import-export#import-export-ui-migration)):
+
+```ts
+// Поле выбора файла на странице приложения (<input id="import" type="file" />)
+document.querySelector<HTMLInputElement>("#import")?.addEventListener("change", async (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+
+  // Загружает файл, конвертирует его в новую совместную Unit и возвращает её unitId
+  const importedUnitId = await univerAPI.importSheetToUnitIdAsync(file);
+  if (importedUnitId) location.href = `/?unit=${encodeURIComponent(importedUnitId)}`;
+});
+
+// Кнопка экспорта на странице приложения (<button id="export">Экспорт XLSX</button>)
+document.querySelector("#export")?.addEventListener("click", async () => {
+  // Сначала сбрасываем и ждём подтверждения сервером всех локальных изменений
+  await univerAPI.getCollaboration().flush(unitId);
+
+  // Для экспорта в CSV требуется целевой sheetId; при экспорте в XLSX этот параметр игнорируется
+  const sheetId = univerAPI.getActiveWorkbook()?.getActiveSheet().getSheetId();
+  const file = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat.XLSX, sheetId);
+  if (file) univerAPI.downloadFile(file, unitId, ExchangeFormat.XLSX);
+});
+```
+
+- **Синхронизация перед экспортом**: экспорт читает подтверждённую на сервере версию, поэтому сначала вызывайте `flush(unitId)`, чтобы гарантировать отправку локальных правок; индикацию статуса синхронизации см. в разделе [Статус синхронизации и повторная отправка](/server/collaboration/browser-integration#sync-status).
+- **Изображения и вложения**: если документы содержат изображения или вложения, дополнительно зарегистрируйте плагин Drawing и задайте URL файлового API для `UniverCollaborationClientPlugin` — полный пример см. в [браузерной точке входа](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts).
+- **Другие продукты**: плагины и точки входа Facade для Docs, Slides, Boards, Bases и PDFs см. в руководствах по продуктам внизу раздела [Обзор и архитектура](/server/import-export#supported-formats).
+
+## 4. Конфигурация для продакшена [#production]
+
+После проверки минимальной цепочки перед выходом в продакшен добавьте три следующие настройки:
+
+- **Подключите Middleware авторизации на каждой границе**: проверки прав следует подключать раздельно на трёх границах сервисов — `fileService` (`upload` / `signUrl` / `download`), `exchangeService` (`import` / `export`) и основном `collabService` (`createUnit` / `readUnitData`), переиспользуя единую политику ACL приложения.
+- **Ограничьте размер загрузки и таймаут**: задайте `maxUploadBytes` и `uploadTimeoutMs` в параметрах конструктора `UniverFileEndpoint`.
+- **Выделенное развёртывание при высокой нагрузке**: конвертация является CPU-интенсивной задачей; при высокой нагрузке импорт и экспорт можно вынести на отдельные узлы (см. [Руководство по развёртыванию](/server/deployment)). По умолчанию `UniverExchangeService` хранит состояние задач в памяти одного процесса; при развёртывании в нескольких репликах необходимо обеспечивать привязку маршрутизации (sticky routing) для одной задачи либо заменить хранилище задач на общее, опираясь на открытый исходный код.
+
+```ts
+fileService.use("upload", async (context, next) => {
+  // Проверка права на загрузку для context.userID (при необходимости подключите также "signUrl" / "download")
+  await next();
+});
+
+exchangeService.use("import", async (context, next) => {
+  // Проверка прав на импорт и бизнес-ограничений частоты запросов (при необходимости подключите также "export")
+  await next();
+});
+
+// Заменяет регистрацию по умолчанию из шага 2 (каждый Endpoint регистрируется только один раз, чтобы старый маршрут не перехватывал запросы без ограничений)
+transport.register(
+  new UniverFileEndpoint(fileService, {
+    maxUploadBytes: 20 * 1024 * 1024, // Ограничение размера загрузки (считается по фактически прочитанным байтам)
+    uploadTimeoutMs: 60_000, // Таймаут загрузки, по умолчанию 10 минут
+  }),
+);
+```
+
+Полную схему политик авторизации см. в разделе [Идентификация и авторизация](/server/collaboration/identity-and-authorization).
+
+## 5. Проверка и диагностика [#verify]
+
+После интеграции в ваше приложение прогоните реальный файл с формулами, стилями и изображениями по полному циклу: «импорт → открытие и редактирование несколькими пользователями → ожидание синхронизации → экспорт → проверка в настольном Office».
+
+| Симптом | Направление диагностики |
+| --- | --- |
+| Эндпоинты импорта или загрузки возвращают 404 | Убедитесь, что в `transport` зарегистрированы и `UniverFileEndpoint`, и `UniverExchangeEndpoint`, а префиксы API на фронтенде, бэкенде и пути проксирования в обратном прокси совпадают |
+| В экспортированном файле отсутствуют только что внесённые правки | Убедитесь, что перед экспортом выполняется `await univerAPI.getCollaboration().flush(unitId)` и экспорт запускается после синхронизации и подтверждения правок |
+| Задача завершается ошибкой или отклонена из-за прав доступа | Проверьте правила Middleware авторизации во всех трёх точках: `fileService`, `exchangeService` и `collabService` |
+| При экспорте сообщается об ошибке квоты или лицензии | Подпишитесь на `IExchangeService.requestState$` и обрабатывайте ошибку по `ErrorCode`, см. [Лицензирование и квоты экспорта](/server/import-export/license#export-errors) |
+
+## Следующие шаги
+
+- Настройка префикса API в браузере, таймаута опроса задач или встроенных вложений: [Настройка браузера и вложений OLE](/server/import-export/browser)
+- Настройка коммерческой лицензии, проверка оставшейся квоты и обработка кодов ошибок: [Лицензирование и квоты экспорта](/server/import-export/license)
+- Работа без сервиса совместного редактирования или построение собственного серверного процесса конвертации: [Библиотека конвертации Node.js](/server/import-export/node)

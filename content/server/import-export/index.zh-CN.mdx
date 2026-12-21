@@ -1,51 +1,51 @@
 ---
 icon: ArrowRightLeft
-title: 文件导入与导出概览
-description: 为 Univer 应用接入文件导入和导出，并按是否需要协同编辑选择接入方式。
+title: 概览与架构
+description: 了解 Univer 文件导入导出的三层架构、开源 HTTP 服务包与底层 Node.js 转换函数，并按场景选择接入路径。
 ---
 
-编辑器不能直接打开 Excel 文件。文件先由服务端转换为 Univer 文档数据，导出时再把编辑后的数据转换回 Excel 文件。两个方向都由服务端的 `@univerjs-pro/exchange-node` 模块完成。浏览器负责上传文件、打开文档和下载结果。
+浏览器编辑器不能直接打开 Excel、Word 或 PowerPoint 文件。文件需要由服务端转换为 Univer 文档数据，导出时再由服务端转回目标格式。
 
-<Mermaid chart={'flowchart LR; A["Excel 文件"] -->|服务端导入| B["Univer 文档<br/>在浏览器中编辑"]; B -->|服务端导出| C["Excel 文件"];'} />
+## 核心架构 [#architecture]
 
-## 不需要多人编辑
+<Mermaid chart={"flowchart LR\n    Browser[\"<b>浏览器插件</b><br/>exchange-client\"]\n    Http[\"<b>HTTP 服务层 · 开源</b><br/>file / exchange service\"]\n    Core[\"<b>Node.js 转换库</b><br/>@univerjs-pro/exchange-node\"]\n    Storage[(\"文件与协同存储\")]\n    Browser -->|\"上传 · 任务 · 下载\"| Http\n    Http -->|\"格式转换\"| Core\n    Http <--> Storage\n    classDef default rx:8,ry:8,stroke-width:1px"} />
 
-最常见的场景是用户上传一份 Excel 文件，在页面上完成编辑，再下载为 Excel 文件。
+- **Node.js 转换库（`@univerjs-pro/exchange-node`）**：执行文件与 Univer 数据互转，不绑定 HTTP 框架或存储。
+- **HTTP 服务层（Apache-2.0 开源）**：基于转换库封装上传、存储、异步任务与协同读写（`collaboration-file-*`、`collaboration-exchange-*`，源码见 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)），可直接组装，也可参考自建。
+- **浏览器插件**：`@univerjs-pro/exchange-client` 与产品插件对接该 HTTP 协议，通过 Facade 触发导入导出。
 
-1. 浏览器上传文件，服务端将文件转换为 Univer 文档数据并返回。
-2. 浏览器用这份数据打开表格，即可开始编辑。
-3. 导出时，浏览器把编辑后的数据发送给服务端，由服务端生成 Excel 文件供下载。
+## 按场景选择接入路径 [#choose-path]
 
-这个过程不需要协同服务。浏览器 API 中的快照就是此处使用的文档数据。导入和导出快照同样需要经过服务端转换；如果用户需要保存数据并在之后继续编辑，应用必须自行存储这份数据。
+| 你的场景 | 推荐接入方式 | 从这里开始 |
+| --- | --- | --- |
+| **多人协同应用** | 组装开源 File + Exchange 服务包，前端接入 Exchange 插件 | [协同应用接入](/server/import-export/collaboration) |
+| **非协同 Web 应用或自定义后端** | 直接调用 `@univerjs-pro/exchange-node` 转换函数，或参考开源服务包实现自己的 HTTP 接口 | [Node.js 转换库](/server/import-export/node) |
+| **Headless Node.js（批处理 / CLI）** | 跳过 HTTP 层，在 Node.js 进程中直接调用 `importFile()` 与 `exportToFile()` | [Node.js 转换库](/server/import-export/node)（CLI 组合见[导入与导出 Office 文件](/ai/file-exchange)） |
 
-转换模块的安装和使用方法见 [Office 文件导入导出](/server/import-export/node)。如果只需要在 Node.js 中处理文件，也可以从该页开始阅读。
+## 支持的产品与格式 [#supported-formats]
 
-## 需要多人编辑同一份文档
+下表列出 `@univerjs-pro/exchange-node` 当前支持的转换格式（开源 Exchange 服务层底层同样调用该包）：
 
-在这种场景下，用户导入一份 Excel 文件，把文档分享给同事，与同事共同编辑，之后再导出。
+<div className="[&_code]:whitespace-nowrap">
 
-1. 服务端转换上传的文件，并把结果保存为一份协同文档。
-2. 服务端返回文档 ID。浏览器用这个 ID 打开文档，其他用户也通过同一个 ID 加入该文档。
-3. 导出时，服务端读取文档的最新内容，生成 Excel 文件供下载。
+| 产品 | 可导入格式 | 可导出格式 | 说明 |
+| --- | --- | --- | --- |
+| Sheet | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV 对应单个工作表 |
+| Doc | `.doc`, `.docx` | `.docx` | — |
+| Slide | `.ppt`, `.pptx` | `.pptx` | — |
+| Base | `.xls`, `.xlsx`, `.csv`, `.tsv` | `.xlsx`, `.csv`, `.tsv` | CSV / TSV 对应单个数据表 |
+| Board | `.mmd`, `.mermaid` | `.pptx` | 导入需启用 [`/mermaid`](/server/import-export/node#advanced) 入口 |
+| PDF | `.pdf` | `.pdf` | 需安装 PDF 绑定并启用 [`/pdf`](/server/import-export/node#advanced) 入口 |
 
-这个文档 ID 就是浏览器 API 中的 `unitId`。请先完成[协同集成](/server/collaboration/browser-integration)，再运行 [Exchange 示例](/server/collaboration/examples#exchange)。示例包含浏览器、服务端和转换代码，可以对照阅读。
+</div>
 
-导出前必须等待当前编辑完成同步，否则导出的文件可能缺少刚修改的内容。协同文档的读取和转换方式见[扩展模块](/server/collaboration/extensions)中服务端 Office Exchange 一节。
+各产品的浏览器端集成与细节见 [Sheets](/guides/sheets/features/import-export)、[Docs](/guides/docs/features/import-export)、[Slides](/guides/slides/features/import-export)、[Boards](/guides/boards/features/import-export)、[Bases](/guides/bases/features/import-export)、[PDFs](/guides/pdfs/features/import-export)。
 
-## 接入页面上的导入、导出按钮
+## 授权与上线准备 [#production]
 
-服务端转换正常工作后，下一步是把页面接入。
+导出授权与月度配额由 `@univerjs-pro/exchange-node` 统一校验，不同接入方式遵循同一套授权与配额规则（Node.js 转换库返回字符串 `ExchangeError.code`，协同 HTTP 接口映射为 `@univerjs/protocol` 的数字 `ErrorCode`）。
 
-- 使用 Univer 自带菜单或 Facade API 时，按 [Exchange 示例](/server/collaboration/examples#exchange)的方式注册 File Endpoint 和 Exchange Endpoint，再配置浏览器插件。
-- 自行实现按钮时，调用业务接口：导入完成后打开接口返回的文档数据或文档 ID，导出完成后下载生成的文件。
-
-各产品的浏览器配置分别见 [Sheets](/guides/sheets/features/import-export)、[Docs](/guides/docs/features/import-export)、[Slides](/guides/slides/features/import-export)、[Boards](/guides/boards/features/import-export)、[Bases](/guides/bases/features/import-export)、[PDFs](/guides/pdfs/features/import-export)。协同示例演示的是 Sheets。其他产品请先参阅 [Office 文件导入导出](/server/import-export/node)，再核对所用版本支持的格式。
-
-## 接入后检查
-
-用一份真实的业务文件完整执行导入、修改和导出流程，再用 Office 软件打开结果，检查修改、公式、图片和布局。涉及协同的场景还需确认其他用户能打开同一份文档，以及服务重启后内容仍然存在。
-
-上线前应限制上传大小，并处理转换失败和超时。上传、任务查询和下载都需要权限检查，具体见[身份与权限](/server/collaboration/identity-and-authorization)。
-
-- [浏览器配置与 OLE 附件](/server/import-export/browser)
-- [导出失败与许可证限制](/server/import-export/license#export-errors)
+- 接通协同前后端主路径：[协同应用接入](/server/import-export/collaboration)
+- 直接使用底层转换函数：[Node.js 转换库](/server/import-export/node)
+- 自定义前端接口前缀与嵌入式附件：[浏览器配置与 OLE 附件](/server/import-export/browser)
+- 配置许可证、查额度与处理报错：[导出授权与配额](/server/import-export/license)

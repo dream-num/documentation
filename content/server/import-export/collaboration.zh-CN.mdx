@@ -1,0 +1,166 @@
+---
+icon: Users
+title: 协同应用接入
+description: 在已有的 Collaboration SDK 后端上组装开源 File 与 Exchange 服务包，并连接浏览器插件完成多人协同导入导出。
+---
+
+适用于已接入 [Collaboration SDK](/server/collaboration/quick-start) 的应用：用户上传 Office 文件直接生成协同文档，多人编辑后再导出为文件。
+
+对接前端的 File 与 Exchange 服务端包基于 `@univerjs-pro/exchange-node` 构建，全部以 **Apache-2.0 协议开源**（源码位于 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）。你可以直接按本页组装，也可以参考源码改造任务队列、存储或 HTTP 协议。
+
+## 可运行示例 [#runnable-example]
+
+在 [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 仓库根目录运行 `pnpm example:exchange`，打开 `http://127.0.0.1:3010/?unit=exchange-sheet`：
+
+1. 点击页面顶部的 **Import** 导入一份 `.xlsx` 文件，确认生成并跳转到新的协同文档。
+2. 在另一个浏览器窗口打开同一 URL，修改单元格并确认双方实时同步。
+3. 点击 **Export XLSX** 或 **Export CSV**，用桌面端表格软件打开导出文件核对结果。
+
+可直接查看[服务端入口](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts)与[浏览器入口](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)源码。如需直接集成到已有应用，按下方步骤逐步接入。
+
+## 数据流 [#workflow]
+
+<Mermaid chart={"%%{init: {\"sequence\": {\"mirrorActors\": false, \"messageMargin\": 26, \"noteMargin\": 8}}}%%\nsequenceDiagram\n    participant B as 浏览器\n    participant F as File Service\n    participant E as Exchange Service\n    participant C as Collaboration Service\n    Note over B,C: 导入\n    B->>F: 上传原文件\n    B->>E: 创建导入任务\n    E->>F: 读取原文件\n    E->>C: 转换并创建协同 Unit\n    E-->>B: 返回 unitId\n    Note over B,C: 导出\n    B->>E: 创建导出任务（unitId）\n    E->>C: 读取已确认版本\n    E->>F: 转换并保存结果文件\n    B->>F: 签发链接并下载"} />
+
+## 1. 安装依赖 [#install]
+
+在已有协同项目的基础上，增加服务端 File / Exchange 包与浏览器端 Exchange 插件（以下以 SQLite + 本地文件存储 + Sheet 为例，所有 `@univerjs/*` 与协同/客户端 `@univerjs-pro/*` 包保持同一发布版本，原生绑定按 `@univerjs-pro/exchange-node` 声明的兼容版本安装）：
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local \
+  @univerjs-pro/collaboration-exchange-service \
+  @univerjs-pro/collaboration-exchange-endpoint \
+  @univerjs-pro/exchange-node \
+  @univerjs-pro/exchange-client \
+  @univerjs-pro/sheets-exchange-client
+```
+
+生产环境可将元数据存储和文件存储替换为 `@univerjs-pro/collaboration-file-database-postgres` 与 `@univerjs-pro/collaboration-file-blob-s3`（完整包清单见[协同 SDK 包索引](/server/collaboration/packages)）。
+
+## 2. 服务端组装 File 与 Exchange [#server-setup]
+
+在已有的 `service`（`UniverCollabService`）、`endpoint`（`UniverCollabEndpoint`）和 `transport` 上追加 File 与 Exchange：
+
+```ts
+import { resolve } from "node:path";
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// 为方便演示使用 SQLite + 本地目录，生产可替换为 PostgresFileDatabaseAdapter + S3FileBlobStore
+const fileService = new UniverFileService({
+  database: new SQLiteFileDatabaseAdapter({ filename: ".data/collaboration.sqlite" }),
+  blobStore: new LocalFileBlobStore({ directory: resolve(".data/files") }),
+});
+
+const exchangeService = new UniverExchangeService({
+  collabService: service,
+  fileService,
+});
+
+transport.register(new UniverFileEndpoint(fileService));
+transport.register(new UniverExchangeEndpoint(exchangeService));
+```
+
+## 3. 浏览器注册插件并调用 Facade [#browser-setup]
+
+在已有的协同浏览器初始化中注册 `UniverExchangeClientPlugin` 与对应产品的 Exchange 插件，并导入其 Facade 扩展：
+
+```ts
+import { ExchangeFormat, UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
+import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
+import "@univerjs-pro/exchange-client/facade";
+import "@univerjs-pro/sheets-exchange-client/facade";
+
+const { univerAPI } = createUniver({
+  // ...保留已有的配置
+  plugins: [
+    // ...保留已有的协同与编辑器插件
+    UniverExchangeClientPlugin, // 默认使用同源 /universer-api 前缀，自定义前缀见「浏览器配置与 OLE 附件」
+    [UniverSheetsExchangeClientPlugin, { minSheetRowCount: 100, minSheetColumnCount: 26 }],
+  ],
+});
+```
+
+导入导出按钮由应用界面提供，点击时调用 Facade 方法触发（如需在编辑器工具栏内集成菜单，可参考自定义插件迁移方案，如 [Sheets 菜单迁移示例](/guides/sheets/features/import-export#import-export-ui-migration)）：
+
+```ts
+// 应用页面里的文件选择框（<input id="import" type="file" />）
+document.querySelector<HTMLInputElement>("#import")?.addEventListener("change", async (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+
+  // 上传并转换为新的协同 Unit，返回其 unitId
+  const importedUnitId = await univerAPI.importSheetToUnitIdAsync(file);
+  if (importedUnitId) location.href = `/?unit=${encodeURIComponent(importedUnitId)}`;
+});
+
+// 应用页面里的导出按钮（<button id="export">导出 XLSX</button>）
+document.querySelector("#export")?.addEventListener("click", async () => {
+  // 先刷新并等待本地待同步修改获得服务端确认
+  await univerAPI.getCollaboration().flush(unitId);
+
+  // CSV 导出需传入目标 sheetId，XLSX 会忽略该参数
+  const sheetId = univerAPI.getActiveWorkbook()?.getActiveSheet().getSheetId();
+  const file = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat.XLSX, sheetId);
+  if (file) univerAPI.downloadFile(file, unitId, ExchangeFormat.XLSX);
+});
+```
+
+- **导出前同步**：导出读取服务端已确认版本，先调用 `flush(unitId)` 确保本地改动已提交；界面同步提示见[同步状态与重发](/server/collaboration/browser-integration#sync-status)。
+- **图片与附件**：文档含图片或附件时，同时注册 Drawing 插件并为 `UniverCollaborationClientPlugin` 配置文件接口地址，完整写法见示例[浏览器入口](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)。
+- **其他产品**：Docs、Slides、Boards、Bases 和 PDFs 的插件与 Facade 入口见[概览与架构](/server/import-export#supported-formats)下方的产品指南。
+
+## 4. 生产环境配置 [#production]
+
+最小链路跑通后，上线前补充以下三项生产配置：
+
+- **分别挂载权限 Middleware**：权限应分别挂载在 `fileService`（`upload` / `signUrl` / `download`）、`exchangeService`（`import` / `export`）以及主 `collabService`（`createUnit` / `readUnitData`）三个服务边界，复用应用同一套 ACL 策略。
+- **限制上传体积与超时**：在 `UniverFileEndpoint` 构造选项中配置 `maxUploadBytes` 与 `uploadTimeoutMs`。
+- **高负载拆分部署**：转换属于 CPU 密集型任务，负载较高时可将导入导出拆分为独立节点（见[部署指引](/server/deployment)）。默认的 `UniverExchangeService` 将任务状态保存在单进程内存中；独立部署为多副本时需保持同一任务的路由粘性，或基于开源源码替换为共享任务存储。
+
+```ts
+fileService.use("upload", async (context, next) => {
+  // 校验 context.userID 上传权限（按需同时挂载 "signUrl" / "download"）
+  await next();
+});
+
+exchangeService.use("import", async (context, next) => {
+  // 校验导入权限与业务限流（按需同时挂载 "export"）
+  await next();
+});
+
+// 替换第 2 步中的默认注册（同一 Endpoint 只注册一次，避免旧路由先命中导致限制失效）
+transport.register(
+  new UniverFileEndpoint(fileService, {
+    maxUploadBytes: 20 * 1024 * 1024, // 限制上传体积（按实际读取字节计算）
+    uploadTimeoutMs: 60_000, // 上传超时，默认 10 分钟
+  }),
+);
+```
+
+完整权限策略见[身份与权限](/server/collaboration/identity-and-authorization)。
+
+## 5. 验证与排查 [#verify]
+
+接入自有应用后，用一份包含公式、样式和图片的真实文件完成“导入 → 多人打开并编辑 → 等待同步 → 导出 → 用桌面端 Office 打开检查”。
+
+| 现象 | 排查方向 |
+| --- | --- |
+| 导入或上传接口返回 404 | 确认已在 `transport` 上同时注册 `UniverFileEndpoint` 与 `UniverExchangeEndpoint`，且前后端接口前缀与反向代理转发路径一致 |
+| 导出文件缺少刚编辑的内容 | 确认导出前已执行 `await univerAPI.getCollaboration().flush(unitId)`，等待修改同步并确认后再触发导出 |
+| 任务失败或被权限拒绝 | 检查 `fileService`、`exchangeService` 与 `collabService` 三处 Middleware 权限规则 |
+| 导出提示配额或授权失败 | 监听 `IExchangeService.requestState$` 并按 `ErrorCode` 处理，见[导出授权与配额](/server/import-export/license#export-errors) |
+
+## 下一步
+
+- 调整浏览器端接口前缀、轮询超时或接入嵌入式附件：[浏览器配置与 OLE 附件](/server/import-export/browser)
+- 配置商业许可证、查剩余额度与处理错误码：[导出授权与配额](/server/import-export/license)
+- 需要脱离协同服务或自定义后端转换流程：[Node.js 转换库](/server/import-export/node)

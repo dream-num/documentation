@@ -1,7 +1,10 @@
 ---
 title: Configuración del navegador y adjuntos OLE
+description: Configura el prefijo de API personalizado y el tiempo máximo de sondeo de tareas de UniverExchangeClientPlugin, así como la visualización y edición de adjuntos OLE incrustados en el editor.
 icon: PanelsTopLeft
 ---
+
+Después de integrar `UniverExchangeClientPlugin` (consulta [Integración en aplicaciones colaborativas](/server/import-export/collaboration) para la integración colaborativa), sigue esta página para configurar el plugin del navegador si tu backend usa un prefijo de API personalizado, necesitas ajustar el tiempo máximo de sondeo de tareas o debes gestionar adjuntos OLE incrustados en el editor.
 
 ## Configuración de plugins [#exchange-client-configuration]
 
@@ -17,15 +20,29 @@ icon: PanelsTopLeft
 | `signUrlServerUrl` | `string` | `'/universer-api/file/{fileID}/sign-url'` | Punto final que firma URLs de archivo. Mantenga el marcador de posición `{fileID}`. |
 | `maxTimeoutTime` | `number` | `120000` | Tiempo máximo de consulta de una tarea de conversión, en milisegundos. |
 
+Cuando el backend utiliza un prefijo de rutas personalizado o necesitas ampliar el tiempo máximo de sondeo para archivos grandes, sobrescribe las direcciones correspondientes al registrar el plugin:
+
+```ts
+import { UniverExchangeClientPlugin } from '@univerjs-pro/exchange-client'
+
+const prefix = '/api/univer'
+
+univer.registerPlugin(UniverExchangeClientPlugin, {
+  uploadFileServerUrl: `${prefix}/stream/file/upload`,
+  importServerUrl: `${prefix}/exchange/{type}/import`,
+  exportServerUrl: `${prefix}/exchange/{type}/export`,
+  getTaskServerUrl: `${prefix}/exchange/task/{taskID}`,
+  signUrlServerUrl: `${prefix}/file/{fileID}/sign-url`,
+  maxTimeoutTime: 300_000,
+})
+```
+
 ## Adjuntos OLE [#ole-attachments]
 
-Los usuarios pueden descargar un archivo original cuando está disponible, renombrar un evento, y eliminar un accesorio si tienen permiso. Los archivos de imágenes y archivos PDF pueden ser previsualizados. Las previsiones de Office pasan a través de la conversión de Exchange JSON en un editor de sólo lectura temporal, y abrir una vista previa no crea un documento infantil perdurado.
-
-Convertir un archivo adjunto de Office en un documento en línea requiere un host colaborativo, permiso de edición, soporte de conversión, y `getLink`. La conversión crea un documento independiente y almacena su identidad en el archivo adjunto, así que más tarde abre la reutilización de ese documento. Editar el documento no sobreescribir los bytes originales de adjuntos.
-
-Uso de las exportaciones `oleAttachmentSource: 'original'` por defecto. `'online'` para incrustar la versión confirmada actual de cada documento convertido en línea en esa exportación; los originales almacenados no son reescritos. Edits deben sincronizarse antes de una exportación, y el backend debe autorizar el acceso a los documentos referenciados. Pase la opción como el segundo argumento a Docs y Slides export APIs, o como el cuarto argumento a Sheets export APIs. [API de exportación](/reference/facade/univer#exportsheetbyunitidasync).
-
-Para los apegos persistentes, Exchange presenta `fileID` y `sourceUnitID` que lo posee. Antes de convertirlo por referencia, el backend de importación debe validar cómo se relacionan los dos y comprobar el acceso del callador. Votar una tarea puede devolver `progress.stage` como `reading`, `converting`, `creating`, o `done`. Para una conversión personalizada UI, vea el [API de importación y progreso de archivos adjuntos](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress).
+- **Almacenamiento, vista previa y descarga**: Sheets, Docs y Slides guardan el archivo OLE original importado por separado de su imagen de vista previa. Cuando el archivo original está disponible, el usuario puede descargarlo, renombrarlo o (si tiene permisos) eliminar el adjunto. Las imágenes y los PDF admiten vista previa; la vista previa de Office se abre en un editor temporal de solo lectura mediante la conversión JSON de Exchange, sin crear un subdocumento persistente ni ejecutar aplicaciones nativas de Office ni macros.
+- **Conversión a documento en línea**: requiere que el host admita colaboración, tenga permisos de edición, admita la conversión y tenga configurado `getLink`. La conversión crea un documento independiente y guarda su identificador en el adjunto, de modo que al abrirlo posteriormente se reutiliza ese documento y editarlo no sobrescribe los bytes originales del adjunto; los adjuntos faltantes, de referencia externa o no compatibles conservan su estado original.
+- **Exportación y validación en el backend**: la exportación utiliza `oleAttachmentSource: 'original'` por defecto; al establecer `'online'`, incrusta solo en ese archivo exportado la versión confirmada actual de cada documento en línea (sin modificar los originales almacenados). Antes de exportar es necesario esperar a que finalice la sincronización y el backend debe validar los permisos de acceso a los documentos referenciados. Las API de exportación de Docs y Slides reciben esta opción como segundo parámetro y las de Sheets como cuarto parámetro (las variantes snapshot mantienen la misma posición); consulta la [API de exportación](/reference/facade/univer#exportsheetbyunitidasync).
+- **Conversión por referencia y progreso de tareas**: los adjuntos persistidos envían `fileID` y su `sourceUnitID` propietario; antes de convertir, el backend debe validar la relación de pertenencia entre ambos y los permisos del solicitante. El sondeo de tareas puede devolver `progress.stage` (`reading`, `converting`, `creating` o `done`); para crear una interfaz de progreso personalizada, consulta la [API de importación y progreso de archivos adjuntos](/reference/packages/plugins/univerjs-pro/exchange-client#attachment-imports-and-task-progress).
 
 ## Configurar los adjuntos OLE [#ole-configuration]
 
@@ -36,7 +53,7 @@ Para los apegos persistentes, Exchange presenta `fileID` y `sourceUnitID` que lo
 | <ConfigKey depth={0}>ole</ConfigKey> | `object` |  | Ajustes para apegos OLE. |
 | <ConfigKey depth={1}>getLink</ConfigKey> | `IOleConfig["getLink"]` |  | Construye el enlace de aplicación para un accesorio en línea. |
 | <ConfigKey depth={1}>attachmentIo</ConfigKey> | `object` |  | Lee y escribe el apego original en el almacenamiento de aplicaciones. |
-| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | Guarda el adjunto en la aplicación y lo asocia con esta unidad. |
+| <ConfigKey depth={2}>upload</ConfigKey> | `(file: File, targetUnitId: string) => Promise<IBaseAttachment>` |  | Guarda el adjunto en el almacenamiento de la aplicación y lo asocia con la Unit actual. |
 | <ConfigKey depth={2}>read</ConfigKey> | `(attachment: IBaseAttachment, signal?: AbortSignal) => Promise<Uint8Array>` |  | Lee los bytes del adjunto del almacenamiento de la aplicación. |
 | <ConfigKey depth={1}>previewOffice</ConfigKey> | `IOleConfig["previewOffice"]` |  | Supera el flujo de vista de Office. |
 | <ConfigKey depth={1}>createOfficePreview</ConfigKey> | `IOleConfig["createOfficePreview"]` |  | Construye una vista previa de Office con un callback de aplicación. |

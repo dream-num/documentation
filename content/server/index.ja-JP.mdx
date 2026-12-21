@@ -1,50 +1,48 @@
 ---
 icon: Server
-title: Server SDK の紹介
-description: アプリケーションのドキュメントサービス、ストレージ、アクセス権限を準備します。
+title: 概要とアーキテクチャ
+description: Univer Server SDK の全体アーキテクチャ、モジュールの責務、業務システムとの境界を理解し、サンプルから始めるか概念を体系的に読むかを選びます。
 ---
 
-**Univer Server SDKは、自分で組み立てるモジュールのセットです。** アプリケーションが必要とするモジュールを選択し、それらを独自のバックエンドに追加し、アプリケーションを展開します。認証、権限、ドキュメントの所有権、ファイルストレージ、および操作は、あなたの責任を維持します。
+Univer Server SDK は、アプリケーションの Node.js バックエンドに組み込む合成可能なモジュール群であり、Univer アプリケーションに複数人リアルタイム共同編集と Office ファイルのインポート/エクスポート機能を提供します。ブラウザーエディター（[Web SDK](/guides/sheets)）や業務 CLI（[AI SDK](/ai)）は、いずれもアプリケーション自身のバックエンドを通じてこれらの機能にアクセスします。
 
-このページでは、バックエンドのセットアップ、ストレージ、およびパーミッションについて説明します。 [コラボレーション統合](/server/collaboration/browser-integration) は、エディタを共有文書に接続し、[ファイルのインポートとエクスポートの概要](/server/import-export) はファイルアップロード、変換、およびダウンロードをカバーします。 アプリケーションが必要とする機能のガイドを読みます。 機能がライセンスを必要とする場合、[ライセンス構成](/server/license) から最初にライセンスを設定してください。 ブラウザでのみ編集することは、コラボレーションサービスを必要としません。
+## 全体アーキテクチャ [#architecture]
 
-## 統合の順序
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 20, \"rankSpacing\": 32, \"padding\": 12, \"wrappingWidth\": 260, \"curve\": \"monotoneX\"}}}%%\nflowchart LR\n    Human([\"人間のユーザー\"]) --> Web[\"<b>Web SDK</b><br/>ブラウザーエディター\"]\n    Agent([\"AI Agent\"]) --> CLI[\"<b>AI SDK</b><br/>業務 CLI\"]\n    Web --> App\n    CLI --> App\n    subgraph App[\"アプリケーションの Node.js バックエンド\"]\n        direction TB\n        Collab[\"<b>Collaboration SDK</b><br/>リアルタイム共同編集と拡張\"]\n        Exchange[\"<b>Exchange</b><br/>ファイル入出力\"]\n        Collab ~~~ Exchange\n    end\n    App --> Storage[(\"自社ストレージ<br/>データベース · オブジェクトストレージ<br/>Redis\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Human,Agent actor"} />
 
-1. [クイックスタートを実行する](/server/collaboration/quick-start)。同じ文書をブラウザーの 2 つのウィンドウで開き、どちらで編集しても変更がもう一方に反映されることを確認します。
-2. [永続性を追加](/server/collaboration/database-adapters#runnable-example): SQLiteの例を再起動し、値がパーシスンであることを確認します。
-3. [アイデンティティと権限の追加](/server/collaboration/identity-and-authorization#runnable-example):エディタとしてサインインし、ビューアとして、各ロールが許可する操作を比較します。
-4. [ブラウザアプリケーションを接続する](/server/collaboration/browser-integration): デモのアイデンティティ、ドキュメント作成、およびプロトコルアドレスを独自の実装に置き換えます。
-5. [拡張機能を選択する](/server/collaboration/examples): コアパスが動作した後、履歴、コメント、ワークツリー、または交換を追加します。 ファイル変換のみが必要な場合は、[取引銀行](/server/import-export/node)で起動します。
+- **アプリケーションの Node.js バックエンド**：必要に応じて Server SDK モジュールを組み立て、ユーザー認証・権限制御・業務 API を統合して自社でデプロイ・運用します。
+- **Collaboration SDK**：複数人リアルタイム共同編集（同時編集同期、オンラインメンバー表示とカーソル）およびバージョン履歴、コメント、Worktree などの共同編集拡張を提供します。ストレージアダプター経由でアプリケーションのデータベースを読み書きし、複数ノード構成では Redis と連携します。
+- **Exchange**：Office・PDF・Mermaid ファイルのインポート/エクスポートおよび添付ファイルストレージを提供します。共同編集アプリケーションでは Collaboration SDK と組み合わせて使用でき、非共同編集のユースケースでは [Node.js 変換ライブラリ](/server/import-export/node)を単体で呼び出すこともできます。
+- **自社ストレージ**：ドキュメント状態、アップロードファイル、業務メタデータはすべてアプリケーション自身のデータベース、オブジェクトストレージ、Redis に保存され、外部のホスト型サービスに依存しません。
 
-## 必要なサービスを選ぶ
+> 各モジュールは必要に応じて組み合わせられます。ブラウザー上のローカル編集のみが必要な場合は [Web SDK](/guides/sheets) を直接使用し、共同編集サービスなしで Node.js による Office ファイル変換のみが必要な場合は [Node.js 変換ライブラリ](/server/import-export/node)を直接使用します。
 
-| 要件 | バックエンドの準備 | 実装ガイド |
+## 業務システムとの責務分担 [#boundaries]
+
+<div className="[&_td:first-child]:whitespace-nowrap">
+
+| 領域 | 業務アプリケーションの責務 | Server SDK の責務 |
 | --- | --- | --- |
-| 共有ドキュメントの編集 | Collaboration SDK、ドキュメント保存、権限 | [共同編集クイックスタート](/server/collaboration/quick-start) |
-| Office ファイルの入出力 | 変換、アップロード、タスク照会、ダウンロード | [ファイル変換](/server/import-export/node)と [Exchange の例](/server/collaboration/examples#exchange) |
-| 履歴や共有コメント | それぞれのサービス、ストレージ、権限 | [拡張モジュール](/server/collaboration/extensions) |
+| **データとストレージ** | ユーザー・ディレクトリ・共有などの業務テーブルを維持し、`unitId` とドキュメントの紐付けを記録し、データベースとオブジェクトストレージを運用する | `unitId` ごとにドキュメント状態と変更を管理し、ストレージアダプターを通じてアプリケーション指定のデータベースとオブジェクトストレージを読み書きする |
+| **認証と権限** | ユーザーのログイン身元を検証し、ドキュメントのアクセス権限ポリシーを定義する | ドキュメントの読み書き、ファイルのアップロード/ダウンロード、インポート/エクスポートの境界で権限検証用の Middleware を提供する（フロントエンドの読み取り専用設定はサーバー側検証の代替にならない） |
+| **運用とスケーリング** | ドメインと HTTP / WebSocket リバースプロキシを用意し、ノード配置を計画する | バックエンドプロセス内で共同編集・変換モジュールを実行し、複数共同編集ノード（Redis）および独立したインポート/エクスポートノードの分離に対応する（[デプロイガイド](/server/deployment)を参照） |
 
-アプリケーションが実際に使用するサービスのみを統合します。 ファイル変換だけではコラボレーション編集を必要としません。 [SDK環境](/server/requirements)を最初にセットアップし、Univerパッケージのバージョンを互いに互換性のある状態に保ちます。
+</div>
 
-## アプリケーションとストレージの接続
+## 次のステップ [#next-steps]
 
-選択したサービスのサンプルを実行し、それを自分のバックエンドに接続します。 共同文書の場合、アプリケーションは文書を作成し、所有者を記録し、ドキュメントIDをブラウザに返します。 [モジュールの境界](/server/collaboration/modules)は作成APIをリストします。 ユーザーは、プロジェクト、フォルダはアプリケーションに残ります。
+### サンプルから素早く始める
 
-クイックスタートは編集内容をメモリに保持するため、サーバーを停止すると編集内容は失われます。[Database Adapter](/server/collaboration/database-adapters) の手順でデータベースを接続し、再起動後も保存済みの文書を開けることを確認します。
+まず動くコードを試してから必要に応じて概念を確認したい開発者は、サンプルのメインルートに沿って段階的に進めることができます。
 
-ファイルの変換は、アップロード、タスク、およびダウンロードのストレージを、それらをクリーンアップする方法とともに必要とします。 [交換例](/server/collaboration/examples#exchange)は、これを実施する方法を示しています。
+1. Node.js・データベース・OS・リソース要件を確認する：[環境とバージョンの要件](/server/requirements)
+2. 2 つのブラウザーでリアルタイム共同編集を動かし、最小モジュールをアプリへ組み込む：[クイックスタート](/server/collaboration/quick-start)
+3. データ永続化、権限、インポート/エクスポート、拡張機能、複数ノード構成を順に積み上げる：[共同編集のサンプル](/server/collaboration/examples)
 
-## ログインと権限の接続
+### 概念と統合を体系的に理解する
 
-[アイデンティティと権限](/server/collaboration/identity-and-authorization) では、既にインストールされているログイン認証情報を検証し、ユーザーがドキュメントを読んだり変更したりするかどうかを決定します。固定された例のユーザーと、それらに付属するすべてのルールを置き換えます。
+アーキテクチャ境界の評価、業務システムとの統合設計、または本番リリース準備を行う場合は、トピック別に参照できます。
 
-許可チェックは、ドキュメントの読み込み、コラボレーション接続、編集の送信、および有効化時、履歴、コメント、およびダウンロードをカバーする必要があります。 読み取り専用ブラウザエディタは、サーバー上の許可チェックを置き換えません。
-
-## デプロイとフロントエンドの接続
-
-アプリケーションドメインからインターフェイスをサーブします。コラボレーションでは、プロキシはHTTPとWebSocketの両方のトラフィックを転送し、HTTPSページはWSSを使用する必要があります。アップロードサイズを制限し、変換障害とタイムアウトを処理します。 1つのマシンがもはや十分でないと、[導入ガイド](/server/deployment)は、サービスを分割し、複数のコラボレーションノードを実行する方法について説明します。
-
-バックエンドが準備完了したら、機能統合を完了します。
-
-- [コラボレーション統合](/server/collaboration/browser-integration):エディタを接続し、共有文書を作成および開いたり、変更が両側に表示されることを確認します。
-- [ファイルのインポートとエクスポートの概要](/server/import-export): アップロード、変換、ダウンロードを接続し、実際のファイルで結果を確認します。
+- **共同編集コアと業務統合**：まず [Collaboration SDK の概要](/server/collaboration/overview)と[モジュールの境界と連携関係](/server/collaboration/modules)で全体モデルを把握し、必要に応じて [Database Adapter](/server/collaboration/database-adapters)、[本人確認と認可](/server/collaboration/identity-and-authorization)、[ブラウザー側の統合](/server/collaboration/browser-integration)、[共同編集の拡張モジュール](/server/collaboration/extensions)を読み進めてください。
+- **ファイルのインポートとエクスポート**：まず[概要とアーキテクチャ](/server/import-export)で 3 層アーキテクチャと対応形式を確認し、ユースケースに応じて[共同編集アプリへの統合](/server/import-export/collaboration)または [Node.js 変換ライブラリ](/server/import-export/node)へ進んでください。
+- **本番運用とスケーリング**：[ライセンス構成](/server/license)、[デプロイガイド](/server/deployment)、[共同編集の性能テストレポート](/server/collaboration/performance)を確認してください。
