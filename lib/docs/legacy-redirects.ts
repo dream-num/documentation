@@ -81,7 +81,6 @@ export const LEGACY_DOCS_PATHS: ReadonlyMap<string, string> = new Map([
   ['/guides/sheets/pro-features/server/quick-start', '/server/deployment'],
   ['/guides/sheets/pro-features/server/sre-manual', '/server/deployment'],
   ['/server/architecture', '/server#architecture'],
-  ['/server/import-export/collaboration', '/server/collaboration/extensions/exchange'],
   // The old introduction section, now /overview and the blog
   ['/introduction', '/overview'],
   ['/introduction/architecture/formula', '/blog/formula'],
