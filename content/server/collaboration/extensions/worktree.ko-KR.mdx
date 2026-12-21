@@ -43,9 +43,11 @@ Worktree[^document-worktree]는 [핵심 협업](/server/collaboration/quick-star
 
 Agent가 초안을 수정하는 사이 다른 사용자가 트렁크를 업데이트할 수 있습니다. 병합 시 Worktree는 트렁크를 그대로 덮어쓰지 않고 다음 메커니즘으로 미리보기와 병합을 수행합니다.
 
-- **Unit별 OT 병합, Unit 간 비원자적 처리**: `mergeWorktree()`는 각 Unit의 트렁크 기준선 대비 초안 변경 사항을 하나씩 읽어 핵심 Collaboration Service를 통해 트렁크 최신 revision에 OT 병합을 수행합니다. 다중 문서 병합은 Unit 간 원자성을 보장하지 않으므로, 애플리케이션은 각 Unit의 `mergeResult`(`merged`, `unchanged`, `removed`, `conflict` 또는 `failed`)를 개별적으로 읽어 표시해야 합니다.
-- **충돌·실패 시 `ready` 복귀 및 이어서 병합 지원**: 어느 한 Unit이라도 병합 결과가 `conflict` 또는 `failed`이면 Worktree는 `merging`에서 `ready`로 복귀합니다. 이미 병합이 완료된 Unit은 종료 상태 결과가 유지되어 `mergeWorktree()`를 다시 호출할 때 자동으로 건너뜁니다. 애플리케이션은 실패 원인에 따라 재시도 안내, `reopenWorktree()`를 통한 초안 조정 또는 폐기를 선택할 수 있습니다.
-- **검수 단계에서 읽기 전용 병합 미리보기 사전 확인**: `ready` 상태에서는 개별 Unit에 대해 `evaluateWorktreeUnitMerge()`(프런트엔드는 `worktreeClient.evaluateUnitMerge()`)를 호출해 병합 결과를 사전에 평가할 수 있습니다. 이 평가는 트렁크나 초안 상태를 변경하지 않고 `readUnitData` 권한만 검증하며 다음 다섯 가지 상태 중 하나를 반환합니다.
+- **OT로 초안을 새 제출로 트렁크에 병합**: `mergeWorktree()`는 각 Unit의 기준선부터 Ready까지의 초안 changeset 시퀀스를 하나씩 읽어, 하나의 새 제출로서 핵심 Collaboration Service를 통해 트렁크 최신 revision에 OT 병합을 수행합니다.
+  - **변환 가능한 동시 수정**: OT가 자동으로 조율하며 충돌을 발생시키지 않습니다. 예를 들어 트렁크에 행이나 열이 삽입되면 초안에서 아래쪽 셀을 수정한 내용이 새 위치로 자동 이동합니다(수식 참조도 함께 조정됨). 초안과 트렁크가 같은 셀을 수정한 경우 나중에 병합되는 새 제출인 초안이 트렁크 값을 덮어쓰므로, 검수 UI는 병합 미리보기나 [콘텐츠 비교](/overview/features/shared/compare)를 함께 활용해 덮어쓰이는 트렁크 변경 사항을 검수자에게 보여 주어야 합니다.
+  - **변환할 수 없는 충돌(`conflict`)**: 트렁크의 동시 수정으로 인해 초안 changeset을 변환할 수 없는 경우(예: 초안이 수정한 행을 트렁크가 삭제한 경우), 평가 또는 병합은 `status: "conflict"`(`OT_CONFLICT`, `retryable: false`)를 반환하며 트렁크는 그대로 유지됩니다. 병합은 기준선 이후 전체 초안 changeset 시퀀스를 재생하므로, 기존 초안에 실행 취소나 초기화 작업을 추가하는 것만으로는 충돌을 해소할 수 없습니다. `reopenWorktree()` 후 `setUnitRemoved()`를 호출해 해당 Unit을 Worktree에서 제거하거나, `discardWorktree()`로 해당 Worktree를 폐기해야 합니다.
+- **Unit 간 비원자적 처리, 이어서 병합 지원**: 다중 문서 병합은 Unit 간 원자성을 보장하지 않으므로, 애플리케이션은 각 Unit의 `mergeResult`(`merged`, `unchanged`, `removed`, `conflict` 또는 `failed`)를 개별적으로 읽어 표시해야 합니다. 어느 한 Unit이라도 `conflict` 또는 `failed`를 반환하면 Worktree는 `merging`에서 `ready`로 복귀합니다. 이미 병합이 완료된 Unit은 종료 상태 결과가 유지되어 `mergeWorktree()`를 다시 호출할 때 자동으로 건너뜁니다.
+- **검수 단계에서 읽기 전용 병합 미리보기 사전 확인**: `ready` 상태에서는 개별 Unit에 대해 `evaluateWorktreeUnitMerge()`(프런트엔드는 `worktreeClient.evaluateUnitMerge()`)를 호출해 병합 결과를 사전에 평가할 수 있습니다. 이 평가는 트렁크나 초안 상태를 변경하지 않고 초안 측과 트렁크 측의 `readUnitData` 권한만 검증하며 다음 다섯 가지 상태 중 하나를 반환합니다.
   - `not-behind`: 가져온 이후 트렁크에 새 제출이 없어 바로 병합 가능
   - `preview`: 트렁크에 새 제출이 있지만 OT로 자동 병합 가능하며, 병합된 정적 미리보기 스냅샷을 반환(프런트엔드 읽기 전용 렌더링에 전달 가능)
   - `conflict`: 초안과 현재 트렁크 사이에 OT 충돌이 있어 자동 병합 불가
@@ -223,7 +225,7 @@ const result = await worktreeClient.mergeWorktree(worktreeID);
 
 - **트렁크와 초안 보기 전환**: 트렁크를 볼 때는 핵심 협업 주소를 전달하고, 초안 검수로 전환할 때는 `draftConfig`(`snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl`, `wsSessionTicketUrl` 덮어쓰기)를 펼칩니다. Worktree가 `merged` 또는 `discarded`에 도달하면 초안 채널이 닫히므로 UI는 트렁크 보기로 돌아가야 합니다.
 - **정적 병합 미리보기 및 실시간 상태 푸시(선택)**:
-  - `evaluation.status === "preview"`일 때 `evaluation.preview`를 `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`에 전달해 읽기 전용 `UniverCollaborationClientPlugin`으로 병합된 정적 스냅샷을 렌더링할 수 있습니다(WebSocket 연결을 열지 않으며 추가 스냅샷 요청도 보내지 않습니다).
+  - `evaluation.status === "preview"`일 때 `evaluation.preview`를 `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`에 전달하고, 이를 `UniverCollaborationClientPlugin`에 넘겨 병합된 읽기 전용 정적 스냅샷을 렌더링할 수 있습니다(WebSocket 연결을 열지 않으며 추가 스냅샷 요청도 보내지 않습니다).
   - Agent나 다른 검수자의 상태 변경에 반응해야 한다면 `WorktreeEventClient`로 `/events` 푸시를 구독해 `onChange(worktree => ...)` 콜백에서 상태와 작업 버튼을 동기화할 수 있습니다(전체 API는 `@univerjs-pro/collaboration-worktree-client`의 npm 패키지 README 참고).
 - **전체 예제**: 브라우저 측 상태 전환과 보기 전환 구현은 [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)를 참고하세요.
 

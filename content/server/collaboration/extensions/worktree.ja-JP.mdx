@@ -43,9 +43,11 @@ Worktree[^document-worktree] は、[共同編集コア](/server/collaboration/qu
 
 Agent がドラフトを編集している間に、トランクが他ユーザーによって更新されている場合があります。マージ時に Worktree はトランクを直接上書きせず、以下の仕組みでプレビューとマージを行います。
 
-- **Unit ごとの OT マージ（Unit 横断は非アトミック）**：`mergeWorktree()` は各 Unit についてトランクのベースラインからのドラフト差分を順に読み取り、コアの Collaboration Service を通じてトランクの最新 revision に対して OT マージを実行します。複数ドキュメントのマージは Unit 間でアトミックではないため、アプリケーションは各 Unit の `mergeResult`（`merged`、`unchanged`、`removed`、`conflict`、`failed`）を個別に読み取って表示する必要があります。
-- **競合・失敗時は `ready` に戻り、途中から再開可能**：いずれかの Unit のマージ結果が `conflict` または `failed` になった場合、Worktree は `merging` から `ready` に戻ります。すでにマージが完了した Unit は終端結果が保持され、再度 `mergeWorktree()` を呼び出した際に自動でスキップされます。アプリケーションは失敗理由に応じて再試行、`reopenWorktree()` によるドラフト調整、または破棄をユーザーに案内できます。
-- **レビュー段階での読み取り専用マージプレビュー**：`ready` 状態では、単一の Unit に対して `evaluateWorktreeUnitMerge()`（フロントエンドでは `worktreeClient.evaluateUnitMerge()`）を呼び出してマージ結果を事前評価できます。この評価はトランクやドラフトの状態を変更せず、`readUnitData` 権限のみを検証し、次の 5 種類のステータスのいずれかを返します。
+- **OT によりドラフトを新規コミットとしてトランクへマージ**：`mergeWorktree()` は各 Unit についてベースラインから Ready までのドラフト changeset 配列を順に読み取り、1 つの新規コミットとしてコアの Collaboration Service を通じてトランクの最新 revision に対して OT マージを実行します。
+  - **変換可能な同時編集**：OT によって自動的に調整され、競合は報告されません。たとえば、トランク側で行や列が挿入された場合、ドラフト側による下方のセルへの編集は新しい位置へ自動的にシフトされます（数式参照もあわせて調整されます）。ドラフトとトランクで同じセルを編集した場合は、後からマージされる新規コミットであるドラフトの値がトランクの値を上書きします。レビュー画面では、マージプレビューや[コンテンツ比較](/overview/features/shared/compare)と組み合わせて、上書きされるトランク側の変更をレビュー担当者へ提示してください。
+  - **変換不可能な競合（`conflict`）**：トランク側の同時編集によりドラフトの changeset を変換できなくなった場合（例：ドラフトで編集した行がトランク側で削除された場合）、評価またはマージは `status: "conflict"`（`OT_CONFLICT`、`retryable: false`）を返し、トランクは変更されません。マージ時はベースライン以降のドラフト changeset 配列全体をリプレイするため、元のドラフトに元に戻す操作やクリア操作を追加しても競合は解消できません。`reopenWorktree()` の後に `setUnitRemoved()` で該当 Unit を Worktree から除外するか、`discardWorktree()` でその Worktree 自体を破棄してください。
+- **Unit 横断は非アトミック、途中から再開可能**：複数ドキュメントのマージは Unit 間でアトミックではないため、アプリケーションは各 Unit の `mergeResult`（`merged`、`unchanged`、`removed`、`conflict`、または `failed`）を個別に読み取って表示する必要があります。いずれかの Unit が `conflict` または `failed` を返すと、Worktree は `merging` から `ready` に戻ります。すでにマージが完了した Unit は終端結果が保持され、再度 `mergeWorktree()` を呼び出した際に自動でスキップされます。
+- **レビュー段階での読み取り専用マージプレビュー**：`ready` 状態では、単一の Unit に対して `evaluateWorktreeUnitMerge()`（フロントエンドでは `worktreeClient.evaluateUnitMerge()`）を呼び出してマージ結果を事前評価できます。この評価はトランクやドラフトの状態を変更せず、ドラフト側とトランク側の `readUnitData` 権限のみを検証し、次の 5 種類のステータスのいずれかを返します。
   - `not-behind`：取り込み以降トランクに新規コミットがなく、そのままマージ可能。
   - `preview`：トランクに新規コミットがあるものの OT で自動マージ可能。マージ後の静的プレビュースナップショットを返却（フロントエンドで読み取り専用レンダリング可能）。
   - `conflict`：ドラフトと現在のトランク間に OT 競合があり、自動マージ不可。
@@ -223,7 +225,7 @@ const result = await worktreeClient.mergeWorktree(worktreeID);
 
 - **トランクビューとドラフトビューの切り替え**：トランク閲覧時は共同編集コアの URL を渡し、ドラフトレビューへ入る際は `draftConfig` を展開します（`snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl`、`wsSessionTicketUrl` を上書き）。Worktree が `merged` または `discarded` になるとドラフトチャネルは閉じられるため、画面をトランクビューへ切り替えてください。
 - **静的マージプレビューとリアルタイム状態プッシュ（任意）**：
-  - `evaluation.status === "preview"` の場合、`evaluation.preview` を `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` に渡し、読み取り専用の `UniverCollaborationClientPlugin` へ渡すことでマージ後の静的スナップショットをレンダリングできます（WebSocket 接続や追加のスナップショットリクエストは発生しません）。
+  - `evaluation.status === "preview"` の場合、`evaluation.preview` を `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` に渡し、`UniverCollaborationClientPlugin` へ渡すことでマージ後の読み取り専用静的スナップショットをレンダリングできます（WebSocket 接続や追加のスナップショットリクエストは発生しません）。
   - Agent や他のレビュー担当者による状態変化に追従したい場合は、`WorktreeEventClient` で `/events` プッシュを購読し、`onChange(worktree => ...)` コールバック内で状態や操作ボタンを同期更新できます（完全な API は `@univerjs-pro/collaboration-worktree-client` の npm パッケージ README を参照してください）。
 - **完全サンプル**：ブラウザー側の状態遷移とビュー切り替えは [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts) を参照してください。
 
