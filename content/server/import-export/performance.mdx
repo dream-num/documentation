@@ -1,47 +1,61 @@
 ---
 icon: Gauge
-title: Import & Export Performance Benchmark & Deployment Guide
-description: Benchmark results for @univerjs-pro/exchange-node across workbook sizes up to 1 million cells, server specs, and concurrency levels, with sizing, pool isolation, timeout, and OOM isolation guidance.
+title: Import and export performance test report
+description: Benchmark environment, method, metrics, and results for server-side .xlsx import and export with @univerjs-pro/exchange-node, plus sizing, worker isolation, and timeout patterns.
 ---
 
-This report evaluates the latency and memory characteristics of `@univerjs-pro/exchange-node` for server-side `.xlsx` import and export across workbooks ranging from 10,000 to 1,000,000 cells, and provides production deployment recommendations.
+We measured server-side `.xlsx` import and export latency and process memory for `@univerjs-pro/exchange-node` across workbooks from 10,000 to 1,000,000 cells, three server sizes, and concurrency levels up to 8. Use these results to estimate node sizing, separate large workbooks from interactive traffic, and bound conversion timeouts and memory usage.
 
-## Test Environment
+## Test environment
 
-Benchmarks ran on dedicated 9th-generation cloud compute instances with fixed OS and runtime versions. Each fixture ran in an isolated process to prevent Peak RSS carry-over between runs.
+Each fixture ran in an isolated Node.js process on a dedicated 9th-generation Alibaba Cloud ECS instance so Peak RSS from one fixture did not carry over to the next.
 
-| Item | Configuration |
+| Component | Configuration |
 | --- | --- |
-| Univer Exchange SDK Version | `@univerjs-pro/exchange-node` `1.7.0-alpha.2` (native binding `1.4.0-alpha.2`) |
-| OS & Runtime | Ubuntu Linux, Node.js 24 |
-| Instance Specs | Alibaba Cloud ECS `ecs.c9i.large` (2 vCPU, 4 GiB), `ecs.c9i.xlarge` (4 vCPU, 8 GiB), `ecs.c9i.2xlarge` (8 vCPU, 16 GiB), Intel Xeon 6982P-C |
-| Measurement | Warmed-up `importBuffer` + `exportToBuffer` rounds per fixture, recording import/export latency, end-to-end P95 round-trip latency, and process Peak RSS |
+| Univer Exchange SDK version | `@univerjs-pro/exchange-node` `1.7.0-alpha.2` (native binding `1.4.0-alpha.2`) |
+| OS and runtime | Ubuntu Linux, Node.js 24 |
+| Test nodes | Alibaba Cloud ECS `ecs.c9i.large` (2 vCPUs, 4 GiB), `ecs.c9i.xlarge` (4 vCPUs, 8 GiB), `ecs.c9i.2xlarge` (8 vCPUs, 16 GiB), Intel Xeon 6982P-C |
 
-## Test Fixtures
+## Test workbooks
 
-Each fixture contains numbers, text, and row-level formulas (20 columns per row, including 3 formula columns):
+Each workbook has 20 columns per row containing numbers, text, and three row-level formula columns.
 
-| Fixture | File Size | Cells | Typical Workload |
+| Fixture | File size | Populated cells | Typical workload |
 | --- | ---: | ---: | --- |
-| `small-10k` | 66.3 KB | 10,000 (500×20) | High-frequency operational sheets |
-| `medium-100k` | 655.1 KB | 100,000 (5,000×20) | Financial / ERP reports |
+| `small-10k` | 66.3 KB | 10,000 (500×20) | Operational sheets |
+| `medium-100k` | 655.1 KB | 100,000 (5,000×20) | Financial and ERP reports |
 | `large-500k` | 3.29 MB | 500,000 (25,000×20) | Heavy detail workbooks |
 | `xlarge-1m` | 6.60 MB | 1,000,000 (50,000×20) | Extra-large detail workbooks |
 
-## Benchmark Results
+## Method
 
-### Single-Concurrency Scaling (`concurrency = 1`)
+- **Warm-up**: Each isolated process runs one `importBuffer` warm-up pass before sampling.
+- **Sampling**: Single-concurrency runs (`concurrency = 1`) execute 5 measured rounds per fixture. Concurrent runs (`concurrency = 4` and `concurrency = 8`) execute 3 measured rounds per fixture, dispatching `concurrency` parallel `importBuffer` → `exportToBuffer` round-trips per round.
+- **Formula calculation**: Both import and export run with `FormulaCalculationMode.NO` so the numbers reflect file parsing and serialization overhead rather than formula recalculation.
 
-Values show Import / Export / End-to-End P95 / Process Peak RSS:
+## Metrics
+
+| Metric | Definition |
+| --- | --- |
+| Import | Mean `importBuffer` duration across measured operations. |
+| Export | Mean `exportToBuffer` duration across measured operations. |
+| P95 | 95th percentile of end-to-end round-trip duration (`importBuffer` + `exportToBuffer`). |
+| Peak RSS | Maximum `process.memoryUsage().rss` observed in the isolated process after each import and export call. |
+
+## Results
+
+### Single-concurrency scaling (`concurrency = 1`)
+
+Each cell reports `Import / Export / P95 / Peak RSS`:
 
 | Fixture | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
 | --- | --- | --- | --- |
-| `small-10k` (10k cells) | 22.6 ms / 25.6 ms / **50.5 ms** / 309.4 MB | 21.2 ms / 23.0 ms / **45.5 ms** / 314.6 MB | 21.0 ms / 22.4 ms / **45.1 ms** / 316.4 MB |
-| `medium-100k` (100k cells) | 208.8 ms / 193.9 ms / **424.9 ms** / 468.2 MB | 173.7 ms / 139.8 ms / **316.8 ms** / 465.6 MB | 173.4 ms / 120.5 ms / **296.5 ms** / 472.0 MB |
-| `large-500k` (500k cells) | 754.2 ms / 956.9 ms / **1,779.1 ms** / 792.9 MB | 545.6 ms / 654.7 ms / **1,230.7 ms** / 923.8 MB | 462.5 ms / 710.4 ms / **1,406.0 ms** / 931.1 MB |
-| `xlarge-1m` (1M cells) | 1,572.9 ms / 1,925.8 ms / **3,588.7 ms** / 1,126.5 MB | 1,116.5 ms / 1,376.9 ms / **2,531.0 ms** / 1,185.0 MB | 940.3 ms / 1,169.6 ms / **2,115.8 ms** / 1,217.4 MB |
+| `small-10k` (10k cells) | 21.2 ms / 25.1 ms / **49.5 ms** / 318.5 MB | 21.0 ms / 22.6 ms / **45.8 ms** / 322.7 MB | 21.9 ms / 22.4 ms / **47.5 ms** / 312.7 MB |
+| `medium-100k` (100k cells) | 179.7 ms / 179.0 ms / **388.0 ms** / 477.2 MB | 179.6 ms / 139.3 ms / **328.5 ms** / 535.8 MB | 183.9 ms / 123.8 ms / **314.3 ms** / 485.8 MB |
+| `large-500k` (500k cells) | 717.7 ms / 851.6 ms / **1,579.4 ms** / 783.9 MB | 551.8 ms / 666.5 ms / **1,245.3 ms** / 931.9 MB | 487.5 ms / 723.1 ms / **1,368.2 ms** / 981.6 MB |
+| `xlarge-1m` (1M cells) | 1,442.4 ms / 1,794.2 ms / **3,351.6 ms** / 1,184.4 MB | 1,113.3 ms / 1,431.8 ms / **2,740.3 ms** / 1,201.6 MB | 979.0 ms / 1,220.8 ms / **2,225.4 ms** / 1,340.2 MB |
 
-### Concurrent Throughput (`concurrency = 4` and `concurrency = 8`)
+### Concurrent throughput (`concurrency = 4` and `concurrency = 8`)
 
 | Scenario | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
 | --- | --- | --- | --- |
@@ -50,39 +64,71 @@ Values show Import / Export / End-to-End P95 / Process Peak RSS:
 | `medium-100k` (`c=4`) | P95 **1,295.3 ms** / Peak RSS 687.1 MB | P95 **641.6 ms** / Peak RSS 725.2 MB | P95 **467.2 ms** / Peak RSS 729.6 MB |
 | `medium-100k` (`c=8`) | P95 **2,539.4 ms** / Peak RSS 786.0 MB | P95 **1,246.5 ms** / Peak RSS 862.6 MB | P95 **784.0 ms** / Peak RSS 869.7 MB |
 
-> These figures are measured on representative numeric, text, and formula fixtures for capacity planning reference. Actual latency and memory usage vary with styling complexity, embedded media size, and formula calculation mode; validate against your own representative workbooks before production rollout.
+> Actual latency and memory vary with styling density, embedded images, and formula calculation mode. Re-measure with representative production workbooks before locking in quotas.
 
-## Production Sizing & Deployment Recommendations
+## Interpreting and applying the results
 
-File import/export is both **CPU-bound** (XML parsing and compression) and **peak-memory-bound** (snapshot assembly).
+- **Small and medium workbooks scale with concurrency, not single-request cores**: At `c=1`, `small-10k` stays near 46–50 ms on all three node sizes. Under `c=8`, moving from `2c4g` to `8c16g` cuts `small-10k` P95 from 289.7 ms to 111.4 ms and `medium-100k` P95 from 2,539.4 ms to 784.0 ms.
+- **Large workbooks are memory- and CPU-heavy**: A single `xlarge-1m` round-trip reaches 1.2–1.3 GiB Peak RSS. Running several 1M-cell conversions on the same node competes with smaller interactive requests and risks OOM kills.
 
-### Concurrency Control & Pool Isolation
+### Pool separation and starting-point sizing
 
-Enforce a **bounded concurrency semaphore and bounded queue** at the ingress layer (returning `429 Too Many Requests` when saturated), and separate workloads into two dedicated pools so oversized workbooks never stall high-frequency small requests:
+Enforce a bounded concurrency limit and bounded queue at your ingress layer (return `429 Too Many Requests` when full), and split traffic into two pools. Treat the thresholds below as starting points to tune against your own SLA and sample files:
 
-| Pool | Recommended Node Spec | Recommended Max Concurrency / Node | Timeout | Scaling Strategy | Workload Scope |
+| Pool | Starting node spec | Starting max concurrency / node | Starting timeout | Scaling strategy | Workload scope |
 | --- | --- | ---: | ---: | --- | --- |
-| **Small/Medium Fast Pool** | `4c8g` or `8c16g` | `4` on `4c8g`; `6–8` on `8c16g` | `15s` | **Horizontal scaling** (add replicas) | `< 2 MB` or `< 100k` cells |
-| **Large Isolated Pool** | `8c16g` or larger | `1–2` | `60s–90s` | **Vertical scaling** when single-file memory dominates | `>= 2 MB` or `500k–1M+` cells |
+| Small/medium fast pool | `4c8g` or `8c16g` | `4` on `4c8g`; `6–8` on `8c16g` | `15s` | Scale horizontally (add replicas) | `< 2 MB` or `< 100k` cells |
+| Large isolated pool | `8c16g` or larger | `1–2` | `60s–90s` | Scale vertically when single-file RSS dominates | `>= 2 MB` or `500k–1M+` cells |
 
-### Horizontal vs. Vertical Scaling
+For multi-node topologies and separating import/export from collaboration nodes, see the [Deployment guide](/server/deployment).
 
-- **Scale horizontally first** when throughput is constrained by concurrent small-to-medium files: adding `4c8g` / `8c16g` replicas scales throughput cleanly while minimizing blast radius.
-- **Scale vertically** when a single oversized workbook approaches node memory capacity: adding replicas cannot prevent single-request OOMs.
+## Process timeout and OOM isolation
 
-## Process Timeout & OOM Blast-Radius Isolation
+`Promise.race` in your main Node.js process returns a timeout error to the caller, but it does not abort native Rust conversion work already running on the worker thread. To guarantee hard timeouts and contain OOM kills, run conversions in dedicated child processes and pass file paths over IPC instead of multi-MB `Buffer` payloads.
 
-Using `Promise.race` inside the main Node.js process returns a timeout error to the caller but **does not stop underlying native conversion work**. In production, run file conversions inside a **dedicated warm Worker child process pool**:
+```ts
+import { fork } from "node:child_process";
 
-1. **Warm Worker pool + file-path handoff**: Keep a fixed pool of pre-warmed Worker child processes (avoiding cold `fork` startup per request) and pass temporary file paths over IPC rather than serializing multi-MB `Buffer` payloads over Node IPC.
-2. **Hard timeout reclamation**: When a job exceeds its pool deadline, send `SIGTERM` to the Worker, escalate to `SIGKILL` after a `2s` grace period to immediately reclaim all CPU and native memory, and let the pool spawn a fresh replacement Worker.
-3. **Process-level OOM containment**: Even if an anomalous or oversized file triggers an OS OOM Kill, only that single Worker child exits while the API gateway and collaboration server remain unaffected.
-4. **Periodic Worker recycling**: Recycle Workers gracefully when idle after a configured job count or when `process.memoryUsage().rss` exceeds your threshold so native allocator high-water marks return to baseline.
-5. **Balance V8 heap and native memory**: Container memory limits cover both Node.js V8 heap and native Rust allocations. Leave ample container headroom outside `--max-old-space-size` for native XLSX parsing and snapshot assembly.
+export function convertInChild(
+  workerScript: string,
+  payload: { inputPath: string; outputPath: string },
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = fork(workerScript, [], { serialization: "json" });
+    let settled = false;
 
-## Official Example Implementations
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      err ? reject(err) : resolve();
+    };
 
-Explore complete, runnable import/export implementations in the official example repositories:
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
 
-- **Node.js CLI file exchange example**: [`dream-num/univer-cli-examples` — `examples/02-file-exchange`](https://github.com/dream-num/univer-cli-examples/tree/main/examples/02-file-exchange)
-- **Collaboration server exchange integration example**: [`dream-num/univer-collaboration-examples` — `examples/exchange`](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)
+    child.once("message", (msg: { ok: boolean; error?: string }) => {
+      finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+Inside `workerScript`, call `importFile` and `exportToFile` from `@univerjs-pro/exchange-node` and report `{ ok: true }` back via `process.send`.
+
+In production:
+
+- **Reuse a warm worker pool** rather than cold-forking on every request, and replace a worker only after a timeout, crash, or OOM kill.
+- **Recycle workers on an RSS threshold** (or after a fixed count of large jobs) during idle windows so native allocator high-water marks return to baseline.
+- **Reserve container memory outside V8**: Set `--max-old-space-size` well below the container memory limit so native XLSX parsing and snapshot assembly have headroom.
+
+For SDK installation, UnitData/Snapshot APIs, and runnable examples, see [Node.js conversion library](/server/import-export/node).

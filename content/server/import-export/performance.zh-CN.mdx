@@ -1,45 +1,59 @@
 ---
 icon: Gauge
-title: 导入导出性能测试报告与部署指南
-description: 评估 @univerjs-pro/exchange-node 在不同工作簿规模、服务器规格与并发度下的导入导出性能表现，并提供分池、扩缩容、进程超时与防 OOM 实践方案。
+title: 导入导出性能测试报告
+description: "@univerjs-pro/exchange-node 服务端 .xlsx 导入导出的测试环境、方法、指标与实测结果，以及分池规格、子进程隔离与超时控制方案。"
 ---
 
-本报告评估 `@univerjs-pro/exchange-node` 在服务端处理 `.xlsx` 文件导入与导出时的延迟与内存表现，涵盖从 1 万单元格到 100 万单元格的工作簿规模与多档并发负载，并结合实测结果给出生产部署建议。
+我们测试了 `@univerjs-pro/exchange-node` 在 1 万到 100 万单元格工作簿、三种服务器规格及最高 8 并发下的服务端 `.xlsx` 导入导出延迟与内存占用。你可以根据这些数据规划节点规格、拆分大表与常规请求，并设计超时回收与防 OOM 隔离策略。
 
 ## 测试环境
 
-测试在阿里云第 9 代计算型 ECS 独占节点上运行，固定操作系统与运行时版本。每个测试样章均在独立进程中执行，避免不同规模样章之间的峰值内存（Peak RSS）残留干扰。
+每个测试样章都在阿里云第 9 代计算型 ECS 独占节点的独立 Node.js 进程中运行，避免不同规模样章之间的峰值内存（Peak RSS）互相残留。
 
-| 项目 | 配置 |
+| 组件 | 配置 |
 | --- | --- |
 | Univer Exchange SDK 版本 | `@univerjs-pro/exchange-node` `1.7.0-alpha.2`（原生绑定 `1.4.0-alpha.2`） |
 | 操作系统与运行时 | Ubuntu Linux，Node.js 24 |
 | 测试节点规格 | 阿里云 ECS `ecs.c9i.large`（2 vCPU、4 GiB）、`ecs.c9i.xlarge`（4 vCPU、8 GiB）、`ecs.c9i.2xlarge`（8 vCPU、16 GiB），Intel Xeon 6982P-C |
-| 采样方式 | 每个样章预热后执行多轮导入（`importBuffer`）与导出（`exportToBuffer`），记录单次导入/导出耗时、端到端往返 P95 延迟与进程峰值常驻内存（Peak RSS） |
 
 ## 测试样章
 
-测试样章由数字、文本与同行引用公式构成（每行 20 列，其中 3 列为公式）：
+每个工作簿每行包含 20 列，由数字、文本与 3 列同行引用公式组成。
 
-| 样章名称 | 文件大小 | 单元格数 | 典型业务场景 |
+| 样章 | 文件大小 | 有效单元格数 | 典型业务场景 |
 | --- | ---: | ---: | --- |
 | `small-10k` | 66.3 KB | 10,000（500×20） | 高频中小业务表 |
-| `medium-100k` | 655.1 KB | 100,000（5,000×20） | 中型财务 / ERP 报表 |
+| `medium-100k` | 655.1 KB | 100,000（5,000×20） | 财务与 ERP 报表 |
 | `large-500k` | 3.29 MB | 500,000（25,000×20） | 重型明细大表 |
 | `xlarge-1m` | 6.60 MB | 1,000,000（50,000×20） | 超大明细工作簿 |
+
+## 测试方法
+
+- **预热**：每个独立进程在采样前先执行 1 次 `importBuffer` 预热。
+- **采样**：单并发场景（`concurrency = 1`）每个样章执行 5 轮测量；多并发场景（`concurrency = 4` 与 `concurrency = 8`）每个样章执行 3 轮测量，每轮并行发起 `concurrency` 组 `importBuffer` → `exportToBuffer` 往返。
+- **公式计算模式**：导入与导出均使用 `FormulaCalculationMode.NO`，反映纯文件解析与序列化开销，不包含公式重算耗时。
+
+## 指标说明
+
+| 指标 | 定义 |
+| --- | --- |
+| 导入耗时 | 所有采样轮次中单次 `importBuffer` 耗时的平均值。 |
+| 导出耗时 | 所有采样轮次中单次 `exportToBuffer` 耗时的平均值。 |
+| P95 | 端到端往返耗时（`importBuffer` + `exportToBuffer`）的第 95 百分位数。 |
+| 峰值 RSS | 独立测试进程在每次导入与导出结束后记录到的 `process.memoryUsage().rss` 最大值。 |
 
 ## 测试结果
 
 ### 单并发不同规模工作簿（`concurrency = 1`）
 
-下表展示单次导入耗时 / 单次导出耗时 / 端到端往返 P95 / 进程峰值 RSS：
+单元格依次展示 `导入耗时 / 导出耗时 / P95 / 峰值 RSS`：
 
 | 样章 | `ecs.c9i.large`（2c4g） | `ecs.c9i.xlarge`（4c8g） | `ecs.c9i.2xlarge`（8c16g） |
 | --- | --- | --- | --- |
-| `small-10k`（1 万格） | 22.6 ms / 25.6 ms / **50.5 ms** / 309.4 MB | 21.2 ms / 23.0 ms / **45.5 ms** / 314.6 MB | 21.0 ms / 22.4 ms / **45.1 ms** / 316.4 MB |
-| `medium-100k`（10 万格） | 208.8 ms / 193.9 ms / **424.9 ms** / 468.2 MB | 173.7 ms / 139.8 ms / **316.8 ms** / 465.6 MB | 173.4 ms / 120.5 ms / **296.5 ms** / 472.0 MB |
-| `large-500k`（50 万格） | 754.2 ms / 956.9 ms / **1,779.1 ms** / 792.9 MB | 545.6 ms / 654.7 ms / **1,230.7 ms** / 923.8 MB | 462.5 ms / 710.4 ms / **1,406.0 ms** / 931.1 MB |
-| `xlarge-1m`（100 万格） | 1,572.9 ms / 1,925.8 ms / **3,588.7 ms** / 1,126.5 MB | 1,116.5 ms / 1,376.9 ms / **2,531.0 ms** / 1,185.0 MB | 940.3 ms / 1,169.6 ms / **2,115.8 ms** / 1,217.4 MB |
+| `small-10k`（1 万格） | 21.2 ms / 25.1 ms / **49.5 ms** / 318.5 MB | 21.0 ms / 22.6 ms / **45.8 ms** / 322.7 MB | 21.9 ms / 22.4 ms / **47.5 ms** / 312.7 MB |
+| `medium-100k`（10 万格） | 179.7 ms / 179.0 ms / **388.0 ms** / 477.2 MB | 179.6 ms / 139.3 ms / **328.5 ms** / 535.8 MB | 183.9 ms / 123.8 ms / **314.3 ms** / 485.8 MB |
+| `large-500k`（50 万格） | 717.7 ms / 851.6 ms / **1,579.4 ms** / 783.9 MB | 551.8 ms / 666.5 ms / **1,245.3 ms** / 931.9 MB | 487.5 ms / 723.1 ms / **1,368.2 ms** / 981.6 MB |
+| `xlarge-1m`（100 万格） | 1,442.4 ms / 1,794.2 ms / **3,351.6 ms** / 1,184.4 MB | 1,113.3 ms / 1,431.8 ms / **2,740.3 ms** / 1,201.6 MB | 979.0 ms / 1,220.8 ms / **2,225.4 ms** / 1,340.2 MB |
 
 ### 多并发吞吐表现（`concurrency = 4` 与 `concurrency = 8`）
 
@@ -50,39 +64,71 @@ description: 评估 @univerjs-pro/exchange-node 在不同工作簿规模、服�
 | `medium-100k`（4 并发） | P95 **1,295.3 ms** / 峰值 RSS 687.1 MB | P95 **641.6 ms** / 峰值 RSS 725.2 MB | P95 **467.2 ms** / 峰值 RSS 729.6 MB |
 | `medium-100k`（8 并发） | P95 **2,539.4 ms** / 峰值 RSS 786.0 MB | P95 **1,246.5 ms** / 峰值 RSS 862.6 MB | P95 **784.0 ms** / 峰值 RSS 869.7 MB |
 
-> 以上数据基于标准数值、文本与公式样章测得，仅供容量规划参考。实际耗时与内存占用会随单元格样式复杂度、嵌入图片体积及公式计算模式有所变化，建议上线前使用真实业务样本在目标环境中复测验证。
+> 实际耗时与内存占用会随样式密度、嵌入图片体积及公式计算模式变化。确定生产配额前，请使用真实业务工作簿在目标环境复测。
 
-## 生产部署配置建议
+## 结果解读与生产落地
 
-文件导入导出属于 **CPU 密集（XML 解析与压缩）+ 瞬时峰值内存密集（完整快照构建）** 的混合负载。
+- **中小文档的多核收益主要体现在并发吞吐**：单并发下，`small-10k` 在三种规格上的 P95 均在 46–50 ms 附近；8 并发下，从 `2c4g` 升至 `8c16g` 可将 `small-10k` P95 从 289.7 ms 降至 111.4 ms，将 `medium-100k` P95 从 2,539.4 ms 降至 784.0 ms。
+- **超大工作簿同时吃内存与 CPU**：单次 `xlarge-1m` 往返的峰值 RSS 达到 1.2–1.3 GiB。多个百万级工作簿与高频小请求混跑在同一节点时，容易互相抢占资源甚至触发 OOM。
 
-### 并发控制与分池隔离
+### 分池隔离与起步配置参考
 
-建议在网关或任务队列层设置**有界并发度与有界排队队列**（队列满时快速返回 `429 Too Many Requests`），并按文档规模拆分为两个独立工作池，防止超大工作簿拖慢高频小文档请求：
+在网关或任务队列层限制单节点并发上限与排队长度（满载时快速返回 `429 Too Many Requests`），并按文档规模拆分两个独立工作池。下表为起步参考值，请结合自身 SLA 与真实样本调优：
 
-| 业务分池 | 推荐单节点规格 | 建议单节点并发上限 | 建议超时 | 扩展方式 | 适用文档范围 |
+| 业务分池 | 起步节点规格 | 起步并发上限 / 节点 | 起步超时 | 扩展方式 | 适用文档范围 |
 | --- | --- | ---: | ---: | --- | --- |
-| **中小文档快速池** | `4c8g` 或 `8c16g` | `4c8g` 建议 `4`；`8c16g` 建议 `6–8` | `15s` | 优先**水平扩展**节点数 | `< 2 MB` 或 `< 100k` 单元格 |
-| **大表隔离池** | `8c16g` 及以上 | `1–2` | `60s–90s` | 单文件内存接近上限时**垂直扩展** | `>= 2 MB` 或 `500k–1M+` 单元格 |
+| 中小文档快速池 | `4c8g` 或 `8c16g` | `4c8g` 建议 `4`；`8c16g` 建议 `6–8` | `15s` | 水平扩展（增加节点副本） | `< 2 MB` 或 `< 100k` 单元格 |
+| 大表隔离池 | `8c16g` 及以上 | `1–2` | `60s–90s` | 单文件 RSS 接近上限时垂直扩展 | `>= 2 MB` 或 `500k–1M+` 单元格 |
 
-### 水平扩展与垂直扩展边界
+关于单机合并部署或将导入导出节点与协同服务拆分的拓扑方案，参见[部署指引](/server/deployment)。
 
-- **优先水平扩展（增加节点副本）**：当业务瓶颈来自高并发中小文档请求时，增加 `4c8g` / `8c16g` 节点数量可线性提升吞吐，同时缩小单节点故障影响面。
-- **按需垂直扩展（提升单节点内存与 CPU）**：当单个超大工作簿的峰值内存接近单节点可用内存上限时，水平扩容无法解决单次任务 OOM，需要提升大表隔离池的单节点规格。
+## 进程超时控制与防 OOM 隔离
 
-## 进程超时管理与防 OOM 隔离
+在 Node.js 主进程中用 `Promise.race` 做超时，只会让上层提前返回错误，无法中止已经在底层运行的原生 Rust 转换任务。为实现硬超时回收并隔离 OOM 影响范围，请将转换放到独立子进程中执行，并通过临时文件路径（而非超大 `Buffer`）在父子进程间交接数据：
 
-在 Node.js 主进程内直接调用原生转换接口时，`Promise.race` 仅能让上层提前返回超时错误，无法中止底层仍在执行的原生解析与内存分配。生产环境建议将文件转换隔离到**独立常驻 Worker 子进程池**中执行：
+```ts
+import { fork } from "node:child_process";
 
-1. **常驻 Worker 池 + 文件路径交接**：预先拉起固定数量的 Worker 子进程（避免每次请求冷启动 `fork` 的进程初始化开销），父子进程通过临时文件路径（而非通过 IPC 序列化超大 `Buffer`）传递待转换文件与输出文件。
-2. **硬超时强杀回收**：网关为每个任务设置明确超时；一旦超时，立即向对应 Worker 发送 `SIGTERM`，宽限 `2s` 后发送 `SIGKILL` 强制回收全部 CPU 与原生内存，并由进程池自动拉起干净的新 Worker 补位。
-3. **进程级 OOM 故障隔离**：即使某个异常或超大文件触发了操作系统 OOM Kill，也仅影响该单个 Worker 子进程，API 网关进程与协同服务进程保持稳定运行。
-4. **定期回收 Worker 释放原生高水位内存**：根据目标业务负载，在 Worker 处理完一定数量的大任务或 `process.memoryUsage().rss` 超过设定阈值后，在空闲间隙优雅重启该 Worker，将操作系统常驻内存回落到基线水平。
-5. **兼顾 V8 堆与原生堆配额**：容器内存上限同时承载 Node.js V8 堆与原生 Rust 分配器，配置 `--max-old-space-size` 时应为原生解析与快照构建留出充足内存空间，避免将 V8 堆上限设得过于接近容器总内存。
+export function convertInChild(
+  workerScript: string,
+  payload: { inputPath: string; outputPath: string },
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = fork(workerScript, [], { serialization: "json" });
+    let settled = false;
 
-## 官方完整示例
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      err ? reject(err) : resolve();
+    };
 
-以下官方示例仓库包含可直接运行的导入导出集成代码：
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
 
-- **Node.js CLI 文件导入导出示例**：[`dream-num/univer-cli-examples` — `examples/02-file-exchange`](https://github.com/dream-num/univer-cli-examples/tree/main/examples/02-file-exchange)
-- **协同服务端集成导入导出示例**：[`dream-num/univer-collaboration-examples` — `examples/exchange`](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)
+    child.once("message", (msg: { ok: boolean; error?: string }) => {
+      finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+在 `workerScript` 中调用 `@univerjs-pro/exchange-node` 的 `importFile` 与 `exportToFile` 完成转换，再通过 `process.send({ ok: true })` 返回结果。
+
+生产环境建议同时落三条运维策略：
+
+- **复用常驻 Worker 池**：预热固定数量的子进程，避免每次请求冷启动 `fork`，仅在超时强杀、崩溃或 OOM 后拉起新进程补位。
+- **按 RSS 阈值定期回收 Worker**：在空闲窗口优雅重启超过内存阈值（或完成固定批大任务）的 Worker，让原生分配器高水位内存回落到基线。
+- **为原生内存预留容器余量**：配置 `--max-old-space-size` 时应明显低于容器内存上限，给原生 XLSX 解析与快照构建留出充足空间。
+
+关于 SDK 安装、UnitData / Snapshot API 与完整示例，参见 [Node.js 转换库](/server/import-export/node)。
