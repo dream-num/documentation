@@ -43,9 +43,11 @@ Worktree[^document-worktree] 为已接入[核心协同](/server/collaboration/qu
 
 Agent 改稿期间，主干可能已被其他用户更新。合入时 Worktree 不会直接覆盖主干，而是按以下机制完成预览与合并：
 
-- **逐 Unit OT 合入，跨 Unit 非原子**：`mergeWorktree()` 逐个读取每个 Unit 相对主干基线的草稿变更，通过核心 Collaboration Service 对主干最新 revision 执行 OT 合并。多文档合入不具备跨 Unit 原子性，应用需逐个读取并展示各 Unit 的 `mergeResult`（`merged`、`unchanged`、`removed`、`conflict` 或 `failed`）。
-- **冲突或失败退回 `ready`、支持断点续合**：若任一 Unit 合入结果为 `conflict` 或 `failed`，Worktree 会从 `merging` 退回 `ready`。已完成合入的 Unit 会保留其终态结果，再次调用 `mergeWorktree()` 时自动跳过；应用可根据失败原因提示重试、`reopenWorktree()` 调整草稿或放弃。
-- **审阅阶段提前做只读合入预览**：在 `ready` 状态下，可对单个 Unit 调用 `evaluateWorktreeUnitMerge()`（前端为 `worktreeClient.evaluateUnitMerge()`）评估合入效果。评估不修改主干或草稿状态，只校验 `readUnitData` 权限，返回以下五种状态之一：
+- **以 OT 将草稿作为新提交合入主干**：`mergeWorktree()` 逐个读取每个 Unit 从基线到 Ready 之间的草稿 changeset 序列，作为一笔新提交经核心 Collaboration Service 对主干最新 revision 执行 OT 合并：
+  - **可变换的并发修改**：由 OT 自动协调，不会报冲突。例如，主干插入行列时，草稿对下方单元格的修改会自动偏移到新位置（同步调整公式引用）；草稿与主干修改同一单元格时，草稿作为后合入的新提交会覆盖主干值——审阅界面应配合合并预览或[内容比较](/overview/features/shared/compare)把被覆盖的主干改动呈现给审阅者。
+  - **无法变换的冲突（`conflict`）**：当主干并发修改使草稿 changeset 无法变换（例如主干删除了草稿修改所在的行），评估或合入会返回 `status: "conflict"`（`OT_CONFLICT`，`retryable: false`），主干保持不变。由于合入重放的是基线起整段草稿 changeset 序列，在原草稿中追加撤销或清空无法消除冲突，只能 `reopenWorktree()` 后调用 `setUnitRemoved()` 将该 Unit 从 Worktree 移除，或直接 `discardWorktree()` 放弃该 Worktree。
+- **跨 Unit 非原子，支持断点续合**：多文档合入不具备跨 Unit 原子性，应用需逐个读取并展示各 Unit 的 `mergeResult`（`merged`、`unchanged`、`removed`、`conflict` 或 `failed`）。任一 Unit 返回 `conflict` 或 `failed` 时，Worktree 从 `merging` 退回 `ready`；已完成合入的 Unit 会保留其终态结果，再次调用 `mergeWorktree()` 时自动跳过。
+- **审阅阶段提前做只读合入预览**：在 `ready` 状态下，可对单个 Unit 调用 `evaluateWorktreeUnitMerge()`（前端为 `worktreeClient.evaluateUnitMerge()`）评估合入效果。评估不修改主干或草稿状态，只校验草稿侧与主干侧的 `readUnitData` 权限，返回以下五种状态之一：
   - `not-behind`：主干自引入以来没有新提交，可直接合入；
   - `preview`：主干已有新提交且可通过 OT 自动合并，返回合并后的静态预览快照（可传给前端只读渲染）；
   - `conflict`：草稿与当前主干存在 OT 冲突，无法自动合入；
@@ -223,7 +225,7 @@ const result = await worktreeClient.mergeWorktree(worktreeID);
 
 - **主干与草稿视图切换**：查看主干时传入核心协同地址，进入草稿审阅时展开 `draftConfig`（覆盖 `snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl` 与 `wsSessionTicketUrl`）；Worktree 进入 `merged` 或 `discarded` 后草稿通道关闭，界面应切回主干视图。
 - **静态合入预览与实时状态推送（可选）**：
-  - 当 `evaluation.status === "preview"` 时，可将 `evaluation.preview` 传入 `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`，交给一个只读 `UniverCollaborationClientPlugin` 渲染合并后的静态快照（不建立 WebSocket 连接，也不发送额外快照请求）。
+  - 当 `evaluation.status === "preview"` 时，可将 `evaluation.preview` 传入 `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`，交给 `UniverCollaborationClientPlugin` 渲染合并后的只读静态快照（不建立 WebSocket 连接，也不发送额外快照请求）。
   - 需要响应 Agent 或其他审阅者的状态变更时，可用 `WorktreeEventClient` 订阅 `/events` 推送，在 `onChange(worktree => ...)` 回调中同步刷新状态与操作按钮（完整 API 见 `@univerjs-pro/collaboration-worktree-client` 的 npm 包 README）。
 - **完整示例**：浏览器端状态流转与视图切换参考 [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)。
 
