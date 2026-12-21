@@ -18,20 +18,46 @@ Each fixture ran in an isolated Node.js process on a dedicated 9th-generation Al
 
 ## Test workbooks
 
-Each workbook has 20 columns per row containing numbers, text, and three row-level formula columns.
+Each workbook is a single sheet with lightweight styles and 20 columns per row: 17 value columns (numbers and inline text) plus 3 row-level formula columns (`SUM`, arithmetic, and `AVERAGE`, 15% of all cells).
 
-| Fixture | File size | Populated cells | Typical workload |
-| --- | ---: | ---: | --- |
-| `small-10k` | 66.3 KB | 10,000 (500×20) | Operational sheets |
-| `medium-100k` | 655.1 KB | 100,000 (5,000×20) | Financial and ERP reports |
-| `large-500k` | 3.29 MB | 500,000 (25,000×20) | Heavy detail workbooks |
-| `xlarge-1m` | 6.60 MB | 1,000,000 (50,000×20) | Extra-large detail workbooks |
+| Fixture | File size | Populated cells | Formulas (15%) | Typical workload |
+| --- | ---: | ---: | ---: | --- |
+| `small-10k` | 66.3 KB | 10,000 (500×20) | 1,500 | Operational sheets |
+| `medium-100k` | 655.1 KB | 100,000 (5,000×20) | 15,000 | Financial and ERP reports |
+| `large-500k` | 3.29 MB | 500,000 (25,000×20) | 75,000 | Heavy detail workbooks |
+| `xlarge-1m` | 6.60 MB | 1,000,000 (50,000×20) | 150,000 | Extra-large detail workbooks |
 
 ## Method
 
-- **Warm-up**: Each isolated process runs one `importBuffer` warm-up pass before sampling.
+- **Warm-up**: Each isolated process warms up before sampling so one-time initialization does not skew latency percentiles.
 - **Sampling**: Single-concurrency runs (`concurrency = 1`) execute 5 measured rounds per fixture. Concurrent runs (`concurrency = 4` and `concurrency = 8`) execute 3 measured rounds per fixture, dispatching `concurrency` parallel `importBuffer` → `exportToBuffer` round-trips per round.
-- **Formula calculation**: Both import and export run with `FormulaCalculationMode.NO` so the numbers reflect file parsing and serialization overhead rather than formula recalculation.
+- **Formula calculation modes**: We tested both `FormulaCalculationMode.NO` (file parsing and serialization only, preserving cached values) and `FormulaCalculationMode.FORCED` (recalculating all formulas with the Rust formula engine during both import and export):
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  FormulaCalculationMode,
+  exportToBuffer,
+  importBuffer,
+} from "@univerjs-pro/exchange-node";
+
+// Switch between FormulaCalculationMode.NO and FormulaCalculationMode.FORCED
+const formulaCalculation = FormulaCalculationMode.NO;
+
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "fixture.xlsx",
+  formulaCalculation,
+});
+
+const exported = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  formulaCalculation,
+});
+```
 
 ## Metrics
 
@@ -44,7 +70,7 @@ Each workbook has 20 columns per row containing numbers, text, and three row-lev
 
 ## Results
 
-### Single-concurrency scaling (`concurrency = 1`)
+### Single-concurrency scaling without formula calculation (`concurrency = 1`, `FormulaCalculationMode.NO`)
 
 Each cell reports `Import / Export / P95 / Peak RSS`:
 
@@ -55,7 +81,18 @@ Each cell reports `Import / Export / P95 / Peak RSS`:
 | `large-500k` (500k cells) | 717.7 ms / 851.6 ms / **1,579.4 ms** / 783.9 MB | 551.8 ms / 666.5 ms / **1,245.3 ms** / 931.9 MB | 487.5 ms / 723.1 ms / **1,368.2 ms** / 981.6 MB |
 | `xlarge-1m` (1M cells) | 1,442.4 ms / 1,794.2 ms / **3,351.6 ms** / 1,184.4 MB | 1,113.3 ms / 1,431.8 ms / **2,740.3 ms** / 1,201.6 MB | 979.0 ms / 1,220.8 ms / **2,225.4 ms** / 1,340.2 MB |
 
-### Concurrent throughput (`concurrency = 4` and `concurrency = 8`)
+### Single-concurrency scaling with forced formula calculation (`concurrency = 1`, `FormulaCalculationMode.FORCED`)
+
+Recalculating all row-level formulas (1,500 to 150,000 formulas) during both import and export:
+
+| Fixture | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
+| --- | --- | --- | --- |
+| `small-10k` (1.5k formulas) | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MB |
+| `medium-100k` (15k formulas) | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MB |
+| `large-500k` (75k formulas) | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MB |
+| `xlarge-1m` (150k formulas) | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MB |
+
+### Concurrent throughput (`concurrency = 4` and `concurrency = 8`, `FormulaCalculationMode.NO`)
 
 | Scenario | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
 | --- | --- | --- | --- |
@@ -69,7 +106,8 @@ Each cell reports `Import / Export / P95 / Peak RSS`:
 ## Interpreting and applying the results
 
 - **Small and medium workbooks scale with concurrency, not single-request cores**: At `c=1`, `small-10k` stays near 46–50 ms on all three node sizes. Under `c=8`, moving from `2c4g` to `8c16g` cuts `small-10k` P95 from 289.7 ms to 111.4 ms and `medium-100k` P95 from 2,539.4 ms to 784.0 ms.
-- **Large workbooks are memory- and CPU-heavy**: A single `xlarge-1m` round-trip reaches 1.2–1.3 GiB Peak RSS. Running several 1M-cell conversions on the same node competes with smaller interactive requests and risks OOM kills.
+- **Forced formula calculation adds ~1.5×–2.2× latency with modest memory overhead**: Recalculating 150,000 formulas on both import and export (`xlarge-1m`, `8c16g`) increases P95 from 2.23 s to 4.81 s while adding under 100 MB of Peak RSS (`1,340.2 MB` → `1,434.9 MB`). Prefer `FormulaCalculationMode.NO` or `WHEN_EMPTY` when cached values are already valid, and reserve `FORCED` for workflows that mutate inputs server-side before export.
+- **Large workbooks are memory- and CPU-heavy**: A single `xlarge-1m` round-trip reaches 1.2–1.4 GiB Peak RSS. Running several 1M-cell conversions on the same node competes with smaller interactive requests and risks OOM kills.
 
 ### Pool separation and starting-point sizing
 
