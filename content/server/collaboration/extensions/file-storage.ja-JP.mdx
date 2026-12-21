@@ -1,0 +1,172 @@
+---
+icon: HardDrive
+title: ファイルストレージ
+description: ファイルストレージの分離保存アーキテクチャ、直接 URL とプロキシ配信、Middleware 境界を理解し、サーバーとブラウザーを統合します。
+---
+
+ファイルストレージモジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのアプリケーション向けに、ドキュメント内の画像・添付ファイルおよびインポート/エクスポートで発生する一時ファイルを管理します。ドキュメントデータにはファイル ID のみを記録することで、埋め込み base64 画像によるスナップショットや変更セットの肥大化を防ぎます。サーバー側パッケージとストレージアダプターはすべて **Apache-2.0** ライセンスでオープンソース公開されており、ソースコードは [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) にあります。
+
+<Callout title="実行可能なサンプル">
+  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/file-service) リポジトリのルートで `pnpm example:file-service` を実行するとローカルで体験できます（ソースコードは [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/server/main.ts) と [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts)）。  
+  仕組みを把握済みの場合は、[導入手順](#integration)または[権限 Middleware の設定](#authorization)へ直接進んでください。
+</Callout>
+
+## アーキテクチャと境界 [#architecture]
+
+ファイルストレージは共同編集コアと同一のサーバープロセス上で動作します。Node Transport を共有し、それぞれ独立した Endpoint、Service、永続化層を持ちます。ファイルサービスはメタデータとファイル本体を 2 つのストレージ契約に分離し、ストレージの能力に応じてオブジェクトストレージの署名付き直接 URL またはサーバー経由のプロキシダウンロード経路を返却します。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>編集 · 画像と添付\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集 · ファイル参照\"| CE\n        Transport -->|\"アップロード · 署名 · DL\"| FE\n        CE --> CS\n        FE --> FS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>ドキュメントとファイル ID\")]\n        FDB[(\"Metadata Adapter<br/>ファイルメタデータ\")]\n        Blob[(\"Blob Store<br/>ファイルバイナリ本体\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    Browser -.->|\"署名付き直接 URL（任意）\"| Blob\n    CS --> CDB\n    FS --> FDB\n    FS --> Blob"} />
+
+1. **ファイル参照と本体の疎結合、メタデータと本体の分離保存**：ドキュメントには `fileID` のみを保存し、実際のファイルは File Service を通じて読み書きします。メタデータ（`IFileDatabaseAdapter`）とファイル本体（`IFileBlobStore`）は互いに独立しており、既存のインフラに合わせて自由に組み合わせられます（例：PostgreSQL にメタデータ、S3 互換オブジェクトストレージにファイル本体を保存）。
+2. **ストレージ能力に応じた直接 URL またはプロキシダウンロード**：クライアントはファイルを読み込む際、まず `sign-url` を呼び出してダウンロード先 URL を取得します。`IFileBlobStore` が署名付き直接 URL をサポートしている場合（例：`directUrl` を設定した `S3FileBlobStore`）はオブジェクトストレージの直接 URL を返してブラウザーから直接取得させ、それ以外の場合はサーバー側のプロキシダウンロード経路を返し、`download` API 経由でストリーミング返却します。
+3. **エンドユーザー操作とサーバー内部呼び出しの分離**：`UniverFileEndpoint` はエンドユーザーからのリクエストに対し `upload`、`signUrl`、`openDownload` の 3 メソッドを呼び出し、帰属元チェックと Middleware を実行します。一方、`createFile`、`getFile`、`openFile`、`deleteFile`、`listFiles`、`cleanupExpiredFiles` はサーバー内部コード（インポート/エクスポートサービスやクリーンアップジョブなど）からの直接呼び出し専用であり、Middleware を発火しないため HTTP クライアントへ直接公開しないでください。
+
+## ルートと Middleware [#middleware]
+
+`UniverFileEndpoint` は 3 本の HTTP ルートを `UniverFileService` のそれぞれ独立した Middleware チェーンにマッピングします（Middleware 未登録時はそのまま実行されます。リクエストを拒否する場合は `FileError("PERMISSION_DENIED", ...)` をスローしてください）。
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP ルート | Middleware Action | 用途とポリシーのポイント |
+| --- | --- | --- |
+| `POST /universer-api/stream/file/upload` | `upload` | ストリーミングアップロード。ファイルバイト列の読み取り前に実行。対象 Unit の編集権限、クォータ、レート制限を検証 |
+| `GET /universer-api/file/:fileID/sign-url` | `signUrl` | ダウンロード URL の取得。対象 Unit の読み取り権限を検証（オブジェクトストレージ直接 URL 構成をカバー） |
+| `GET /universer-api/file/:fileID/download` | `download` | サーバープロキシダウンロード。ストリームを開く前に実行。`signUrl` と同一の読み取り権限を検証（ローカル・プロキシ構成をカバー） |
+
+</div>
+
+ファイルは `FileSource`（`@univerjs-pro/collaboration-file-service` からエクスポート、`@univerjs/protocol` に対応）によって帰属フィールド `assign` の意味とクリーンアップのライフサイクルが区別されます。
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-44 [&_td:last-child]:min-w-56">
+
+| `FileSource` | `assign` の意味 | 帰属ルールとライフサイクル |
+| --- | --- | --- |
+| `HttpImport` (1)、`HttpExport` (2) | アップロード時にアップロード者の `userID` を強制設定 | Service は `assign === userID` のアクセスのみ許可。一時ファイルとして期限後に自動削除 |
+| `UnitEmbedded` (3) | 対象の `unitID`（アップロード時必須） | 永続ファイル。アプリケーションが Middleware で `assign` に基づき Unit 権限を検証。Unit 削除時には自動削除されない |
+| その他の値 | そのまま保存 | 永続ファイル。アプリケーションが Middleware で独自の検証とクリーンアップ方針を実装 |
+
+</div>
+
+## 導入手順 [#integration]
+
+### 1. サーバー側の組み立て
+
+File のサーバー側パッケージとストレージアダプターをインストールします（アプリケーション内のすべての `@univerjs/*` および `@univerjs-pro/*` パッケージは同一リリースバージョンに揃えてください）。
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local
+```
+
+既存のコア `transport` の上に `UniverFileService` を組み立て、Endpoint を登録します。
+
+```ts
+import { resolve } from "node:path";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// 共同編集コアと同一の SQLite ファイルを共有可能（テーブル構造は独立）
+const fileDatabase = new SQLiteFileDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const blobStore = new LocalFileBlobStore({
+  directory: resolve("./data/files"),
+});
+
+const fileService = new UniverFileService({
+  database: fileDatabase,
+  blobStore,
+});
+
+// 既定ではサイズ無制限・タイムアウト 10 分。本番環境では上限を明示推奨（maxUploadBytes は展開後の実読み取りバイト数基準）
+const fileEndpoint = new UniverFileEndpoint(fileService, {
+  maxUploadBytes: 20 * 1024 * 1024,
+  uploadTimeoutMs: 60_000,
+});
+
+transport.register(fileEndpoint);
+```
+
+- **複数ノードおよびテスト用ストレージ**：複数ノード構成ではメタデータを `@univerjs-pro/collaboration-file-database-postgres`（`PostgresFileDatabaseAdapter.create()` で初期化）に、ファイル本体を `@univerjs-pro/collaboration-file-blob-s3`（`S3FileBlobStore`、`directUrl` 設定時にオブジェクトストレージの署名付き直接 URL を発行）に置き換えます。`database` と `blobStore` はいずれも必須項目のため、テスト用途では `@univerjs-pro/collaboration-file-memory` の `MemoryFileDatabaseAdapter` と `MemoryFileBlobStore` を使用してください。
+- **一時ファイルの期限切れクリーンアップ**：`UniverFileService` は既定で 60 分ごとに、作成から 2 時間を超えた `HttpImport` / `HttpExport` ファイルを自動削除します（複数ノードからの同時実行でも冪等で安全です）。アプリケーション独自のスケジューラーで実行したい場合は `cleanup: false` を渡し、定期的に `fileService.cleanupExpiredFiles()` を呼び出してください。
+- **登録と終了の順序**：サーバー側の [Office インポート・エクスポート](/server/collaboration/extensions/exchange) を併用する場合は、`transport.dispose()` が逆順で解放する際に Exchange リクエストが先に閉じられるよう、先に `UniverFileEndpoint` を登録してから `UniverExchangeEndpoint` を登録してください。終了時は組み立てと逆の順序で解放します。
+
+```ts
+await transport.dispose();
+await fileService.dispose();
+await fileDatabase.dispose();
+await blobStore.dispose();
+```
+
+### 2. 権限 Middleware の設定 [#authorization]
+
+`upload`、`signUrl`、`download` はそれぞれ独立した Middleware チェーンを持っています（対応表は[ルートと Middleware](#middleware)を参照）。File モジュールでは拒否時に `FileError("PERMISSION_DENIED", ...)` をスローします。オブジェクトストレージ直接 URL 経路は `signUrl` を、プロキシダウンロード経路は `download` を通過するため、読み取り権限の検証は両方の Action に登録してください。
+
+```ts
+import { FileError, FileSource } from "@univerjs-pro/collaboration-file-service";
+
+// acl はアプリケーション自身の権限サービス
+fileService.use("upload", async (context, next) => {
+  if (
+    context.request.source === FileSource.UnitEmbedded &&
+    !(await acl.canEdit(context.userID, context.request.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "Cannot upload to this Unit");
+  }
+  await next();
+});
+
+const requireFileRead = async (
+  context: {
+    readonly userID: string;
+    readonly record: { readonly source: number; readonly assign: string };
+  },
+  next: () => Promise<void>,
+) => {
+  if (
+    context.record.source === FileSource.UnitEmbedded &&
+    !(await acl.canRead(context.userID, context.record.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "File is not accessible");
+  }
+  await next();
+};
+
+fileService.use("signUrl", requireFileRead);
+fileService.use("download", requireFileRead);
+```
+
+業務独自のカスタム `FileSource` を使用している場合は、同じ Middleware 内に該当分岐を追加してください。ACL の全体パターンは[本人確認と認可](/server/collaboration/identity-and-authorization)を、Middleware の仕組みは [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
+
+### 3. ブラウザー側の接続 [#web-file-storage]
+
+既存の `UniverCollaborationClientPlugin` 設定に 3 つのファイルルート URL を追加し、クライアントの画像・添付ファイルサービスを上記の HTTP API へ接続します。
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+
+// createUniver({ plugins: [...] }) 内の既存の UniverCollaborationClientPlugin にファイル URL を追加
+// baseURL は共同編集コアで使用している API プレフィックス（例：`${location.origin}/universer-api`）
+plugins: [
+  // ...既存のプラグイン
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...既存の共同編集コア設定
+      uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+      signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+      downloadEndpointUrl: `${location.origin}/`,
+    },
+  ],
+]
+```
+
+- **ローカルの base64 画像サービスを無効化**：ファイルストレージを有効化したら、アプリ内では共同編集クライアントが提供する `IImageIoService` のみを残す必要があります。プリセット利用時は `UniverSheetsDrawingPreset` / `UniverDocsDrawingPreset` に `{ collaboration: true }` を渡し、プラグインモード利用時は `UniverDrawingPlugin` の登録時に `{ override: [[IImageIoService, null]] }`（`IImageIoService` は `@univerjs/core` からインポート）を渡してください。
+- **画像読み込み時の認証方式**：ブラウザーが発行する `<img>` リクエストにはカスタムの `Authorization` ヘッダーが付与されず、Cookie も同一オリジンでのみ自動送信されます。クロスオリジン Cookie や Bearer Token のみの構成では、署名付き直接 URL に対応するオブジェクトストレージ（`@univerjs-pro/collaboration-file-blob-s3` など）を利用するか、リバースプロキシでファイルルートをページと同一オリジン配下にマウントしてください。
+- **製品ごとのフロントエンド設定**：Sheets や Docs など各ドキュメント種別の画像プラグインのインストール、プリセット、スタイル設定については、対応する製品ガイド（[Sheets 画像](/guides/sheets/features/images)、[Docs 画像](/guides/docs/features/images)など）および完全サンプル [examples/file-service/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts) を参照してください。

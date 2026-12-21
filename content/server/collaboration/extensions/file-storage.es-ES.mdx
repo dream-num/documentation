@@ -1,0 +1,172 @@
+---
+icon: HardDrive
+title: Almacenamiento de archivos
+description: Conoce la arquitectura de almacenamiento separado, las descargas por enlace directo o proxy y los límites de Middleware para integrar cliente y servidor.
+---
+
+El módulo de almacenamiento de archivos aloja imágenes incrustadas, adjuntos y archivos temporales de importación/exportación para aplicaciones que ya integran el [núcleo colaborativo](/server/collaboration/quick-start): los datos del documento solo registran el ID del archivo, evitando que las instantáneas y los changesets crezcan sin control por incrustar imágenes en base64. Tanto el servidor como los adaptadores de almacenamiento son de código abierto bajo licencia **Apache-2.0** y están disponibles en [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community).
+
+<Callout title="Ejemplo ejecutable">
+  Ejecuta `pnpm example:file-service` desde la raíz del repositorio [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/file-service) para probarlo en local (consulta [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/server/main.ts) y [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts)).  
+  Si ya conoces el diseño, ve directamente a los [pasos de integración](#integration) o a [configurar Middleware de permisos](#authorization).
+</Callout>
+
+## Arquitectura y límites [#architecture]
+
+El almacenamiento de archivos y el núcleo colaborativo se ejecutan en el mismo proceso de servidor: comparten el mismo Node Transport y mantienen Endpoint, Service y capa de persistencia independientes. El servicio de archivos separa metadatos y contenido binario en dos contratos distintos y devuelve, según la capacidad del almacenamiento, un enlace directo firmado de almacenamiento de objetos o una ruta de descarga proxy desde el servidor.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navegador<br/>Edición · Imágenes y adjuntos\"]\n\n    subgraph Server[\"Servidor de aplicación (mismo proceso)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Autenticación · Rutas\"]\n\n        subgraph Endpoints[\"Capa Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Capa Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"Colaboración · Referencias\"| CE\n        Transport -->|\"Subida · Firma · Descarga\"| FE\n        CE --> CS\n        FE --> FS\n    end\n\n    subgraph Storage[\"Capa de persistencia\"]\n        CDB[(\"Core Adapter<br/>Documentos y fileID\")]\n        FDB[(\"Metadata Adapter<br/>Metadatos de archivos\")]\n        Blob[(\"Blob Store<br/>Contenido binario\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    Browser -.->|\"Enlace firmado (opcional)\"| Blob\n    CS --> CDB\n    FS --> FDB\n    FS --> Blob"} />
+
+1. **Desacoplamiento entre referencia y contenido; metadatos y binarios separados**: el documento solo guarda `fileID`, mientras que los archivos reales se leen y escriben a través de File Service. Los metadatos (`IFileDatabaseAdapter`) y el contenido binario (`IFileBlobStore`) son independientes y pueden combinarse según tu infraestructura (por ejemplo, PostgreSQL para metadatos y almacenamiento compatible con S3 para los binarios).
+2. **Enlace directo firmado o descarga proxy según la capacidad del almacenamiento**: al cargar un archivo, el cliente solicita primero `sign-url` para obtener la dirección de descarga. Si `IFileBlobStore` admite enlaces directos firmados (por ejemplo, `S3FileBlobStore` con `directUrl` configurado), devuelve el enlace directo al almacenamiento de objetos para que el navegador descargue directamente; de lo contrario, devuelve la ruta proxy del servidor para servir el flujo a través de `download`.
+3. **Separación entre operaciones de usuario final y llamadas internas de servidor**: `UniverFileEndpoint` invoca `upload`, `signUrl` y `openDownload` para atender a usuarios finales, ejecutando la validación de origen y los Middleware. En cambio, `createFile`, `getFile`, `openFile`, `deleteFile`, `listFiles` y `cleanupExpiredFiles` están reservados para código interno del servidor (como el servicio de importación/exportación o tareas programadas de limpieza), no disparan Middleware y nunca deben exponerse directamente a clientes HTTP.
+
+## Rutas y Middleware [#middleware]
+
+`UniverFileEndpoint` asigna 3 rutas HTTP a sus respectivas cadenas independientes de Middleware en `UniverFileService` (si no se registra Middleware, la operación se ejecuta directamente; para rechazar una solicitud, lanza `FileError("PERMISSION_DENIED", ...)`):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| Ruta HTTP | Middleware Action | Propósito y reglas clave |
+| --- | --- | --- |
+| `POST /universer-api/stream/file/upload` | `upload` | Subida en flujo (streaming), ejecutada antes de leer los bytes del archivo; comprobar permiso de edición en la Unit de destino, cuotas o limitación de tasa |
+| `GET /universer-api/file/:fileID/sign-url` | `signUrl` | Obtener la URL de descarga del archivo; comprobar permiso de lectura sobre la Unit de destino (cubre despliegues con enlace directo a almacenamiento de objetos) |
+| `GET /universer-api/file/:fileID/download` | `download` | Descarga proxy desde el servidor, ejecutada antes de abrir el flujo de contenido; mantener la misma validación de lectura que `signUrl` (cubre despliegues locales o proxy) |
+
+</div>
+
+Los archivos distinguen el campo de pertenencia `assign` y su ciclo de limpieza según `FileSource` (exportado por `@univerjs-pro/collaboration-file-service`, en correspondencia con `@univerjs/protocol`):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-44 [&_td:last-child]:min-w-56">
+
+| `FileSource` | Significado de `assign` | Reglas de pertenencia y ciclo de vida |
+| --- | --- | --- |
+| `HttpImport` (1), `HttpExport` (2) | Al subir se fuerza al `userID` de quien sube | El Service solo permite el acceso cuando `assign === userID`; archivos temporales que se limpian automáticamente al expirar |
+| `UnitEmbedded` (3) | `unitID` de destino (obligatorio al subir) | Archivos persistentes cuya autorización por Unit valida la aplicación en Middleware mediante `assign`; no se eliminan automáticamente al borrar la Unit |
+| Otros valores | Se guarda tal cual | Archivos persistentes con reglas de validación y limpieza personalizadas en Middleware |
+
+</div>
+
+## Pasos de integración [#integration]
+
+### 1. Ensamblaje en el servidor
+
+Instala los paquetes de servidor de File y los adaptadores de almacenamiento (mantén todos los paquetes `@univerjs/*` y `@univerjs-pro/*` de la aplicación en la misma versión de lanzamiento):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-file-service \
+  @univerjs-pro/collaboration-file-endpoint \
+  @univerjs-pro/collaboration-file-database-sqlite \
+  @univerjs-pro/collaboration-file-blob-local
+```
+
+Ensambla `UniverFileService` sobre el `transport` existente y registra el Endpoint:
+
+```ts
+import { resolve } from "node:path";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+
+// Puede compartir el mismo archivo SQLite con el núcleo colaborativo; las tablas son independientes
+const fileDatabase = new SQLiteFileDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const blobStore = new LocalFileBlobStore({
+  directory: resolve("./data/files"),
+});
+
+const fileService = new UniverFileService({
+  database: fileDatabase,
+  blobStore,
+});
+
+// Por defecto no limita el tamaño de subida y usa un timeout de 10 minutos; en producción conviene fijar límites explícitos (maxUploadBytes se mide en bytes reales leídos tras descomprimir)
+const fileEndpoint = new UniverFileEndpoint(fileService, {
+  maxUploadBytes: 20 * 1024 * 1024,
+  uploadTimeoutMs: 60_000,
+});
+
+transport.register(fileEndpoint);
+```
+
+- **Almacenamiento multinodo y de pruebas**: en despliegues multinodo sustituye los metadatos por `@univerjs-pro/collaboration-file-database-postgres` (inicializado con `PostgresFileDatabaseAdapter.create()`) y el contenido binario por `@univerjs-pro/collaboration-file-blob-s3` (`S3FileBlobStore`; al configurar `directUrl` emite enlaces directos firmados al almacenamiento de objetos). Tanto `database` como `blobStore` son obligatorios; para pruebas utiliza `MemoryFileDatabaseAdapter` y `MemoryFileBlobStore` de `@univerjs-pro/collaboration-file-memory`.
+- **Limpieza automática de archivos temporales**: por defecto, `UniverFileService` limpia cada 60 minutos los archivos `HttpImport` y `HttpExport` con más de 2 horas de antigüedad, de forma idempotente y segura en despliegues multinodo. Si prefieres controlarlo con el planificador de tu aplicación, pasa `cleanup: false` e invoca periódicamente `fileService.cleanupExpiredFiles()`.
+- **Orden de registro y apagado**: si también habilitas [Importación y exportación de Office](/server/collaboration/extensions/exchange) en servidor, registra primero `UniverFileEndpoint` y después `UniverExchangeEndpoint` para que `transport.dispose()` cierre primero las solicitudes de Exchange al liberar en orden inverso. Al apagar, libera los recursos en orden inverso al ensamblaje:
+
+```ts
+await transport.dispose();
+await fileService.dispose();
+await fileDatabase.dispose();
+await blobStore.dispose();
+```
+
+### 2. Configurar Middleware de permisos [#authorization]
+
+`upload`, `signUrl` y `download` mantienen cadenas independientes de Middleware (consulta la tabla completa en [Rutas y Middleware](#middleware)). Para rechazar una solicitud, el módulo File lanza `FileError("PERMISSION_DENIED", ...)`. Como los enlaces directos de almacenamiento de objetos pasan por `signUrl` y las descargas proxy por `download`, registra la validación de lectura en ambos Actions:
+
+```ts
+import { FileError, FileSource } from "@univerjs-pro/collaboration-file-service";
+
+// acl es el servicio de permisos propio de la aplicación
+fileService.use("upload", async (context, next) => {
+  if (
+    context.request.source === FileSource.UnitEmbedded &&
+    !(await acl.canEdit(context.userID, context.request.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "Cannot upload to this Unit");
+  }
+  await next();
+});
+
+const requireFileRead = async (
+  context: {
+    readonly userID: string;
+    readonly record: { readonly source: number; readonly assign: string };
+  },
+  next: () => Promise<void>,
+) => {
+  if (
+    context.record.source === FileSource.UnitEmbedded &&
+    !(await acl.canRead(context.userID, context.record.assign))
+  ) {
+    throw new FileError("PERMISSION_DENIED", "File is not accessible");
+  }
+  await next();
+};
+
+fileService.use("signUrl", requireFileRead);
+fileService.use("download", requireFileRead);
+```
+
+Si tu aplicación emplea valores personalizados de `FileSource`, añade las ramas correspondientes en este mismo Middleware. Consulta los patrones completos de ACL en [Identidad y autorización](/server/collaboration/identity-and-authorization) y el modelo de Middleware en [Middleware y Events](/server/collaboration/middleware-and-events).
+
+### 3. Integración en el navegador [#web-file-storage]
+
+Añade las 3 direcciones de archivo a la configuración existente de `UniverCollaborationClientPlugin` para que el servicio de imágenes y adjuntos del cliente se conecte a los endpoints HTTP anteriores:
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+
+// Añade las direcciones de archivo al UniverCollaborationClientPlugin existente en createUniver({ plugins: [...] })
+// baseURL es el prefijo de API utilizado por el núcleo colaborativo (por ejemplo, `${location.origin}/universer-api`)
+plugins: [
+  // ...plugins existentes
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...configuración existente del núcleo colaborativo
+      uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+      signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+      downloadEndpointUrl: `${location.origin}/`,
+    },
+  ],
+]
+```
+
+- **Desactivar el servicio local de imágenes en base64**: al habilitar almacenamiento de archivos, conserva únicamente el `IImageIoService` suministrado por el cliente colaborativo. En modo preset, pasa `{ collaboration: true }` a `UniverSheetsDrawingPreset` / `UniverDocsDrawingPreset`; en modo plugin, registra `UniverDrawingPlugin` con `{ override: [[IImageIoService, null]] }` (`IImageIoService` procede de `@univerjs/core`).
+- **Autenticación al cargar imágenes**: las solicitudes `<img>` del navegador no incluyen cabeceras `Authorization` personalizadas y solo envían Cookies en el mismo origen. En escenarios con Cookies entre orígenes o autenticación únicamente con Bearer Token, utiliza un almacenamiento de objetos con enlaces directos firmados (como `@univerjs-pro/collaboration-file-blob-s3`) o expón las rutas de archivos bajo el mismo origen de la página mediante un proxy inverso.
+- **Configuración por producto en el navegador**: para la instalación de plugins de imagen, presets y estilos en Sheets, Docs y otros tipos de documento, consulta la guía de cada producto (como [Imágenes en Sheets](/guides/sheets/features/images) e [Imágenes en Docs](/guides/docs/features/images)) y el ejemplo completo [examples/file-service/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/file-service/web/main.ts).

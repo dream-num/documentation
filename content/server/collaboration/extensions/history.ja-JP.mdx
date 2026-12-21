@@ -1,0 +1,135 @@
+---
+icon: Clock
+title: バージョン履歴
+description: バージョン履歴の派生インデックス構成、グルーピング仕様、Middleware 境界を理解し、サーバーとブラウザーを統合します。
+---
+
+History モジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのドキュメントにバージョン履歴機能を提供します。確定済みの編集履歴を記録し、バージョンタイムラインの閲覧、作成者による絞り込み、変更内容のプレビュー、任意の過去バージョンへの復元をサポートします。
+
+<Callout title="実行可能なサンプル">
+  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) リポジトリのルートで `pnpm example:history` を実行するとローカルで体験できます（ソースコードは [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/server/main.ts) と [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)）。  
+  仕組みを把握済みの場合は、[導入手順](#integration)または[権限 Middleware の設定](#authorization)へ直接進んでください。
+</Callout>
+
+## アーキテクチャと境界 [#architecture]
+
+History は共同編集コアと同一のサーバープロセス上で動作します。Node Transport を共有し、それぞれ独立した Endpoint、Service、Database Adapter を持ち、プロセス内で連携します。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>編集 · 履歴\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集 · 復元\"| CE\n        Transport -->|\"履歴照会\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"イベント · 変更セット読取\"| HS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>ドキュメントと変更セット\")]\n        HDB[(\"History Adapter<br/>バージョン区間インデックス\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
+
+1. **軽量な派生インデックスでドキュメント本文を複製しない**：ドキュメントのスナップショットと changeset は引き続き Core Adapter のみに保存されます。History Adapter が保存するのはバージョン区間の開始位置（`startRevision`、時刻など）と作成者インデックスのみです。具体的な変更内容を閲覧する際は、History Service が区間範囲に応じてコアから該当 changeset を読み取り、集約して返します。
+2. **バックグラウンドで非同期にインデックス構築、既存ドキュメントの移行不要**：`UniverHistoryService` はコアの `unitCreated` および `changesetCommitted` イベントを購読し、Unit ごとにバックグラウンドで直列にインデックスを更新します。コアのコミットをブロックせず、インデックス更新が失敗しても確定済みの編集はロールバックされません。History を有効化する前から存在するドキュメントについてもオフライン移行は不要で、初回照会時にコアの changeset から自動的にインデックスを補完して返却します。
+3. **読み取り専用照会は History、復元は共同編集コア**：History が公開するのは読み取り専用の HTTP 照会 API のみで、ドキュメント内容を直接書き換えることはありません。ユーザーが過去バージョンを復元する際、ブラウザーは共同編集コア経由で新しい変更セットを送信して revision を進めます。認可はコアの `submitChangeset` が担い、過去のすべてのバージョンはそのまま保持されます。
+
+## ルートと Middleware [#middleware]
+
+`UniverHistoryEndpoint` は 3 本の読み取り専用 HTTP ルートを公開し、それぞれ `UniverHistoryService` の独立した Middleware チェーンに接続します（Middleware 未登録時はそのまま実行されます）。
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP ルート | Middleware Action | 用途と主なポリシー |
+| --- | --- | --- |
+| `GET /universer-api/history/:unitID/list` | `getHistoryList` | バージョン一覧の取得。Unit 読み取り権限の検証、ページング監査 |
+| `GET /universer-api/history/:unitID/creators` | `listHistoryCreators` | 履歴の作成者一覧の取得。Unit 読み取り権限の検証 |
+| `GET /universer-api/history/:unitID/cs` | `getHistoryChangesets` | リビジョン区間の変更セット取得。Unit 読み取り権限の検証、範囲制限 |
+
+</div>
+
+## バージョンのグルーピング仕様 [#segmentation]
+
+継続的な共同編集では細かい changeset が大量に生成されるため、1 件ずつ表示するとタイムラインが煩雑になります。`UniverHistoryService` は既定で `DefaultHistoryPolicy` を使い、連続したコミットをユーザー向けのバージョン区間へグルーピングします。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    R1[\"rev 1<br/>Unit 作成\"] --> S1[\"区間 1<br/>作成記録\"]\n    R2[\"rev 2 · 00:05<br/>Alice\"] --> S2[\"区間 2<br/>60s 以内を統合\"]\n    R3[\"rev 3 · 00:30<br/>Bob\"] --> S2\n    R4[\"rev 4 · 00:35<br/>復元 / 構造変更\"] --> S3[\"区間 3<br/>単独の区間\"]\n    R5[\"rev 5 · 00:45<br/>Alice\"] --> S4[\"区間 4<br/>後続編集で新規区間\"]"} />
+
+既定のグルーピングポリシーには次の 3 つのルールがあります。
+
+- **作成バージョンは単独区間**：`rev 1` は必ず作成区間として独立し、`rev 2` 以降が編集区間として記録されます。
+- **固定時間枠内でのユーザー横断統合**：現在区間の先頭レコードの作成時刻から `timeIntervalMs`（既定 `60_000` ms）以内に到着した連続コミットは、作成者が異なっていても同一区間にまとめられます。
+- **復元と重要な構造変更は単独区間**：バージョン復元やワークシートの追加・削除といった重要な構造変更を含むコミットは、前後の通常編集とは統合されず、常に独立したバージョン区間になります。
+
+統合の時間枠を変更したり、単独区間とする変更の一覧を調整したり、独自のグルーピングルールを実装したい場合は、下記の `UniverHistoryService` 作成時に `policy` オプションを渡してください。
+
+## 導入手順 [#integration]
+
+### 1. サーバー側の組み立て
+
+History のサーバー側パッケージと永続化 Adapter をインストールします（アプリケーション内のすべての `@univerjs/*` および `@univerjs-pro/*` パッケージは同一リリースバージョンに揃えてください）。
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-history-service \
+  @univerjs-pro/collaboration-history-endpoint \
+  @univerjs-pro/collaboration-history-database-sqlite
+```
+
+既存のコア `collabService` と `transport` の上に `UniverHistoryService` を組み立て、Endpoint を登録します。
+
+```ts
+import { SQLiteHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-sqlite";
+import { UniverHistoryEndpoint } from "@univerjs-pro/collaboration-history-endpoint";
+import { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
+
+// 共同編集コアと同一の SQLite ファイルを共有可能（テーブル構造は独立）
+const historyDatabase = new SQLiteHistoryDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const historyService = new UniverHistoryService({
+  collabService,
+  dbAdapter: historyDatabase,
+  // 任意：userID を @univerjs/protocol の IUser 表示情報へマッピング（省略・失敗時はプレースホルダーにフォールバック）
+  userProvider: {
+    async getUsers(userIDs) {
+      return applicationUsers.findMany(userIDs); // applicationUsers はアプリケーションのユーザーデータソース
+    },
+  },
+});
+
+// 認証 Middleware とコア Endpoint の後に登録
+transport.register(new UniverHistoryEndpoint(historyService));
+```
+
+- **複数ノードおよびテスト用ストレージ**：複数ノード構成では `@univerjs-pro/collaboration-history-database-postgres` に置き換え、全ノードで同一の PostgreSQL データベースを共有して `PostgresHistoryDatabaseAdapter.create()` で初期化します。`dbAdapter` を省略するとプロセス内のメモリストレージにフォールバックするため、テスト用途に限定してください。
+- **カスタムグルーピングポリシー**：時間枠を調整する場合は `policy: new DefaultHistoryPolicy({ timeIntervalMs: 300_000 })` を渡すか、`IHistoryPolicy` を実装します。
+- **終了時の解放順序**：まず Transport を解放して外部トラフィックを止め、次に `historyService` を解放（バックグラウンドのインデックスキューを排出しイベント購読を解除）したうえで、最後にコア Service と各 Adapter を解放します。
+
+```ts
+await transport.dispose();
+await historyService.dispose();
+await collabService.dispose();
+await historyDatabase.dispose();
+await coreDatabase.dispose();
+```
+
+### 2. 権限 Middleware の設定 [#authorization]
+
+History の 3 つの読み取り Action はそれぞれ独立した Middleware チェーンを持っています（対応表は[ルートと Middleware](#middleware)を参照）。アプリケーションの読み取り ACL を 3 つすべての Action に明示的に登録してください。
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl はアプリケーション自身の権限サービス
+const requireHistoryRead = async (
+  context: { readonly userID: string; readonly request: { readonly unitID: string } },
+  next: () => Promise<void>,
+) => {
+  if (!(await acl.canRead(context.userID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "History is not accessible");
+  }
+  await next();
+};
+
+historyService.use("getHistoryList", requireHistoryRead);
+historyService.use("listHistoryCreators", requireHistoryRead);
+historyService.use("getHistoryChangesets", requireHistoryRead);
+```
+
+過去バージョンの復元権限は、コア `UniverCollabService` の `submitChangeset`（細粒度のコンテンツ保護は `commitChangeset`）で制御します。ACL の全体パターンは[本人確認と認可](/server/collaboration/identity-and-authorization)を、Middleware の仕組みは [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
+
+### 3. ブラウザー側の接続 [#web-history]
+
+ブラウザー側の履歴プラグインは、`historyServerUrl`（既定 `/universer-api/history`）を通じて上記の 3 本の読み取り専用ルート（`/{unitID}/list`、`/{unitID}/creators`、`/{unitID}/cs`）へアクセスします。
+
+- **共同編集プリセットを使用する場合**：`UniverSheetsCollaborationPreset` や `UniverDocsCollaborationPreset` などのプリセットには履歴プラグインが組み込まれているため、共同編集サービスのアドレスに合わせて `universerEndpoint` を設定するだけでよく、重複登録は不要です。
+- **フロントエンドの入口と復元ボタンの表示制御**：[ブラウザー側の統合](/server/collaboration/browser-integration#client-configuration)にある `authzUrl` の権限 API によって制御されます。これはフロントエンド表示用の制御にすぎず、実際の認可は引き続きサーバー側 Middleware で保証する必要があります。
+- **製品ごとのフロントエンド設定**：Sheets や Docs など各ドキュメント種別のインストールコマンド、プラグインモードでの登録、モバイル対応、オフラインスナップショット比較については、対応する製品ガイド（[Sheets 編集履歴](/guides/sheets/features/edit-history)、[Docs 編集履歴](/guides/docs/features/edit-history)など）および完全サンプル [examples/history/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts) を参照してください。

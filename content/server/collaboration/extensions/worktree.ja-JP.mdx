@@ -1,0 +1,197 @@
+---
+icon: GitBranch
+title: Worktree ドラフトとマージ
+description: Worktree のドラフト隔離アーキテクチャ、状態遷移、Middleware 境界を理解し、サーバーとブラウザーを統合します。
+---
+
+Worktree モジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのアプリケーションに隔離された共同編集ドラフト空間を提供します。1 つまたは複数の Unit をドラフトへ取り込み、共同編集者や AI Agent がトランク（trunk）に影響を与えずに複数ラウンドの編集と凍結レビューを行ったうえで、確認後に OT 方式でトランクへマージできます。
+
+<Callout title="実行可能なサンプル">
+  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) リポジトリのルートで `pnpm example:worktree` を実行するとローカルで体験できます（ソースコードは [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/server/main.ts) と [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts)）。  
+  仕組みを把握済みの場合は、[導入手順](#integration)または[権限 Middleware の設定](#authorization)へ直接進んでください。
+</Callout>
+
+## アーキテクチャと境界 [#architecture]
+
+Worktree は共同編集コアと同一のサーバープロセス上で動作します。Node Transport、Session Ticket ストア（および複数ノード構成での `pubSub`）を共有し、それぞれ独立した Endpoint、Service、永続化層を持ち、マージ時にコアの Collaboration Service 経由でドラフト変更を OT 方式でトランクへ書き込みます。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー / Agent<br/>トランク · ドラフトレビュー\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"トランク共同編集\"| CE\n        Transport -->|\"ドラフト共同編集 · 管理\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"ベースライン読取 · OT マージ\"| CS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>トランク文書と変更セット\")]\n        WDB[(\"Worktree Adapter<br/>ドラフト変更セットと状態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
+
+1. **隔離されたドラフト空間、セッションチケットとライセンス枠の共有**：Worktree は `(worktreeID, unitID)` 単位でドラフトのスナップショット、変更セット、revision を隔離保存し、`/universer-api/worktrees/:worktreeID` 配下に独立した共同編集チャネル、リアルタイム Room、`/events` 状態プッシュを提供します。Worktree Endpoint はトランクの Collaboration Endpoint と同一の `ticketStore` を共有する必要があり（複数ノード構成では `pubSub` も共有）、ドラフト共同編集とトランクは同一ライセンスの編集接続枠を共有します。
+2. **Unit 単位の OT マージ、複数 Unit 間は非アトミック**：`mergeWorktree()` は各 Unit についてトランクのベースラインに対するドラフト変更を読み取り、コアの Collaboration Service 経由で 1 つずつ OT を実行してトランクへマージします。マージ時もコア Service の Middleware を通過します（既存トランク Unit は `submitChangeset` / `commitChangeset`、ドラフトで新規作成した Unit は `createUnit`）。複数 Unit のマージは Unit 間でアトミックではないため、アプリケーションは各 Unit の `mergeResult` を個別に確認・表示してください。
+3. **AI Agent と人間のレビューで同一ドラフトプロトコルを共有**：ドラフト側はトランクと同じ共同編集プロトコルを再利用するため、AI Agent は Headless Runtime 経由で、人間のレビュアーはブラウザーエディター経由で、順次または同時に同じドラフトを操作できます（Agent ワークフローの詳細は [Worktree：AI Agent の編集と人によるレビュー](/ai/worktree)を参照）。
+
+## ルートと Middleware [#middleware]
+
+Worktree のルートはすべて `/universer-api/worktrees/:worktreeID` 配下にマウントされ、管理操作、ドラフトの共同編集読み書き、リアルタイムチャネルをカバーします。`UniverCollabWorktreeService` と `UniverCollabWorktreeEndpoint` の各 Action はそれぞれ独立した Middleware チェーンを持ちます（Middleware 未登録時はそのまま実行されます。リクエストを拒否する場合は `CollabError("PERMISSION_DENIED", ...)` をスローしてください）。
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
+
+| 入口と階層 | Middleware Action | 対象ルートとポリシーのポイント |
+| --- | --- | --- |
+| `UniverCollabWorktreeService`<br />ライフサイクルと管理 | `readWorktreeData`、`createWorktree`、`addWorktreeUnit`、`createWorktreeUnit`、`setWorktreeUnitRemoved`、`markWorktreeReady`、`reopenWorktree`、`discardWorktree`、`mergeWorktree` | `/universer-api/worktrees` および `:worktreeID` 配下の管理ルート。Worktree の可視性、作成クォータ、Unit の取り込み/除外、レビュー状態遷移（`ready` / `reopen` / `discard`）、正式マージ権限を制御 |
+| `UniverCollabWorktreeService`<br />ドラフト共同編集 | `readUnitData`、`submitChangeset`、`applyChangeset`、`commitChangeset` | `:worktreeID/snapshot/...`、`:worktreeID/comb/...`、`:worktreeID/units/:unitID/merge-preview`。ドラフト読み取り（マージプレビュー含む）、ドラフト編集、ドラフト metadata を制御。`applyChangeset` と `commitChangeset` は競合再試行時に再実行されるため冪等性を保つこと |
+| `UniverCollabWorktreeEndpoint`<br />リアルタイムチャネル | `connect`、`joinUnit`、`receivePresence`、`sendPresence` | `:worktreeID/comb/connect` および `:worktreeID/events` の WebSocket 接続。ドラフト接続確立、メンバー表示情報、ドラフト Room 参加許可、共同編集カーソルの検証を制御 |
+
+</div>
+
+ライフサイクル遷移、ドラフトのコミット、マージ結果の永続化後には、`worktreeCreated`、`worktreeStatusChanged`、`worktreeUnitMergeResultRecorded`、`changesetCommitted` などの Service Event が発火します。レビュー通知や監査ログに適しています（全イベントと Context フィールドの詳細は `@univerjs-pro/collaboration-worktree-service` および `@univerjs-pro/collaboration-worktree-endpoint` の npm パッケージ README を参照してください）。
+
+## 状態遷移とマージの仕組み [#lifecycle]
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Create[\"createWorktree\"] --> Draft[\"draft<br/>ドラフト共同編集\"]\n    Draft -->|\"markReady\"| Ready[\"ready<br/>凍結レビュー · マージプレビュー\"]\n    Ready -->|\"reopenWorktree\"| Draft\n    Ready -->|\"mergeWorktree\"| Merging[\"merging<br/>Unit ごとに OT マージ\"]\n    Merging --> Merged[\"merged\"]\n    Draft -->|\"discardWorktree\"| Discarded[\"discarded\"]\n    Ready -->|\"discardWorktree\"| Discarded"} />
+
+- **凍結と再オープン**：`markReady()` は各 Unit の現在のドラフト revision を凍結し、`ready` 状態ではドラフトが読み取り専用となってすべての編集送信が拒否されます。共同編集者であっても Agent であっても、編集を続けるには先に `reopenWorktree()` を呼び出して `draft` に戻す必要があります。`merged` と `discarded` は終端状態であり、再編集や再マージはできません。
+- **読み取り専用のマージプレビュー**：`ready` 状態で `evaluateWorktreeUnitMerge()` を呼び出すと、静的なマージプレビューや競合評価（`preview`、`conflict`、`not-behind`、`already-merged`、`not-applicable` を返却）を取得できます。トランクやドラフトの状態は一切変更しません。この操作は `readUnitData` Middleware のみを通過し、正式なマージ権限を付与するものではありません。正式なマージは実行時点の最新トランクを基準に行われます。
+- **Unit の除外マーク**：`draft` 状態で `setUnitRemoved({ worktreeID, unitID, removed: true })` を呼び出すと、その Unit はマージ時にドラフト内容を反映しない対象としてマークされます（マージ結果は `removed` として記録）。トランク上の既存 Unit 自体は削除されないため、ディレクトリからの削除やゴミ箱処理は業務アプリケーション側で終端結果を観測した後に実施してください。
+
+## 導入手順 [#integration]
+
+### 1. サーバー側の組み立て
+
+Worktree のサーバー側パッケージと永続化 Adapter をインストールします（アプリケーション内のすべての `@univerjs/*` および `@univerjs-pro/*` パッケージは同一リリースバージョンに揃えてください）。
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-worktree-service \
+  @univerjs-pro/collaboration-worktree-endpoint \
+  @univerjs-pro/collaboration-worktree-database-sqlite
+```
+
+既存のコア `collabService`、`coreDatabase`、`transport` の上に `UniverCollabWorktreeService` を組み立て、トランクと Worktree の両 Endpoint で同一の `ticketStore` を共有します。
+
+```ts
+import {
+  MemorySessionTicketStore,
+  UniverCollabEndpoint,
+} from "@univerjs-pro/collaboration-endpoint";
+import { SQLiteWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-sqlite";
+import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
+import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
+
+// 共同編集コアと同一の SQLite ファイルを共有可能（テーブル構造は独立）
+const worktreeDatabase = new SQLiteWorktreeDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const worktreeService = new UniverCollabWorktreeService({
+  trunk: {
+    service: collabService,
+    dbAdapter: coreDatabase,
+  },
+  dbAdapter: worktreeDatabase,
+});
+
+// トランク Endpoint と Worktree Endpoint は必ず同一の ticketStore を共有する
+const ticketStore = new MemorySessionTicketStore();
+const collabEndpoint = new UniverCollabEndpoint(collabService, { ticketStore });
+const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, {
+  ticketStore,
+});
+
+transport.register(collabEndpoint);
+transport.register(worktreeEndpoint);
+```
+
+- **複数ノードおよびテスト用ストレージ**：複数ノード構成ではデータベースを `@univerjs-pro/collaboration-worktree-database-postgres`（`PostgresWorktreeDatabaseAdapter.create()` で初期化）に置き換え、`collabEndpoint` と `worktreeEndpoint` の双方に共有の分散 `ticketStore` と `pubSub` を渡します。テスト用途では `@univerjs-pro/collaboration-worktree-database-memory` の `MemoryWorktreeDatabaseAdapter` を利用できます。
+- **終了時の解放順序**：まず `transport` を解放して両 Endpoint のリクエストを排出し、その後 Worktree Service、コア Service、各データベース、共有 `ticketStore` の順に解放します。
+
+```ts
+await transport.dispose();
+await worktreeService.dispose();
+await collabService.dispose();
+await worktreeDatabase.dispose();
+await coreDatabase.dispose();
+await ticketStore.dispose();
+```
+
+### 2. 権限 Middleware の設定 [#authorization]
+
+Worktree の各 Action はそれぞれ独立した Middleware チェーンを持っています（全グループの一覧は[ルートと Middleware](#middleware)を参照）。以下の例では、アプリケーションの ACL を再利用してドラフト Room への参加許可、Worktree の閲覧、ドラフトの読み書き、正式マージを保護しています。
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl はアプリケーション自身の権限サービス
+worktreeEndpoint.use("joinUnit", async (context, next) => {
+  if (!(await acl.canReadWorktreeUnit(context.session.userID, context.worktreeID, context.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Cannot join this Worktree Unit");
+  }
+  await next();
+});
+
+worktreeService.use("readWorktreeData", async (context, next) => {
+  if (!(await acl.canReadWorktree(context.userID, context.request.worktreeID))) {
+    throw new CollabError("PERMISSION_DENIED", "Worktree is not accessible");
+  }
+  await next();
+});
+
+worktreeService.use("readUnitData", async (context, next) => {
+  if (!(await acl.canReadWorktreeUnit(context.userID, context.request.worktreeID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Draft Unit is not accessible");
+  }
+  await next();
+});
+
+worktreeService.use("submitChangeset", async (context, next) => {
+  const { worktreeID, changeset } = context.request;
+  if (!(await acl.canEditWorktreeUnit(context.userID, worktreeID, changeset.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Draft Unit is read-only");
+  }
+  await next();
+});
+
+worktreeService.use("mergeWorktree", async (context, next) => {
+  if (!(await acl.canMergeWorktree(context.userID, context.request.worktreeID))) {
+    throw new CollabError("PERMISSION_DENIED", "Merge permission required");
+  }
+  await next();
+});
+```
+
+- 本番環境ではさらに製品のロール設計に応じて、`createWorktree`、`addWorktreeUnit`、`createWorktreeUnit`、`setWorktreeUnitRemoved`、`markWorktreeReady`、`reopenWorktree`、`discardWorktree` にも該当ポリシーを登録してください。
+- `mergeWorktree()` がトランクへ書き込む際は引き続きコア `UniverCollabService` の Middleware を通過します。ACL の全体パターンは[本人確認と認可](/server/collaboration/identity-and-authorization)を、Middleware の仕組みは [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
+
+### 3. ブラウザー側の接続 [#web-worktree]
+
+`@univerjs-pro/collaboration-worktree-client` をインストールし、`WorktreeClient` でライフサイクル API を呼び出します。ドラフトを開く際は、`createWorktreeCollaborationConfig()` で `UniverCollaborationClientPlugin` の共同編集エンドポイント URL を上書きします。
+
+```bash
+pnpm add @univerjs-pro/collaboration-worktree-client
+```
+
+```ts
+import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import {
+  WorktreeClient,
+  createWorktreeCollaborationConfig,
+} from "@univerjs-pro/collaboration-worktree-client";
+
+const worktreeClient = new WorktreeClient({ origin: location.origin });
+
+// worktreeID は開く対象の Worktree 識別子。生成された 4 つの URL で共同編集コアの既定 URL を置き換える
+const draftConfig = createWorktreeCollaborationConfig({
+  origin: location.origin,
+  worktreeID,
+});
+
+// createUniver({ plugins: [...] }) 内で draftConfig を使って共同編集コアの URL を上書き
+plugins: [
+  // ...既存のプラグイン
+  [
+    UniverCollaborationClientPlugin,
+    {
+      // ...既存の socketService、authzUrl などの設定
+      ...draftConfig,
+    },
+  ],
+]
+
+// 業務 UI からレビュー完了とマージを実行
+await worktreeClient.markReady(worktreeID);
+await worktreeClient.mergeWorktree(worktreeID);
+```
+
+- **トランクとドラフトのビュー切り替え**：トランクを閲覧する際は共同編集コアの URL を渡し、ドラフトレビューに入る際は `draftConfig` を展開して上書きします（`snapshotServerUrl`、`collabSubmitChangesetUrl`、`collabWebSocketUrl`、`wsSessionTicketUrl` を上書き）。Worktree が `merged` または `discarded` に遷移するとドラフトチャネルが閉じるため、UI はトランクビューへ戻してください。
+- **AI Agent ワークフローと完全サンプル**：Agent がドラフト上で複数ラウンドの編集を行い、人間が Web からレビューしてマージする一連のフローは [Worktree：AI Agent の編集と人によるレビュー](/ai/worktree)を、ブラウザー側の状態遷移とビュー切り替えは [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts) を参照してください。

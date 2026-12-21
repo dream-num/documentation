@@ -1,30 +1,29 @@
 ---
 icon: ArrowRightLeft
-title: 概览与架构
-description: 了解 Univer 文件导入导出的三层架构、开源 HTTP 服务包与底层 Node.js 转换函数，并按场景选择接入路径。
+title: 概览
+description: 了解 Univer 服务端文件导入导出的转换底座、接入方式选型、支持格式与通用配置入口。
 ---
 
-浏览器编辑器不能直接打开 Excel、Word 或 PowerPoint 文件。文件需要由服务端转换为 Univer 文档数据，导出时再由服务端转回目标格式。
+浏览器编辑器不能直接读写 Excel、Word、PowerPoint 或 PDF 文件。Univer 通过服务端转换库 `@univerjs-pro/exchange-node` 执行文件与 Univer 文档数据的双向转换，并统一校验导出授权与月度配额。
 
-## 核心架构 [#architecture]
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    File[\"Office / PDF 文件<br/>.xlsx · .docx · .pptx · .pdf\"]\n    Engine[\"@univerjs-pro/exchange-node<br/>格式转换 · 授权与配额校验\"]\n    Data[\"Univer 文档数据<br/>Sheet · Doc · Slide 等\"]\n\n    File <-->|\"导入 / 导出\"| Engine\n    Engine <-->|\"双向转换\"| Data"} />
 
-<Mermaid chart={"flowchart LR\n    Browser[\"<b>浏览器插件</b><br/>exchange-client\"]\n    Http[\"<b>HTTP 服务层 · 开源</b><br/>file / exchange service\"]\n    Core[\"<b>Node.js 转换库</b><br/>@univerjs-pro/exchange-node\"]\n    Storage[(\"文件与协同存储\")]\n    Browser -->|\"上传 · 任务 · 下载\"| Http\n    Http -->|\"格式转换\"| Core\n    Http <--> Storage\n    classDef default rx:8,ry:8,stroke-width:1px"} />
+## 选择接入方式 [#choose-path]
 
-- **Node.js 转换库（`@univerjs-pro/exchange-node`）**：执行文件与 Univer 数据互转，不绑定 HTTP 框架或存储。
-- **HTTP 服务层（Apache-2.0 开源）**：基于转换库封装上传、存储、异步任务与协同读写（`collaboration-file-*`、`collaboration-exchange-*`，源码见 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)），可直接组装，也可参考自建。
-- **浏览器插件**：`@univerjs-pro/exchange-client` 与产品插件对接该 HTTP 协议，通过 Facade 触发导入导出。
+`@univerjs-pro/exchange-node` 不绑定 HTTP 框架、存储或协同服务，按应用形态选择对应入口即可：
 
-## 按场景选择接入路径 [#choose-path]
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:whitespace-nowrap">
 
-| 你的场景 | 推荐接入方式 | 从这里开始 |
+| 场景 | 接入方式 | 入口 |
 | --- | --- | --- |
-| **多人协同应用** | 组装开源 File + Exchange 服务包，前端接入 Exchange 插件 | [协同应用接入](/server/import-export/collaboration) |
-| **非协同 Web 应用或自定义后端** | 直接调用 `@univerjs-pro/exchange-node` 转换函数，或参考开源服务包实现自己的 HTTP 接口 | [Node.js 转换库](/server/import-export/node) |
-| **Headless Node.js（批处理 / CLI）** | 跳过 HTTP 层，在 Node.js 进程中直接调用 `importFile()` 与 `exportToFile()` | [Node.js 转换库](/server/import-export/node)（CLI 组合见[导入与导出 Office 文件](/ai/file-exchange)） |
+| **协同应用** | 组装开源 File 与 Exchange 扩展及浏览器端插件，直接对接协同文档 | [Office 导入导出](/server/collaboration/extensions/exchange) |
+| **独立服务端 / 脚本** | 在自有后端、批处理脚本或 [CLI](/ai/file-exchange) 中直接调用转换函数 | [Node.js 转换库](/server/import-export/node) |
+
+</div>
 
 ## 支持的产品与格式 [#supported-formats]
 
-下表列出 `@univerjs-pro/exchange-node` 当前支持的转换格式（开源 Exchange 服务层底层同样调用该包）：
+下表列出 `@univerjs-pro/exchange-node` 当前支持的转换格式（独立调用与协同扩展共用同一底座）：
 
 <div className="[&_code]:whitespace-nowrap">
 
@@ -41,11 +40,9 @@ description: 了解 Univer 文件导入导出的三层架构、开源 HTTP 服�
 
 各产品的浏览器端集成与细节见 [Sheets](/guides/sheets/features/import-export)、[Docs](/guides/docs/features/import-export)、[Slides](/guides/slides/features/import-export)、[Boards](/guides/boards/features/import-export)、[Bases](/guides/bases/features/import-export)、[PDFs](/guides/pdfs/features/import-export)。
 
-## 授权与上线准备 [#production]
+## 通用配置与授权 [#production]
 
-导出授权与月度配额由 `@univerjs-pro/exchange-node` 统一校验，不同接入方式遵循同一套授权与配额规则（Node.js 转换库返回字符串 `ExchangeError.code`，协同 HTTP 接口映射为 `@univerjs/protocol` 的数字 `ErrorCode`）。
+导出授权与月度配额均由 `@univerjs-pro/exchange-node` 统一校验（直接调用返回字符串 `ExchangeError.code`，协同 HTTP 接口映射为 `@univerjs/protocol` 的数字 `ErrorCode`）：
 
-- 接通协同前后端主路径：[协同应用接入](/server/import-export/collaboration)
-- 直接使用底层转换函数：[Node.js 转换库](/server/import-export/node)
-- 自定义前端接口前缀与嵌入式附件：[浏览器配置与 OLE 附件](/server/import-export/browser)
-- 配置许可证、查额度与处理报错：[导出授权与配额](/server/import-export/license)
+- [导出授权与配额](/server/import-export/license)：配置商业许可证、查询月度导出额度与处理授权错误。
+- [浏览器配置与 OLE 附件](/server/import-export/browser)：调整 `UniverExchangeClientPlugin` 接口前缀、任务轮询超时以及嵌入式 OLE 附件行为。

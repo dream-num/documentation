@@ -1,0 +1,152 @@
+---
+icon: ArrowRightLeft
+title: Office インポート・エクスポート
+description: 共同編集における Office / PDF インポート・エクスポートの非同期アーキテクチャと Middleware 境界を理解し、サーバーとブラウザーを統合します。
+---
+
+Office インポート・エクスポートモジュールは、[共同編集コア](/server/collaboration/quick-start)と[ファイルストレージ](/server/collaboration/extensions/file-storage)を導入済みのアプリケーション向けにサーバー側の形式変換機能を提供します。ユーザーがアップロードした Excel、Word、PowerPoint、PDF などのファイルから直接共同編集 Unit を生成し、複数人で編集した後にサーバー側の確定済みバージョンから元の形式へエクスポートできます。Exchange サーバー側パッケージは `@univerjs-pro/exchange-node` 上に構築されており、File サーバー側パッケージと共に **Apache-2.0** ライセンスでオープンソース公開されています（ソースコードは [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）。対応する製品と形式の一覧は[インポート・エクスポートの概要](/server/import-export#supported-formats)を参照してください。
+
+<Callout title="実行可能なサンプル">
+  [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) リポジトリのルートで `pnpm example:exchange` を実行するとローカルで体験できます（ソースコードは [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) と [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)）。  
+  仕組みを把握済みの場合は、[導入手順](#integration)または[権限 Middleware の設定](#authorization)へ直接進んでください。
+</Callout>
+
+## アーキテクチャと境界 [#architecture]
+
+Exchange は共同編集コアおよびファイルストレージと同一のサーバープロセス上で動作します。Node Transport を共有し、File Service 経由で元ファイルとエクスポート出力を読み書きし、Collaboration Service 経由で共同編集 Unit を作成・読み取りながら、下層で `@univerjs-pro/exchange-node` を呼び出して形式変換を実行します。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>アップロード · タスク · DL\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>exchange-node を呼出\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集\"| CE\n        Transport -->|\"タスク作成 · ポーリング\"| EE\n        Transport -->|\"アップロード · DL\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Unit の作成 / 読取\"| CS\n        ES -.->|\"元ファイルと出力の読み書き\"| FS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>正式ドキュメントと変更セット\")]\n        FDB[(\"Metadata + Blob<br/>ファイルメタデータと本体\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
+
+1. **非同期タスクモデルとメモリ内状態**：インポートまたはエクスポートタスクを作成する際、サーバーはリクエスト段階でパラメーター検証、帰属元チェック、Middleware を実行して直ちに `taskID` を返し、形式変換をバックグラウンドで実行します。クライアントはポーリングで進捗と結果を取得します（検証に失敗した場合はタスクが作成されません）。既定の `UniverExchangeService` はタスク状態を単一プロセスのメモリ内に保持します（完了済みタスクは 1 時間保持）。複数レプリカで独立デプロイする場合は同一タスクに対するルーティングのスティッキー性を維持するか、オープンソースコードをベースに共有タスクストアへ差し替えてください。
+2. **File およびコア Service に依存、エクスポートは確定済みバージョンを読み取り**：インポート時は File Service からアップロード済みの元ファイルを読み取り、変換後にコア Service 経由で新しい Unit を作成します（ドキュメントに埋め込まれた画像や添付ファイルは自動的に切り出されて File Service へ保存されます）。エクスポート時はコア Service から確定済みバージョンを読み取り、変換結果を File Service へ書き込んでクライアントが署名付きリンクでダウンロードできるようにします。タスクが終端状態に達すると一時的な入力ファイルは自動的に削除されます。
+3. **一元的なライセンス検証と高負荷時の分離**：エクスポートの商用ライセンスと月間利用枠は `@univerjs-pro/exchange-node` が一元的に検証します（HTTP API では `@univerjs/protocol` の `ErrorCode` へマッピングされます）。形式変換は CPU 集約型の処理であるため、高負荷環境ではインポート・エクスポートを独立ノードへ分離できます（[エクスポートのライセンスと利用枠](/server/import-export/license)および[デプロイガイド](/server/deployment)を参照）。
+
+## ルートと Middleware [#middleware]
+
+`UniverExchangeEndpoint` は 3 本の HTTP ルートを公開し、そのうちインポートとエクスポートがそれぞれ `UniverExchangeService` の独立した Middleware チェーンにマッピングされます（Middleware 未登録時はそのまま実行されます。リクエストを拒否する場合は `CollabError("PERMISSION_DENIED", ...)` をスローしてください）。
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP ルート | Middleware Action | 用途とポリシーのポイント |
+| --- | --- | --- |
+| `POST /universer-api/exchange/:type/import` | `import` | インポートタスク作成前に実行。インポート権限とレート制限を検証。`sourceUnitID` 指定時（ドキュメント添付ファイル参照によるインポート）は参照元 Unit の読み取り権限を追加検証 |
+| `POST /universer-api/exchange/:type/export` | `export` | エクスポートタスク作成前に実行。`unitID` エクスポートでは事前にコアの `readUnitData` でドキュメントを読み取っており、追加でエクスポート権限やレート制限を検証可能。`jsonID` エクスポートでは `context.snapshot` にデコード済みスナップショットを提供 |
+| `GET /universer-api/exchange/task/:taskID` | — | タスクの進捗と結果を照会。Service はタスク作成者本人のみ照会を許可し、他の呼び出し元には `TASK_NOT_FOUND` を返却 |
+
+</div>
+
+インポートタスクがバックグラウンドで新しい Unit を作成する際は引き続きコア `collabService` の `createUnit` Middleware を通過し、`unitID` エクスポート時は事前にコア `collabService` の `readUnitData` Middleware を通過します。また、元ファイルのアップロードとエクスポート出力のダウンロードは `fileService` の `upload` / `signUrl` / `download` Middleware を通過します。これら 3 箇所でアプリケーションの同一 ACL を再利用することで、完全な権限境界が形成されます。
+
+## 導入手順 [#integration]
+
+### 1. サーバー側の組み立て
+
+Exchange のサーバー側パッケージと基盤となる変換ライブラリをインストールします（[ファイルストレージ](/server/collaboration/extensions/file-storage)が未導入の場合は、先にそちらのインストールと組み立てを完了してください。アプリケーション内のすべての `@univerjs/*` および共同編集 `@univerjs-pro/*` パッケージは同一リリースバージョンに揃え、ネイティブバインディングは `@univerjs-pro/exchange-node` が宣言する互換バージョンが自動的に選択されます）。
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-exchange-service \
+  @univerjs-pro/collaboration-exchange-endpoint \
+  @univerjs-pro/exchange-node
+```
+
+既存のコア `collabService`、`fileService`、`fileEndpoint`、`transport` の上に `UniverExchangeService` を組み立て、Endpoint を登録します。
+
+```ts
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+
+const exchangeService = new UniverExchangeService({
+  collabService,
+  fileService,
+});
+
+const exchangeEndpoint = new UniverExchangeEndpoint(exchangeService);
+
+// 終了時の逆順解放で Exchange リクエストが先に閉じられるよう、File Endpoint を先に登録してから Exchange Endpoint を登録
+transport.register(fileEndpoint);
+transport.register(exchangeEndpoint);
+```
+
+- **PDF 対応とアップロード制限**：PDF を変換する場合は `@univerjs-pro/exchange-pdf-node-binding` を追加インストールします。アップロードサイズ上限（`maxUploadBytes`）、タイムアウト（`uploadTimeoutMs`）、および PostgreSQL / S3 の本番ストレージ設定は、すべて[ファイルストレージ](/server/collaboration/extensions/file-storage#integration)の `UniverFileEndpoint` と `UniverFileService` で一元設定します。
+- **終了時の解放順序**：終了時は組み立てと逆の順序で解放します。まず `transport` を排出してから `exchangeService` を解放し、最後に依存先の `fileService` とコアサービスを解放します。
+
+```ts
+await transport.dispose();
+await exchangeService.dispose();
+await fileService.dispose();
+```
+
+### 2. 権限 Middleware の設定 [#authorization]
+
+`import` と `export` はそれぞれ独立した Middleware チェーンを持っています（対応表は[ルートと Middleware](#middleware)を参照）。以下の例では、アプリケーションの ACL を再利用してインポート、ドキュメント添付ファイル参照によるインポート、およびエクスポートを保護しています。
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl はアプリケーション自身の権限サービス
+exchangeService.use("import", async (context, next) => {
+  if (!(await acl.canImport(context.userID, context.request.type))) {
+    throw new CollabError("PERMISSION_DENIED", "Import is not allowed");
+  }
+  // 既存ドキュメントの OLE 添付ファイルからインポートする場合は、参照元 Unit の読み取り権限を追加検証
+  if (
+    context.request.sourceUnitID &&
+    !(await acl.canRead(context.userID, context.request.sourceUnitID))
+  ) {
+    throw new CollabError("PERMISSION_DENIED", "Source Unit is not accessible");
+  }
+  await next();
+});
+
+exchangeService.use("export", async (context, next) => {
+  if (
+    "unitID" in context.request &&
+    !(await acl.canExport(context.userID, context.request.unitID))
+  ) {
+    throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+  }
+  await next();
+});
+```
+
+あわせて、`fileService`（[ファイルストレージの権限設定](/server/collaboration/extensions/file-storage#authorization)）およびコアの `collabService`（[本人確認と認可](/server/collaboration/identity-and-authorization)）にも該当ポリシーを登録してください。Middleware の仕組みは [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
+
+### 3. ブラウザー側の接続 [#web-exchange]
+
+`@univerjs-pro/exchange-client` と対象製品の Exchange クライアントプラグインをインストールし（以下は Sheets の例）、既存の共同編集初期化にプラグインを追加して Facade 経由でインポート・エクスポートを実行します。
+
+```bash
+pnpm add \
+  @univerjs-pro/exchange-client \
+  @univerjs-pro/sheets-exchange-client
+```
+
+```ts
+import { ExchangeFormat, UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
+import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
+import "@univerjs-pro/collaboration-client/facade";
+import "@univerjs-pro/exchange-client/facade";
+import "@univerjs-pro/sheets-exchange-client/facade";
+
+// createUniver({ plugins: [...] }) に Exchange プラグインを追加（既定では同一オリジンの /universer-api プレフィックスを使用）
+plugins: [
+  // ...既存の共同編集・エディタープラグイン
+  UniverExchangeClientPlugin,
+  [UniverSheetsExchangeClientPlugin, { minSheetRowCount: 100, minSheetColumnCount: 26 }],
+]
+
+// 業務ボタンからインポートを実行（file はファイル選択ダイアログから取得）：新しい共同編集 unitId を返却
+const importedUnitId = await univerAPI.importSheetToUnitIdAsync(file);
+
+// 業務ボタンからエクスポートを実行（unitId は現在の共同編集ドキュメント ID）：先に flush でローカル未同期変更のサーバー確定を待機
+await univerAPI.getCollaboration().flush(unitId);
+const sheetId = univerAPI.getActiveWorkbook()?.getActiveSheet().getSheetId();
+const exported = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat.XLSX, sheetId);
+if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
+```
+
+- **エクスポート前の同期**：エクスポートはサーバー側の確定済みバージョンを読み取るため、実行前に必ず `await univerAPI.getCollaboration().flush(unitId)` を呼び出してください。同期状態の表示は[同期状態と再送](/server/collaboration/browser-integration#sync-status)を参照してください。
+- **カスタムルート、ポーリングタイムアウト、OLE 添付ファイル**：[ブラウザー設定と OLE 添付ファイル](/server/import-export/browser)を参照してください。ドキュメントに画像や添付ファイルが含まれる場合は、[ファイルストレージのブラウザー側接続](/server/collaboration/extensions/file-storage#web-file-storage)も併せて完了してください。
+- **エクスポート利用枠とエラー処理**：`IExchangeService.requestState$` を購読し、`ErrorCode` に応じてライセンスや利用枠エラーを処理する方法は[エクスポートのライセンスと利用枠](/server/import-export/license#export-errors)を参照してください。
+- **その他の製品と完全サンプル**：Docs、Slides、Boards、Bases、PDFs のプラグインと Facade 入口は[インポート・エクスポートの対応形式](/server/import-export#supported-formats)下部にある各製品ガイドを、完全な画面連携は [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts) を参照してください。

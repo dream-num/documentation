@@ -1,0 +1,152 @@
+---
+icon: ArrowRightLeft
+title: Import et export Office
+description: Découvrez l’architecture asynchrone et les Middleware de l’import-export Office / PDF collaboratif, puis connectez backend et frontend.
+---
+
+Le module d’import et export Office apporte la conversion de formats côté serveur aux applications déjà reliées au [cœur collaboratif](/server/collaboration/quick-start) et au [stockage de fichiers](/server/collaboration/extensions/file-storage) : un fichier Excel, Word, PowerPoint ou PDF téléversé devient directement une Unit collaborative, puis peut être réexporté vers son format cible à partir de la version confirmée sur le serveur après édition multi-utilisateurs. Les paquets serveur Exchange s’appuient sur `@univerjs-pro/exchange-node` et sont open source sous licence **Apache-2.0** aux côtés des paquets File dans [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) ; la matrice des produits et formats pris en charge figure dans [Vue d’ensemble de l’import et export](/server/import-export#supported-formats).
+
+<Callout title="Exemple exécutable">
+  Exécutez `pnpm example:exchange` à la racine du dépôt [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) pour le tester localement (code source : [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/server/main.ts) et [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)).  
+  Si vous connaissez déjà le fonctionnement, passez directement aux [étapes d’intégration](#integration) ou à la [configuration des Middleware d’autorisation](#authorization).
+</Callout>
+
+## Architecture et frontières [#architecture]
+
+Exchange s’exécute dans le même processus serveur que le cœur collaboratif et le stockage de fichiers : il partage le Node Transport, lit et écrit les fichiers sources et produits via File Service, crée ou lit les Units collaboratives via Collaboration Service, et délègue la conversion de format à `@univerjs-pro/exchange-node`.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navigateur<br/>Upload · Tâches · Téléch.\"]\n\n    subgraph Server[\"Serveur applicatif (même processus)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routage\"]\n\n        subgraph Endpoints[\"Couche Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Couche Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>Appelle exchange-node\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"Édition collaborative\"| CE\n        Transport -->|\"Création · Suivi tâches\"| EE\n        Transport -->|\"Upload · Téléchargement\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Créer / lire Unit\"| CS\n        ES -.->|\"Fichiers sources et produits\"| FS\n    end\n\n    subgraph Storage[\"Couche persistance\"]\n        CDB[(\"Core Adapter<br/>Documents et changesets\")]\n        FDB[(\"Metadata + Blob<br/>Métadonnées et binaires\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
+
+1. **Modèle de tâches asynchrones et état en mémoire** : à la création d’une tâche d’import ou d’export, le serveur exécute la validation des paramètres, le contrôle d’origine et les Middleware pendant la requête, puis renvoie immédiatement un `taskID` ; la conversion s’exécute en arrière-plan et le client interroge la progression et le résultat par polling (un échec de validation ne crée aucune tâche). Par défaut, `UniverExchangeService` conserve l’état des tâches en mémoire locale au processus (les tâches terminées sont gardées 1 heure) ; en déploiement multi-instances indépendantes, assurez l’affinité de routage par tâche ou remplacez le stockage des tâches par un stockage partagé à partir du code source open source.
+2. **Dépendance envers File et Core Service ; export sur version confirmée** : à l’import, Exchange lit le fichier téléversé depuis File Service, le convertit puis crée une nouvelle Unit via le Core Service (les images et pièces jointes incorporées sont automatiquement extraites et enregistrées dans File Service) ; à l’export, il lit la version confirmée depuis le Core Service et écrit le résultat dans File Service pour que le client obtienne un lien de téléchargement. Les fichiers d’entrée temporaires sont nettoyés automatiquement lorsque la tâche atteint un état final.
+3. **Contrôle unifié des licences et isolation sous forte charge** : la licence commerciale d’export et le quota mensuel sont vérifiés de manière centralisée par `@univerjs-pro/exchange-node` (l’interface HTTP les mappe vers les `ErrorCode` de `@univerjs/protocol`). La conversion étant gourmande en CPU, vous pouvez isoler l’import-export sur des nœuds dédiés à forte charge (voir [Licence et quotas d’exportation](/server/import-export/license) et [Guide de déploiement](/server/deployment)).
+
+## Routes et Middleware [#middleware]
+
+`UniverExchangeEndpoint` expose 3 routes HTTP, dont l’import et l’export sont reliés à des chaînes de Middleware indépendantes sur `UniverExchangeService` (exécutées directement si aucun Middleware n’est enregistré ; levez `CollabError("PERMISSION_DENIED", ...)` pour rejeter une requête) :
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| Route HTTP | Middleware Action | Rôle et points d’attention |
+| --- | --- | --- |
+| `POST /universer-api/exchange/:type/import` | `import` | Exécuté avant la création d’une tâche d’import ; vérifie les droits d’import et la limitation de débit ; si `sourceUnitID` est fourni (import par référence d’une pièce jointe de document), vérifie aussi le droit de lecture de l’appelant sur l’Unit source |
+| `POST /universer-api/exchange/:type/export` | `export` | Exécuté avant la création d’une tâche d’export ; un export par `unitID` passe d’abord par `readUnitData` sur le cœur et permet d’ajouter un contrôle d’export ou de débit ; un export par `jsonID` fournit l’instantané décodé dans `context.snapshot` |
+| `GET /universer-api/exchange/task/:taskID` | — | Consulte la progression et le résultat d’une tâche ; le Service n’autorise que le créateur de la tâche, tout autre appelant recevant `TASK_NOT_FOUND` |
+
+</div>
+
+Lorsqu’une tâche d’import crée la nouvelle Unit en arrière-plan, elle traverse le Middleware `createUnit` du `collabService` principal ; un export par `unitID` traverse d’abord `readUnitData` sur `collabService` ; le téléversement du fichier source et le téléchargement du fichier exporté traversent les Middleware `upload` / `signUrl` / `download` de `fileService`. Réutilisez la même ACL applicative sur ces trois services pour obtenir une frontière d’autorisation complète.
+
+## Étapes d’intégration [#integration]
+
+### 1. Assemblage côté serveur
+
+Installez les paquets serveur Exchange et la bibliothèque de conversion sous-jacente (si [Stockage de fichiers](/server/collaboration/extensions/file-storage) n’est pas encore installé et assemblé, commencez par cette étape ; maintenez tous les paquets `@univerjs/*` et collaboratifs `@univerjs-pro/*` de votre application sur la même version de publication, les bindings natifs étant résolus automatiquement selon la compatibilité déclarée par `@univerjs-pro/exchange-node`) :
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-exchange-service \
+  @univerjs-pro/collaboration-exchange-endpoint \
+  @univerjs-pro/exchange-node
+```
+
+Assemblez `UniverExchangeService` au-dessus de vos instances `collabService`, `fileService`, `fileEndpoint` et `transport` existantes, puis enregistrez l’Endpoint :
+
+```ts
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+
+const exchangeService = new UniverExchangeService({
+  collabService,
+  fileService,
+});
+
+const exchangeEndpoint = new UniverExchangeEndpoint(exchangeService);
+
+// Enregistrer File Endpoint avant Exchange Endpoint afin que la libération en ordre inverse ferme d’abord les requêtes Exchange
+transport.register(fileEndpoint);
+transport.register(exchangeEndpoint);
+```
+
+- **Prise en charge PDF et limites de téléversement** : pour convertir des fichiers PDF, installez en complément `@univerjs-pro/exchange-pdf-node-binding` ; la taille maximale de téléversement (`maxUploadBytes`), le délai maximal (`uploadTimeoutMs`) ainsi que le stockage de production PostgreSQL / S3 se configurent centralement sur `UniverFileEndpoint` et `UniverFileService` dans [Stockage de fichiers](/server/collaboration/extensions/file-storage#integration).
+- **Ordre de libération à l’arrêt** : libérez dans l’ordre inverse de l’assemblage — d’abord `transport`, puis `exchangeService`, et enfin `fileService` et le Core Service dont il dépend :
+
+```ts
+await transport.dispose();
+await exchangeService.dispose();
+await fileService.dispose();
+```
+
+### 2. Configurer les Middleware d’autorisation [#authorization]
+
+`import` et `export` possèdent chacun leur propre chaîne de Middleware (correspondance complète dans [Routes et Middleware](#middleware)). L’exemple suivant réutilise votre ACL applicative pour protéger l’import, l’import par référence d’une pièce jointe de document et l’export :
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl est le service d’autorisation de votre application
+exchangeService.use("import", async (context, next) => {
+  if (!(await acl.canImport(context.userID, context.request.type))) {
+    throw new CollabError("PERMISSION_DENIED", "Import is not allowed");
+  }
+  // Lors d’un import depuis une pièce jointe OLE d’un document existant, vérifier aussi le droit de lecture sur l’Unit source
+  if (
+    context.request.sourceUnitID &&
+    !(await acl.canRead(context.userID, context.request.sourceUnitID))
+  ) {
+    throw new CollabError("PERMISSION_DENIED", "Source Unit is not accessible");
+  }
+  await next();
+});
+
+exchangeService.use("export", async (context, next) => {
+  if (
+    "unitID" in context.request &&
+    !(await acl.canExport(context.userID, context.request.unitID))
+  ) {
+    throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+  }
+  await next();
+});
+```
+
+Veillez également à enregistrer les politiques correspondantes sur `fileService` (voir [Autorisations du stockage de fichiers](/server/collaboration/extensions/file-storage#authorization)) et sur le `collabService` principal (voir [Identité et autorisations](/server/collaboration/identity-and-authorization)) ; le fonctionnement des Middleware est décrit dans [Middleware et Event](/server/collaboration/middleware-and-events).
+
+### 3. Intégration côté navigateur [#web-exchange]
+
+Installez `@univerjs-pro/exchange-client` ainsi que le plugin client Exchange du produit concerné (ci-dessous avec Sheets), enregistrez-les dans votre initialisation collaborative existante, puis déclenchez l’import et l’export via la Facade :
+
+```bash
+pnpm add \
+  @univerjs-pro/exchange-client \
+  @univerjs-pro/sheets-exchange-client
+```
+
+```ts
+import { ExchangeFormat, UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
+import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
+import "@univerjs-pro/collaboration-client/facade";
+import "@univerjs-pro/exchange-client/facade";
+import "@univerjs-pro/sheets-exchange-client/facade";
+
+// Ajouter les plugins Exchange dans createUniver({ plugins: [...] }) (préfixe même origine /universer-api par défaut)
+plugins: [
+  // ...plugins collaboratifs et d’éditeur existants
+  UniverExchangeClientPlugin,
+  [UniverSheetsExchangeClientPlugin, { minSheetRowCount: 100, minSheetColumnCount: 26 }],
+]
+
+// Déclencher l’import depuis un bouton applicatif (file provient d’un sélecteur de fichier) : renvoie le nouvel unitId collaboratif
+const importedUnitId = await univerAPI.importSheetToUnitIdAsync(file);
+
+// Déclencher l’export depuis un bouton applicatif (unitId est l’ID du document collaboratif courant) : exécuter flush avant d’exporter pour attendre la confirmation serveur des modifications locales
+await univerAPI.getCollaboration().flush(unitId);
+const sheetId = univerAPI.getActiveWorkbook()?.getActiveSheet().getSheetId();
+const exported = await univerAPI.exportSheetByUnitIdAsync(unitId, ExchangeFormat.XLSX, sheetId);
+if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
+```
+
+- **Synchronisation avant export** : l’export lit la version confirmée côté serveur ; appelez `await univerAPI.getCollaboration().flush(unitId)` avant de déclencher l’export. Pour les indicateurs d’état de synchronisation, voir [État de synchronisation et renvois](/server/collaboration/browser-integration#sync-status).
+- **Routes personnalisées, délai de suivi et pièces jointes OLE** : consultez [Configuration du navigateur et pièces jointes OLE](/server/import-export/browser) ; si les documents contiennent des images ou pièces jointes, complétez également l’[intégration navigateur du stockage de fichiers](/server/collaboration/extensions/file-storage#web-file-storage).
+- **Quotas d’export et gestion des erreurs** : écoutez `IExchangeService.requestState$` et traitez les erreurs de licence ou de quota selon `ErrorCode` ; voir [Licence et quotas d’exportation](/server/import-export/license#export-errors).
+- **Autres produits et exemple complet** : pour les plugins et points d’entrée Facade de Docs, Slides, Boards, Bases et PDFs, reportez-vous aux guides produit sous [Formats pris en charge](/server/import-export#supported-formats) ainsi qu’à l’exemple complet [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts).

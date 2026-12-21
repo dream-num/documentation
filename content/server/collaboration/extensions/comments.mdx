@@ -1,0 +1,146 @@
+---
+icon: MessageSquare
+title: Thread comments
+description: Understand Thread Comment's split storage architecture, realtime push, and Middleware boundaries, and complete integration.
+---
+
+The Thread Comment module adds multi-user comment discussions to documents connected to [core collaboration](/server/collaboration/quick-start): users can create comments on document content, reply, edit, mark threads resolved, delete comments, and receive realtime updates across online collaborators.
+
+<Callout title="Runnable example">
+  Run `pnpm example:comments` from the root of [univer-collaboration-examples](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/comments) to try it locally (see [server/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/server/main.ts) and [web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts)).  
+  If you already understand the architecture, jump straight to [Integration steps](#integration) or [Configure authorization Middleware](#authorization).
+</Callout>
+
+## Architecture and boundaries [#architecture]
+
+Thread Comment runs in the same server process as core collaboration: they share the Node Transport, maintain separate Endpoints, Services, and Database Adapters, and push comment updates through the core collaboration online Room via `roomHost` at the Endpoint layer.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Browser<br/>Edit · Comments\"]\n\n    subgraph Server[\"Application server (same process)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routing\"]\n\n        subgraph Endpoints[\"Endpoint layer\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service layer\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"Collab · Anchors\"| CE\n        Transport -->|\"Comment read/write\"| CME\n        CME -.->|\"roomHost push\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"Persistence layer\"]\n        CDB[(\"Core Adapter<br/>Units & anchors\")]\n        CMDB[(\"Comment Adapter<br/>Bodies & status\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
+
+1. **Split storage for bodies and anchors**: Comment bodies, replies, and resolution status are stored in the Comment Adapter, while comment anchors attached to cells or text stay with the document content in the Core Adapter so anchors automatically shift when rows/columns are inserted or text is edited.
+2. **Reuses core Rooms for push with disconnect recovery**: After a comment write succeeds, the Comment Endpoint broadcasts `comment_update` to online members via `roomHost` (the main Collaboration Endpoint). Realtime push is best-effort—delivery failure never rolls back a committed comment, and clients recover the latest state by re-fetching the comment list.
+3. **Reads and writes use dedicated HTTP routes; anchor changes go through core collaboration**: Listing, replying, editing, and resolving comments go through dedicated HTTP endpoints without entering the core OT pipeline; only adding or removing comment anchors submits document changesets through core collaboration.
+
+## Routes and Middleware [#middleware]
+
+`UniverCommentEndpoint` maps 6 HTTP routes to independent Middleware chains on `UniverCommentService` (running directly if no Middleware is registered):
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| HTTP route | Middleware Action | Purpose and policy notes |
+| --- | --- | --- |
+| `GET/POST /universer-api/comment/unit/:unitID/list` | `listComments` | Read comment list; check Unit read permission |
+| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | Create a comment; check Unit comment permission |
+| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | Reply to a comment; check Unit comment permission |
+| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | Edit a comment; the Service allows only the author to edit, and Middleware adds Unit comment permission checks |
+| `POST /universer-api/comment/unit/:unitID/solved` | `setThreadSolved` | Mark resolved or reopen; check resolve/reopen permission |
+| `POST /universer-api/comment/unit/:unitID/delete` | `deleteComment` | Delete a comment; `context.target` already resolves `authorUserID`, so check author, owner, or admin rules against business policy |
+
+</div>
+
+After a comment commit succeeds, the service emits the `commentCommitted` Event, suited for in-app notifications or metrics (Listener failures do not roll back committed comments).
+
+## Integration steps [#integration]
+
+### 1. Server-side assembly
+
+Install the Comment server packages and persistence Adapter (keep all `@univerjs/*` and `@univerjs-pro/*` packages in your application on the same release version):
+
+```bash
+pnpm add \
+  @univerjs-pro/collaboration-comment-service \
+  @univerjs-pro/collaboration-comment-endpoint \
+  @univerjs-pro/collaboration-comment-database-sqlite
+```
+
+Assemble `UniverCommentService` on top of your existing core `collabEndpoint` and `transport`, and register the Endpoint:
+
+```ts
+import { SQLiteCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-sqlite";
+import { UniverCommentEndpoint } from "@univerjs-pro/collaboration-comment-endpoint";
+import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
+
+// Can share the same SQLite file as core collaboration; table schemas are independent
+const commentDatabase = new SQLiteCommentDatabaseAdapter({
+  filename: "./data/collaboration.sqlite",
+});
+
+const commentService = new UniverCommentService({
+  database: commentDatabase,
+  // Optional: map userIDs to @univerjs/protocol IUser display profiles; omission or failure does not block comment writes
+  userProvider: {
+    async getUsers(userIDs) {
+      return applicationUsers.findMany(userIDs); // applicationUsers is your application's user data source
+    },
+  },
+});
+
+const commentEndpoint = new UniverCommentEndpoint({
+  service: commentService,
+  roomHost: collabEndpoint,
+});
+
+// Register authentication Middleware and the core Endpoint before the Comment Endpoint
+transport.register(collabEndpoint);
+transport.register(commentEndpoint);
+```
+
+- **Multi-node and test storage**: For multi-node deployments, switch to `@univerjs-pro/collaboration-comment-database-postgres` (initialized via `PostgresCommentDatabaseAdapter.create()`). `database` is required; for tests, explicitly pass `MemoryCommentDatabaseAdapter` from `@univerjs-pro/collaboration-comment-database-memory`.
+- **Registration and shutdown order**: Always register `collabEndpoint` before `commentEndpoint` so that `transport.dispose()` disposes the Comment Endpoint before its `roomHost` in reverse order. Dispose resources in reverse order of assembly on shutdown:
+
+```ts
+await transport.dispose();
+await commentService.dispose();
+await commentDatabase.dispose();
+```
+
+### 2. Configure authorization Middleware [#authorization]
+
+Comment's 6 Actions each maintain an independent Middleware chain (see [Routes and Middleware](#middleware) for the full mapping). Reuse your application's ACL to protect reads, writes, and deletes:
+
+```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
+// acl is your application's authorization service
+commentService.use("listComments", async (context, next) => {
+  if (!(await acl.canRead(context.userID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Comments are not accessible");
+  }
+  await next();
+});
+
+const requireCommentWrite = async (
+  context: { readonly userID: string; readonly request: { readonly unitID: string } },
+  next: () => Promise<void>,
+) => {
+  if (!(await acl.canComment(context.userID, context.request.unitID))) {
+    throw new CollabError("PERMISSION_DENIED", "Comment write denied");
+  }
+  await next();
+};
+
+commentService.use("addComment", requireCommentWrite);
+commentService.use("replyComment", requireCommentWrite);
+commentService.use("editComment", requireCommentWrite);
+commentService.use("setThreadSolved", requireCommentWrite);
+
+commentService.use("deleteComment", async (context, next) => {
+  const allowed =
+    context.target.authorUserID === context.userID ||
+    (await acl.isUnitOwner(context.userID, context.request.unitID));
+  if (!allowed) {
+    throw new CollabError("PERMISSION_DENIED", "Comment delete denied");
+  }
+  await next();
+});
+```
+
+If read-only users are allowed to post comments, combine `isCommentOnlyChangeset()` exported from `@univerjs-pro/collaboration-service` inside core `collabService.use("submitChangeset", ...)` to authorize comment-anchor-only changesets against comment permissions. See [Identity and authorization](/server/collaboration/identity-and-authorization) for complete ACL patterns and [Middleware and Events](/server/collaboration/middleware-and-events) for Middleware mechanics.
+
+### 3. Connect the browser client [#web-comments]
+
+After registering the comment UI plugin for your document type, install and register `UniverThreadCommentDataSourcePlugin` from `@univerjs-pro/thread-comment-datasource` so the client reads and writes comments through the HTTP routes above and receives realtime `comment_update` pushes over the core collaboration WebSocket connection.
+
+- **Set the current user before loading a document**: Call `UserManagerService.setCurrentUser()` with the same `userID`, name, and avatar as the server so author display and the "Concern me" filter work properly (see [Identity and authorization](/server/collaboration/identity-and-authorization)).
+- **Frontend action button visibility**: Availability of comment controls in the editor is governed by the permission endpoint configured at `authzUrl` in [Browser integration](/server/collaboration/browser-integration#client-configuration). This affects UI display only; authoritative enforcement still relies on server-side Middleware.
+- **Product-specific frontend setup**: For installation commands, preset/plugin registration, image and chart comments, and Facade APIs for Sheets, Docs, and other document types, see the respective product guides (such as [Sheets comments](/guides/sheets/features/comments), [Docs comments](/guides/docs/features/comments), and [Comments and review discussions](/overview/features/shared/comments)) and the complete example [examples/comments/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts).

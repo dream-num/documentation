@@ -1,26 +1,34 @@
 ---
 icon: Workflow
 title: Middleware y Events
-description: Amplía Transport, Endpoint, Service y los módulos colaborativos mediante Middleware y Events de propósito general.
+description: Conoce el modelo de ejecución de Middleware y Events, los puntos de extensión del núcleo colaborativo, customData y metadata.
 ---
 
-Middleware y Eventos son los puntos de extensión para fines generales de la Collaboration SDK. La identidad y la autorización se integran a través de Middleware. Middleware valida o restringe una operación antes de que se ejecute; Eventos registra cambios o activa el trabajo de seguimiento después de que se confirme un cambio de estado.
+Middleware y Events son los dos puntos de extensión de propósito general del Collaboration SDK. Usa Middleware cuando necesites interceptar, validar o enriquecer el contexto durante una operación, y usa Events cuando necesites registrar cambios o lanzar tareas posteriores una vez confirmado un cambio de estado. Ambos sirven para registro de logs, trazabilidad de solicitudes, métricas, integración de identidad y permisos, y actualización de datos derivados.
 
 ## Dos momentos de extensión
 
+<div className="[&_td:first-child]:whitespace-nowrap">
+
 | | Middleware | Event |
 | --- | --- | --- |
-| Ejecución | Durante una operación | Tras confirmar un cambio de estado |
-| Participar o rechazar la operación | Sí | No |
-| Ampliar el Context | Sí | Lea el Contexto y el resultado llevado por el Evento |
-| Fallo del receptor | Puede fallar la operación actual | Aislado del resultado de dominio ya determinado |
-| Usos habituales | Identidad, autorización, validación, registro, medición de tiempo | Índices derivados, cachés, métricas, notificaciones internas |
+| Momento de ejecución | Durante la ejecución de una operación | Tras confirmar el cambio de estado |
+| ¿Puede participar o rechazar la operación? | Sí | No |
+| ¿Puede enriquecer el Context de la llamada? | Sí | Solo lee el Context y el resultado que transporta el Event |
+| Fallo de un Listener | Puede hacer fallar la operación actual | Se aísla sin alterar el resultado de dominio ya confirmado |
+| Usos habituales | Identidad, autorización, validación de negocio, logs, medición de tiempo | Índices derivados, cachés, métricas, notificaciones en proceso |
 
-Use Middleware cuando usted debe decidir si una operación puede continuar. Utilice un evento cuando usted necesita sólo para observar que un cambio de estado ya ha ocurrido.
+</div>
+
+Usa Middleware cuando debas decidir si una operación puede continuar; usa Event cuando solo necesites reaccionar ante un cambio de estado ya confirmado.
 
 ## Modelo de ejecución de Middleware
 
-Middleware para la misma Acción forma una cadena asincrónica en orden de registro. `await next()` entra en el próximo Middleware, y la operación SDK se ejecuta en el punto más interior:
+Cada solicitud colaborativa atraviesa secuencialmente las cadenas de Middleware de Transport, Endpoint y Service; una vez confirmado el estado, se disparan los Events correspondientes en orden de registro:
+
+<Mermaid chart={"flowchart LR\n    Req[\"Solicitud / Llamada\"] --> TM[\"Transport Middleware<br/>HTTP · Upgrade\"]\n    TM --> M1[\"Action Middleware 1<br/>Lógica previa\"]\n    M1 -->|\"await next()\"| M2[\"Action Middleware 2<br/>Lógica previa\"]\n    M2 -->|\"await next()\"| Core[\"Operación central del SDK\"]\n    Core --> M2B[\"Lógica posterior\"]\n    M2B --> M1B[\"Lógica posterior\"]\n    Core -.->|\"Tras confirmar estado\"| Ev[\"Event Listeners\"]"} />
+
+Los Middleware registrados para el mismo Action forman una cadena asíncrona en orden de registro. `await next()` pasa a la siguiente capa y la operación del SDK se ejecuta en el punto más interno:
 
 ```ts
 service.use("submitChangeset", async (context, next) => {
@@ -35,19 +43,25 @@ service.use("submitChangeset", async (context, next) => {
 });
 ```
 
-Un Middleware puede leer la solicitud de acción específica, compartir datos de llamada local a través de `customData`, inspeccionar los sistemas de aplicación de entrada o consulta antes de `next()` y registrar la duración o los resultados después de que `next()` regrese. Lanzar un `CollabError` rechaza una operación de colaboración esperada.
+Un Middleware puede leer el `request` del Action, compartir datos dentro de una misma llamada mediante `customData`, validar entradas o consultar sistemas de negocio antes de `next()`, y registrar la duración o el resultado después de que `next()` finalice.
 
-Transporte HTTP Middleware puede terminar la respuesta HTTP sin llamar a `next()`. Servicio y Endpoint Middleware debe rechazar con un error explícito en lugar de saltar silenciosamente `next()` .
+Cada módulo y cada Action mantienen su propia cadena independiente de Middleware; si un Action no tiene ningún Middleware registrado, la llamada pasa directamente a la operación interna del SDK. Para cualquier operación que requiera interceptación, auditoría o autorización, registra explícitamente el Middleware correspondiente en el módulo y Action adecuados.
 
-## Middleware de Transport
+El Middleware HTTP de Transport puede finalizar directamente la respuesta HTTP sin llamar a `next()`. En cambio, el Middleware de Endpoint y Service debe lanzar un error explícito (por ejemplo, `CollabError`) para rechazar una operación, en lugar de omitir `next()` silenciosamente.
 
-`transport.use()` registra Middleware HTTP ordinario, que se ejecuta en orden de registro. Llama a `await next()` para continuar el procesamiento o finaliza la respuesta directamente. `transport.useUpgrade()` gestiona los protocolos de enlace WebSocket.
+## Transport Middleware
 
-El siguiente ejemplo registra la duración de HTTP, autentica la solicitud y establece un `userID` de confianza, luego registra el Punto Final de Colaboración:
+`transport.use()` registra Middleware HTTP estándar que se ejecuta en orden de registro; el handshake de WebSocket se gestiona mediante `transport.useUpgrade()`.
+
+El siguiente ejemplo registra la duración y la plantilla de ruta de cada solicitud HTTP, adjunta un `traceID` a la petición y registra a continuación el Collaboration Endpoint:
 
 ```ts
+import { randomUUID } from "node:crypto";
+
 transport.use(async (context, next) => {
   const start = performance.now();
+  context.customData.traceID = readTraceID(context.incomingMessage) ?? randomUUID();
+
   context.response.once("finish", () => {
     recordHttpDuration({
       method: context.incomingMessage.method,
@@ -56,39 +70,35 @@ transport.use(async (context, next) => {
       durationMs: performance.now() - start,
     });
   });
-  await next();
-});
 
-transport.use(async (context, next) => {
-  const user = await authenticate(context.incomingMessage);
-  if (!user) {
-    context.response.statusCode = 401;
-    context.response.end("Authentication required");
-    return;
-  }
-  context.userID = user.userId;
   await next();
 });
 
 transport.register(collaborationEndpoint);
 ```
 
-La aplicación suministra `recordHttpDuration` y `authenticate`. El Endpoint utiliza el `userID` establecido por el Middleware anterior. El observador de duración corre antes de la autenticación, por lo que las solicitudes rechazadas también se registran.
+La aplicación proporciona `readTraceID` y `recordHttpDuration`. `context.route?.path` contiene la plantilla completa de la ruta emparejada una vez que la ejecución alcanza el Endpoint; mediante el evento `finish` de la respuesta se observa cuándo finaliza el envío, y las solicitudes rechazadas antes del enrutamiento o dirigidas a rutas desconocidas se registran como `unmatched`.
 
-`context.route?.path` es la plantilla de ruta completa, disponible una vez que la ejecución llegue al punto final. Utilice la respuesta `finish` evento para medir cuando la respuesta se complete. Reyecciones antes de la enrutamiento y caminos desconocidos se registran como `unmatched`.
+Para consultar el flujo completo de validación de inicio de sesión y establecimiento de un `context.userID` de confianza en Transport Middleware, consulta [Identidad y autorización](/server/collaboration/identity-and-authorization).
 
-## Middleware de Endpoint
+## Endpoint Middleware
 
-Endpoint Middleware cubre las operaciones de sesión y presencia en tiempo real:
+El Middleware de `UniverCollabEndpoint` actúa sobre las operaciones en tiempo real de Session y Presence:
 
-| Action | Momento | Usos habituales |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action | Momento de ejecución | Usos habituales |
 | --- | --- | --- |
-| `connect` | Tras consumir el ticket y crear Session, antes de HELLO | Política de conexión, nombre y avatar del miembro |
-| `joinUnit` | Antes de entrar en una Room Unit | Admisión y visibilidad de la Unit |
-| `receivePresence` | Tras recibir Presence de una Session unida, antes de difundir | Validación y filtrado de Presence |
-| `sendPresence` | Antes de enviar Presence a cada miembro | Filtrado por destinatario |
+| `connect` | Tras consumir el ticket y crear la Session, antes de procesar HELLO | Política de conexión, nombre y avatar del miembro |
+| `joinUnit` | Antes de que la Session entre en una Unit Room | Admisión a la Room, comprobación de visibilidad de la Unit |
+| `receivePresence` | Al llegar Presence de una Session unida, antes de difundirlo | Validación, limitación de tasa y filtrado de Presence |
+| `sendPresence` | Antes de enviar Presence a cada miembro de la Room | Filtrado de Presence por destinatario |
+
+</div>
 
 ```ts
+import { CollabError } from "@univerjs-pro/collaboration-service";
+
 endpoint.use("receivePresence", async (context, next) => {
   if (JSON.stringify(context.payload).length > 8_000) {
     throw new CollabError("INVALID_REQUEST", "Presence payload is too large");
@@ -97,77 +107,85 @@ endpoint.use("receivePresence", async (context, next) => {
 });
 ```
 
-El `session.userID` y `session.customData` de Endpoint provienen de la solicitud HTTP que emitió el boleto de sesión. El Endpoint crea `memberID` para la actual sesión WebSocket, y este identificador cambia después de la reconexión.
+En Endpoint, `context.session.userID` y `context.session.customData` proceden de la solicitud HTTP que emitió el Session Ticket. `memberID` es generado por el Endpoint para la Session WebSocket actual y cambia al reconectar.
 
-## Middleware de Service
+## Service Middleware
 
-Service Middleware cubre el ciclo de vida de los datos de colaboración autorizados:
+El Middleware de `UniverCollabService` actúa sobre el ciclo de vida de los datos colaborativos autorizados:
 
-| Action | Límite | Usos habituales |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Action | Límite de operación | Usos habituales |
 | --- | --- | --- |
-| `readUnitData` | Antes de leer instantáneas, bloques o cambios | Lectura, comprobación de inquilino, auditoría |
-| `createUnit` | Antes de crear una Unit atómicamente | Tipos, política de creación, reglas de negocio |
-| `deleteUnits` | Antes de escribir el lote de eliminación | Política de eliminación y comprobaciones por Unit |
-| `recoverUnits` | Antes de escribir el lote de recuperación | Política de recuperación y auditoría |
-| `submitChangeset` | Al recibir el envío, antes de la deduplicación y de la OT | Comprobar los permisos de edición o limitar el tamaño del envío |
-| `applyChangeset` | Después de la OT, antes de aplicar el changeset al documento | Validar las operaciones transformadas antes de aplicarlas |
-| `commitChangeset` | Después de aplicar el changeset al estado candidato y antes de que el Adapter lo guarde | Comprobar los permisos de contenido y definir los metadatos que se guardarán con el envío |
+| `readUnitData` | Antes de leer snapshot, block o changeset | Reglas de lectura, aislamiento por inquilino, auditoría |
+| `createUnit` | Antes de crear una Unit de forma atómica | Validación de tipo, permisos de creación, metadata inicial |
+| `deleteUnits` | Antes de escribir el lote de eliminación en el Adapter | Reglas de eliminación, validación por Unit |
+| `recoverUnits` | Antes de escribir el lote de recuperación en el Adapter | Reglas de recuperación, auditoría |
+| `submitChangeset` | Al recibir un envío, antes de la deduplicación y la OT | Permisos de edición, límite de tamaño del envío, log de entrada |
+| `applyChangeset` | Tras completar la OT, antes de aplicar el changeset al documento | Validar las operaciones ya transformadas |
+| `commitChangeset` | Tras aplicar el changeset al estado candidato, antes de persistirlo en el Adapter | Comprobación de permisos de contenido, definir metadata de la confirmación |
+
+</div>
+
+Cada envío de changeset recorre tres fases secuenciales; ante un conflicto de revision, `applyChangeset` y `commitChangeset` vuelven a ejecutarse con un nuevo `attempt`:
+
+<Mermaid chart={"flowchart LR\n    S[\"submitChangeset<br/>Una vez por envío\"] --> OT[\"Deduplicación y OT\"]\n    OT --> A[\"applyChangeset<br/>Validación previa\"]\n    A --> Apply[\"Aplicar al estado candidato\"]\n    Apply --> C[\"commitChangeset<br/>Permisos · metadata\"]\n    C --> CAS[\"Escritura CAS en Adapter\"]\n    CAS -.->|\"Reintento por conflicto\"| OT"} />
 
 ```ts
 // 1. Antes de la deduplicación y la OT
 service.use("submitChangeset", async (context, next) => {
   console.log("submitChangeset", {
     userID: context.userID, // ID de usuario
-    unitID: context.request.changeset.unitID, // Envío original del cliente (antes de la OT)
-    baseRev: context.request.changeset.baseRev, // Revisión en la que el cliente basó el envío
+    unitID: context.request.changeset.unitID, // Changeset original enviado por el cliente (antes de la OT)
+    baseRev: context.request.changeset.baseRev, // Revision en la que el cliente basó el envío
   });
   await next();
 });
 
-// 2. Después de la OT, antes de aplicar al documento
+// 2. Tras completar la OT, antes de aplicar al documento
 service.use("applyChangeset", async (context, next) => {
   console.log("applyChangeset", {
-    attempt: context.attempt, // Se incrementa en cada reintento por conflicto de revisión
-    currentRevision: context.currentRevision, // Revisión actual tras la OT
-    // Changeset transformado por OT y alineado con currentRevision (context.request.changeset es el envío original previo a la OT)
+    attempt: context.attempt, // Se incrementa en cada reintento por conflicto de revision
+    currentRevision: context.currentRevision, // Última revision actual tras alinear por OT
+    // Changeset transformado por OT y alineado a currentRevision (context.request.changeset es el envío original previo a la OT)
     mutations: context.changeset.mutations.length,
   });
   await next();
 });
 
-// 3. Tras aplicar al estado candidato, antes de guardar en almacenamiento
+// 3. Aplicado al estado candidato, antes de persistir en almacenamiento
 service.use("commitChangeset", async (context, next) => {
   console.log("commitChangeset", {
-    attempt: context.attempt, // Se incrementa en cada reintento por conflicto de revisión
-    expectedHeadRevision: context.expectedHeadRevision, // Revisión esperada por la escritura CAS en almacenamiento
-    revision: context.changeset.revision, // Changeset transformado que se va a persistir
-    requiredPermissions: context.requiredUnitPermissions.length, // Se rellena cuando enableUnitPermissionAnalysis es true
+    attempt: context.attempt, // Se incrementa en cada reintento por conflicto de revision
+    expectedHeadRevision: context.expectedHeadRevision, // Revision actual esperada por la escritura CAS en almacenamiento
+    revision: context.changeset.revision, // Changeset transformado listo para persistirse
+    requiredPermissions: context.requiredUnitPermissions.length, // Se rellena cuando enableUnitPermissionAnalysis está activado
   });
   await next();
 });
 ```
 
-`submitChangeset` se ejecuta una vez por cada sumisión lógica. La contención de revisión puede causar `applyChangeset` y `commitChangeset` a ejecutar de nuevo con un nuevo `attempt`. El software medio en esas etapas debe ser seguro de reingreso y no debe enviar mensajes externos irreversibles o realizar cargos de una sola vez directamente.
+`submitChangeset` se ejecuta una sola vez por cada envío lógico; `applyChangeset` y `commitChangeset` deben ser seguros frente a reintentos y nunca enviar notificaciones externas irreversibles ni efectuar cobros únicos directamente.
 
 ## Alcance de customData
 
-`customData` lleva el contexto dentro de una sola llamada. El callador puede suministrar datos, y Middleware puede agregar a él para más tarde Middleware, el Adaptador de bases de datos y eventos relacionados a leer.
+`customData` permite compartir contexto dentro de una misma llamada. Quien invoca la operación puede pasar datos iniciales y los Middleware pueden añadir campos adicionales durante el procesamiento para que los lean los Middleware posteriores, el Database Adapter y los Events asociados. Sus usos más habituales son:
 
-- Pasar un ID de inquilino, un ID de traza o el logger de la petición.
+- Propagar el ID de inquilino, el trace ID o el logger específico de la solicitud.
 - Reutilizar los resultados de una consulta de permisos durante la llamada.
-- Registrar la hora de inicio de una medición o una etiqueta de auditoría.
+- Registrar la marca de tiempo inicial o etiquetas de auditoría.
 
-Los adaptadores integrados de base de datos no persisten `customData`. Para guardar campos junto con un documento o un cambio, consulte [Metadatos persistentes](#persistent-metadata) .
+Los Database Adapters integrados no persisten `customData`. Si necesitas guardar campos junto con un documento o un changeset, consulta [Metadatos persistentes](#persistent-metadata).
 
 ## Metadatos persistentes [#persistent-metadata]
 
-`metadata` almacena datos definidos por la aplicación. `UnitRecord.metadata` se guarda con el documento y `ChangesetRecord.metadata` con cada envío.
+`metadata` almacena datos definidos por la aplicación. `UnitRecord.metadata` se guarda junto con el documento y `ChangesetRecord.metadata` se guarda con cada envío.
 
-Al crear un documento puedes pasar `metadata` a `createUnitFromData()` o a `createUnitFromSnapshot()`, o bien establecer `context.unit.metadata` en el Middleware `createUnit`. El valor predeterminado es `{}`.
+Al crear un documento puedes pasar `metadata` en la entrada de `createUnitFromData()` o `createUnitFromSnapshot()`, o bien definir `context.unit.metadata` en el Middleware `createUnit`. Si no se proporciona, su valor predeterminado es `{}`.
 
-Al enviar un cambio, ambos objetos de metadatos se pueden actualizar en el middleware `commitChangeset`. `context.unit.metadata` comienza con los metadatos actuales del documento, y `context.changeset.metadata` comienza como `{}`. Sus tipos, `UnitMetadata` y `ChangesetMetadata`, son alias de `Record<string, unknown>`. Los valores de campo deben ser JSON-serializable.
+Al enviar un changeset puedes actualizar ambos objetos de metadata dentro del Middleware `commitChangeset`. `context.unit.metadata` parte del valor actual del documento y `context.changeset.metadata` parte de `{}`. Sus tipos, `UnitMetadata` y `ChangesetMetadata`, son alias de `Record<string, unknown>` y todos sus valores deben ser serializables a JSON.
 
-Actualizar metadatos antes de llamar a `await next()`. El siguiente ejemplo registra el último editor del documento y la fuente de la presentación.
+Realiza las modificaciones antes de llamar a `await next()`. El siguiente ejemplo actualiza el último editor del documento y registra el origen del envío:
 
 ```ts
 service.use("commitChangeset", async (context, next) => {
@@ -177,18 +195,18 @@ service.use("commitChangeset", async (context, next) => {
 });
 ```
 
-El Service pasa los dos objetos completos al Adapter para que los guarde con el envío.
+El Service entrega ambos objetos completos al Adapter para persistirlos junto con el envío:
 
-- **Conflicto de revisión.** Al reintentar, el Service vuelve a ejecutar el Middleware `commitChangeset` con los últimos metadatos de la Unit y los metadatos del changeset vacíos.
-- **Envío duplicado.** Si el mismo envío ya se completó correctamente, el Service devuelve los metadatos del changeset original.
+- **Conflicto de versión**: al reintentar, el Service vuelve a ejecutar el Middleware `commitChangeset` con los metadatos más recientes de la Unit y un `changeset.metadata` vacío.
+- **Envío duplicado**: si ese mismo envío ya se completó con éxito, el Service devuelve el `metadata` del changeset original.
 
-Para leer los metadatos del documento, llama a `getUnit()` en el Adapter y lee `metadata` en el registro devuelto. Para el envío actual, lee `changeset.metadata` en el resultado de `submitChangeset()` si el envío se ha completado correctamente. Al consultar envíos anteriores con `getChangesets()`, cada elemento del array `changesets` devuelto contiene `metadata`.
+Para leer los metadatos del documento, llama a `getUnit()` en el Adapter y accede a `metadata` en el registro devuelto. Para leer los del envío actual, consulta `changeset.metadata` en el resultado satisfactorio de `submitChangeset()`. Para consultar envíos anteriores, llama a `getChangesets()` y lee `metadata` en cada elemento del array `changesets` devuelto.
 
-Con el adaptador SQLite incorporado o PostgreSQL, los metadatos de documento y de cambios también pueden ser consultados directamente con SQL. Utilice los nombres de tabla y columna definidos por el esquema de Adaptador.
+Con los Adapters integrados de SQLite o PostgreSQL también puedes consultar directamente con SQL los metadatos de documentos o changesets, usando los nombres de tabla y columna definidos por el esquema del Adapter.
 
 ## Modelo de ejecución de Events
 
-Los Services registran receptores locales al proceso con `on()`, que devuelve una suscripción liberable:
+El Service registra Listeners locales al proceso mediante `on()`, que devuelve una suscripción liberable:
 
 ```ts
 const subscription = service.on("changesetCommitted", async (event) => {
@@ -201,31 +219,35 @@ const subscription = service.on("changesetCommitted", async (event) => {
 subscription.dispose();
 ```
 
-Los oyentes del mismo Evento se ejecutan secuencialmente en orden de registro, y el SDK espera a cada uno. Los errores del oyente se registran y se aíslan del resultado de dominio ya determinado. Un oyente `changesetCommitted` fallido, por ejemplo, no retrocede un cambio que el Adaptador ya ha almacenado.
+Los Listeners de un mismo Event se ejecutan secuencialmente en orden de registro, y el SDK espera a que termine cada Listener antes de ejecutar el siguiente. Los errores lanzados por un Listener se registran y se aíslan sin revertir el resultado de dominio ya confirmado.
 
-Los eventos son apropiados para trabajos de seguimiento en proceso, recuperables o no críticos. No son un límite de transacción compartido con el compromiso de la base de datos, y no garantizan la entrega a un sistema externo.
+Los Events están pensados para tareas de seguimiento en proceso, recuperables o no críticas; no comparten límite transaccional con el commit de base de datos ni garantizan entrega fiable hacia sistemas externos.
 
-## Events del Service principal
+## Events del Core Service
 
-| Event | Hecho confirmado | Uso habitual |
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
+| Event | Hecho confirmado | Usos habituales |
 | --- | --- | --- |
-| `unitCreated` | Unit y datos iniciales creados | Caché de catálogo local o índice derivado |
-| `changesetCommitted` | El Adapter ha guardado el changeset y actualizado la revisión | Difusión, métricas, índices derivados |
-| `unitsDeleted` | Adapter confirmó el lote de eliminación | Limpiar estado relacionado del proceso |
-| `unitsRecovered` | Adapter confirmó el lote de recuperación | Restaurar estado derivado del proceso |
+| `unitCreated` | Se crearon la Unit y sus datos iniciales | Actualizar caché de catálogo local, construir índices derivados |
+| `changesetCommitted` | El Adapter guardó el changeset y avanzó la revisión | Difusión, métricas, índices derivados |
+| `unitsDeleted` | El Adapter confirmó el lote de eliminación | Limpiar estado relacionado en el proceso |
+| `unitsRecovered` | El Adapter confirmó el lote de recuperación | Restaurar estado derivado local |
 
-En un listener de `unitCreated` puedes leer los metadatos del documento en `event.record.metadata`. En un listener de `changesetCommitted` encontrarás los metadatos del envío en `event.changeset.metadata`.
+</div>
 
-El Endpoint escucha a `changesetCommitted` en el mismo Servicio y transmite los cambios confirmados a los clientes que se unieron a la Unidad en el proceso actual. Cuando se configura un adaptador de pub/sub, la emisión también llega a cada nodo. El Endpoint también expone `memberLeftUnit` para licencia explícita, desconexión y eliminación de Endpoint.
+En un Listener de `unitCreated` puedes leer los metadatos del documento desde `event.record.metadata`; en un Listener de `changesetCommitted`, los metadatos del envío se leen desde `event.changeset.metadata`.
 
-## Las extensiones tienen puntos independientes
+El Endpoint escucha `changesetCommitted` en el mismo Service y difunde los changesets confirmados a los clientes unidos a esa Unit en el proceso actual; cuando se configura un adaptador pub/sub, la difusión llega también al resto de nodos. Además, el Endpoint expone `memberLeftUnit` para observar salidas voluntarias, desconexiones y la liberación del Endpoint.
 
-History, Thread Comment y Worktree no heredan Middleware ni Events del Collaboration Service principal:
+## Puntos de extensión de los módulos opcionales [#extension-modules]
 
-- History proporciona Middleware de lectura para `getHistoryList`, `listHistoryCreators` y `getHistoryChangesets`;
-- Comment proporciona añadir, responder, editar, eliminar, resolver y listar, más `commentCommitted`;
-- Worktree proporciona ciclo de vida y lectura/envío/commit de borradores, más Events de creación, estado, fusión y commit de borrador.
+Todos los módulos de extensión de colaboración siguen el mismo modelo de ejecución de Middleware y Events, manteniendo cadenas independientes por servicio y por Action. Cuando habilites un módulo, consulta sus rutas, lista de Actions y puntos de extensión en su página correspondiente:
 
-Instalar reglas por separado para cada módulo habilitado. Logging, tenant, o autorización Middleware en el Servicio básico no cubre estos módulos automáticamente.
+- [Historial de versiones · Rutas y Middleware](/server/collaboration/extensions/history#middleware)
+- [Comentarios y anotaciones · Rutas y Middleware](/server/collaboration/extensions/comments#middleware)
+- [Almacenamiento de archivos · Rutas y Middleware](/server/collaboration/extensions/file-storage#middleware)
+- [Importación y exportación de Office · Rutas y Middleware](/server/collaboration/extensions/exchange#middleware)
+- [Worktree · Rutas y Middleware](/server/collaboration/extensions/worktree#middleware)
 
-Continúa con [Identidad y autorización](/server/collaboration/identity-and-authorization) para asociar usuarios y ACL existentes con estos límites generales.
+Si deseas conectar el sistema existente de autenticación y ACL de tu aplicación sobre estos límites de Middleware, continúa con [Identidad y autorización](/server/collaboration/identity-and-authorization).
