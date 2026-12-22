@@ -21,7 +21,7 @@ Start the development server:
 pnpm dev
 ```
 
-The site will be available at `http://localhost:3030`.
+The site will be available at `http://localhost:3030`. For embedded editor demos that require a client license locally, copy `.env.example` to `.env.local` and set `CLIENT_LICENSE_TEXT`.
 
 Build for production:
 
@@ -64,21 +64,3 @@ We welcome contributions to the documentation. Please ensure your changes follow
 Office SDK pages in `content/docs` are maintained in all eight site languages. Keep translated feature catalogs aligned with the English source, including category order, support states, open-source flags, links, and chart previews. Preserve SDK/API identifiers and existing fragment links when translating.
 
 For more information about contributing to Web SDK, see the [main repository](https://github.com/dream-num/univer).
-
-## Deploy Using ECS
-
-The site's built-in editors read the GitHub Actions secret `CLIENT_LICENSE_TEXT` at build time. Configure it in this repository's **Settings → Secrets and variables → Actions**, or in the selected deployment environment. For local development, copy `.env.example` to `.env.local` and set `CLIENT_LICENSE_TEXT` there.
-
-The **⬆️ Deploy** workflow passes the secret through Make and a Docker BuildKit secret mount. Next.js exposes it as `NEXT_PUBLIC_CLIENT_LICENSE_TEXT`, which the editors pass to `UniverLicensePlugin`. This is a client license and is included in browser JavaScript. Updating it requires building and deploying a new image; deploying an existing image does not change its license. Image builds require a non-empty license and rerun the application build to pick up secret changes.
-
-The ECS workflow sends `client_license_text` to `runner-machine`. Its `execute_task_documentation` job must forward that field as `CLIENT_LICENSE_TEXT` in the remote command's environment before calling `make push_image`. The corresponding receiver change must be deployed in `runner-machine` before using this workflow. Embedded Showcase demos run on `office.univer.ai` and use that site's own license configuration.
-
-To deploy the documentation site to ECS through GitHub Actions:
-
-1. Open **Actions** and select **🕶️ Deploy Using ECS**.
-2. Select the branch to deploy (for example, `dev`).
-3. Set **Environment to deploy** to `staging` or `international`.
-4. Select the **ACR registry** region: use `cn-shenzhen` for the `staging` environment, or `us-east-1` for the `international` environment.
-5. Enter the required **ECS instance size** (for example, `32c64g`) and click **Run workflow**.
-
-The workflow dispatches the deployment to `runner-machine`; the ECS region is derived from the selected ACR region (`cn-shenzhen` → `shenzhen`, `us-east-1` → `us-virginia`).
