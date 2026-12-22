@@ -31,6 +31,8 @@ description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 
 
 단일 시트 픽스처는 경량 스타일과 행당 20열 구성(숫자·인라인 텍스트 17열 + `SUM`, 사칙연산, `AVERAGE` 행 단위 수식 3열, 전체 셀의 15%)을 사용합니다. 다중 시트·복합 스타일 픽스처인 `realistic-complex-100k`도 함께 측정했습니다.
 
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
+
 | 픽스처 | 파일 크기 | 유효 셀 수 | 수식(15%) | 대표 워크로드 |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000(500×20) | 1,500 | 고빈도 중소형 업무 시트 |
@@ -38,6 +40,8 @@ description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 
 | `realistic-complex-100k` | 1,008.8 KiB | 100,000(2개 시트, 8종 스타일, 셀 병합, 공유 문자열) | 시트 간 `SUM`/`AVERAGE`/`IF` | 다중 시트 복합 스타일 업무 보고서 |
 | `large-500k` | 3.29 MiB | 500,000(25,000×20) | 75,000 | 대용량 상세 시트 |
 | `xlarge-1m` | 6.60 MiB | 1,000,000(50,000×20) | 150,000 | 초대용량 상세 통합 문서 |
+
+</div>
 
 ### 측정 방법
 
@@ -67,32 +71,88 @@ const exported = await exportToBuffer(workbook, {
 
 ### 단일 동시성 확장성(`concurrency = 1`)
 
-각 셀은 `가져오기 / 내보내기 / P95 / 피크 RSS`(가져오기·내보내기 양 단계의 수식 재계산 포함)를 나타냅니다.
+인스턴스 사양별 단일 동시성 엔드투엔드 P95 지연 시간 및 피크 RSS(가져오기·내보내기 양 단계의 수식 재계산, 1,500~150,000개 수식 포함):
 
-| 픽스처 | `ecs.c9i.large`(2 vCPU / 4 GiB) | `ecs.c9i.xlarge`(4 vCPU / 8 GiB) | `ecs.c9i.2xlarge`(8 vCPU / 16 GiB) |
-| --- | --- | --- | --- |
-| `small-10k`(1만 셀 / 1,500 수식) | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MiB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MiB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MiB |
-| `medium-100k`(10만 셀 / 1.5만 수식) | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MiB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MiB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MiB |
-| `realistic-complex-100k`(10만 셀 / 다중 시트 복합 스타일) | 426.5 ms / 495.5 ms / **982.6 ms** / 547.6 MiB | 399.6 ms / 413.7 ms / **843.1 ms** / 557.8 MiB | 386.5 ms / 384.1 ms / **798.1 ms** / 612.9 MiB |
-| `large-500k`(50만 셀 / 7.5만 수식) | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MiB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MiB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MiB |
-| `xlarge-1m`(100만 셀 / 15만 수식) | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MiB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MiB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MiB |
+<div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
+
+| 픽스처 | 2c4g P95 | 4c8g P95 | 8c16g P95 | 피크 RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `small-10k` | 81.6 ms | 78.9 ms | **70.7 ms** | 356–380 MiB |
+| `medium-100k` | 661.1 ms | 628.6 ms | **557.2 ms** | 541–561 MiB |
+| `realistic-complex-100k` | 982.6 ms | 843.1 ms | **798.1 ms** | 548–613 MiB |
+| `large-500k` | 3,137.9 ms | 2,815.7 ms | **2,310.1 ms** | 913–969 MiB |
+| `xlarge-1m` | 6,368.4 ms | 5,651.0 ms | **4,811.4 ms** | 1.29–1.40 GiB |
+
+</div>
+
+<details className="my-5 rounded-lg border border-(--separator) px-4 py-3">
+<summary className="cursor-pointer text-sm font-medium text-foreground">사양별 가져오기 / 내보내기 세부 지연 시간 보기</summary>
+
+<div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
+
+| 픽스처 | 사양 | 가져오기 | 내보내기 | P95 | 피크 RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `small-10k` | `2c4g` | 34.3 ms | 42.9 ms | 81.6 ms | 355.8 MiB |
+| `small-10k` | `4c8g` | 34.8 ms | 40.7 ms | 78.9 ms | 374.0 MiB |
+| `small-10k` | `8c16g` | 31.8 ms | 36.8 ms | 70.7 ms | 379.5 MiB |
+| `medium-100k` | `2c4g` | 311.2 ms | 339.9 ms | 661.1 ms | 560.5 MiB |
+| `medium-100k` | `4c8g` | 312.3 ms | 302.2 ms | 628.6 ms | 554.1 MiB |
+| `medium-100k` | `8c16g` | 286.3 ms | 262.2 ms | 557.2 ms | 540.9 MiB |
+| `realistic-complex-100k` | `2c4g` | 426.5 ms | 495.5 ms | 982.6 ms | 547.6 MiB |
+| `realistic-complex-100k` | `4c8g` | 399.6 ms | 413.7 ms | 843.1 ms | 557.8 MiB |
+| `realistic-complex-100k` | `8c16g` | 386.5 ms | 384.1 ms | 798.1 ms | 612.9 MiB |
+| `large-500k` | `2c4g` | 1,400.3 ms | 1,674.7 ms | 3,137.9 ms | 913.1 MiB |
+| `large-500k` | `4c8g` | 1,262.9 ms | 1,496.4 ms | 2,815.7 ms | 944.2 MiB |
+| `large-500k` | `8c16g` | 1,035.1 ms | 1,253.5 ms | 2,310.1 ms | 968.9 MiB |
+| `xlarge-1m` | `2c4g` | 2,827.1 ms | 3,429.9 ms | 6,368.4 ms | 1,344.4 MiB |
+| `xlarge-1m` | `4c8g` | 2,568.4 ms | 3,051.0 ms | 5,651.0 ms | 1,323.4 MiB |
+| `xlarge-1m` | `8c16g` | 2,088.4 ms | 2,611.4 ms | 4,811.4 ms | 1,434.9 MiB |
+
+</div>
+
+</details>
 
 ### 동시 처리량(4 동시 및 8 동시, 5라운드)
 
 단일 프로세스 동시 실행(Node.js 기본 libuv 스레드 풀 `UV_THREADPOOL_SIZE=4` 및 `UV_THREADPOOL_SIZE=8`)과 상주 자식 프로세스 워커 풀(워커당 1작업)을 `importBuffer`/`exportToBuffer`(Workbook API)와 `importBufferToSnapshot`/`exportSnapshotToBuffer`(Snapshot API) 기준으로 비교합니다.
 
-| 시나리오 | 실행 모드 | `ecs.c9i.xlarge`(4 vCPU / 8 GiB) P95 / 처리량 / 총 RSS | `ecs.c9i.2xlarge`(8 vCPU / 16 GiB) P95 / 처리량 / 총 RSS |
-| --- | --- | --- | --- |
-| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **268.0 ms** / 30.20 ops/s / 422.3 MiB | **203.8 ms** / 40.64 ops/s / 458.5 MiB |
-| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **256.3 ms** / 31.03 ops/s / 516.3 MiB | **157.9 ms** / 50.90 ops/s / 586.6 MiB |
-| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **261.1 ms** / 30.76 ops/s / 3.00 GiB | **157.2 ms** / 51.37 ops/s / 3.23 GiB |
-| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **255.2 ms** / 31.15 ops/s / 2.99 GiB | **143.0 ms** / 56.03 ops/s / 3.13 GiB |
-| `medium-100k`(4 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **1,208.8 ms** / 3.36 ops/s / 811.2 MiB | **896.6 ms** / 4.61 ops/s / 843.2 MiB |
-| `medium-100k`(4 동시) | 상주 워커 풀(4 워커, Workbook API) | **1,188.6 ms** / 3.43 ops/s / 2.17 GiB | **795.8 ms** / 5.09 ops/s / 2.40 GiB |
-| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **2,325.1 ms** / 3.44 ops/s / 865.0 MiB | **1,543.2 ms** / 5.19 ops/s / 939.3 MiB |
-| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **2,320.0 ms** / 3.46 ops/s / 1,086.9 MiB | **1,408.0 ms** / 5.76 ops/s / 1,187.2 MiB |
-| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **2,414.2 ms** / 3.38 ops/s / 3.96 GiB | **1,277.6 ms** / 6.24 ops/s / 4.36 GiB |
-| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **2,428.5 ms** / 3.49 ops/s / 3.69 GiB | **1,238.1 ms** / 6.52 ops/s / 3.94 GiB |
+#### 8 vCPU / 16 GiB(`ecs.c9i.2xlarge`)
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(n+3)]:whitespace-nowrap">
+
+| 시나리오 | 실행 모드 | P95 | 처리량 | 총 RSS |
+| --- | --- | ---: | ---: | ---: |
+| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **203.8 ms** | 40.64 ops/s | 458.5 MiB |
+| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **157.9 ms** | 50.90 ops/s | 586.6 MiB |
+| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **157.2 ms** | 51.37 ops/s | 3.23 GiB |
+| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **143.0 ms** | 56.03 ops/s | 3.13 GiB |
+| `medium-100k`(4 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **896.6 ms** | 4.61 ops/s | 843.2 MiB |
+| `medium-100k`(4 동시) | 상주 워커 풀(4 워커, Workbook API) | **795.8 ms** | 5.09 ops/s | 2.40 GiB |
+| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **1,543.2 ms** | 5.19 ops/s | 939.3 MiB |
+| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **1,408.0 ms** | 5.76 ops/s | 1,187.2 MiB |
+| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **1,277.6 ms** | 6.24 ops/s | 4.36 GiB |
+| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **1,238.1 ms** | 6.52 ops/s | 3.94 GiB |
+
+</div>
+
+#### 4 vCPU / 8 GiB(`ecs.c9i.xlarge`)
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(n+3)]:whitespace-nowrap">
+
+| 시나리오 | 실행 모드 | P95 | 처리량 | 총 RSS |
+| --- | --- | ---: | ---: | ---: |
+| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **268.0 ms** | 30.20 ops/s | 422.3 MiB |
+| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **256.3 ms** | 31.03 ops/s | 516.3 MiB |
+| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **261.1 ms** | 30.76 ops/s | 3.00 GiB |
+| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **255.2 ms** | 31.15 ops/s | 2.99 GiB |
+| `medium-100k`(4 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **1,208.8 ms** | 3.36 ops/s | 811.2 MiB |
+| `medium-100k`(4 동시) | 상주 워커 풀(4 워커, Workbook API) | **1,188.6 ms** | 3.43 ops/s | 2.17 GiB |
+| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **2,325.1 ms** | 3.44 ops/s | 865.0 MiB |
+| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **2,320.0 ms** | 3.46 ops/s | 1,086.9 MiB |
+| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **2,414.2 ms** | 3.38 ops/s | 3.96 GiB |
+| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **2,428.5 ms** | 3.49 ops/s | 3.69 GiB |
+
+</div>
 
 > 실제 지연 시간과 메모리 사용량은 스타일 밀도, 수식 복잡도, 포함된 이미지 크기에 따라 달라집니다. 프로덕션 할당량을 확정하기 전에 대표 업무 파일로 재측정하세요.
 
