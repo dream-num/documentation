@@ -1,0 +1,169 @@
+---
+icon: Gauge
+title: 가져오기/내보내기 성능 테스트 보고서
+description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 환경, 지표, 실측 결과 및 모든 형식에 공통 적용되는 풀 분리, 워커 격리, 타임아웃 제어 가이드."
+---
+
+이 보고서는 `@univerjs-pro/exchange-node`의 서버 측 파일 변환 지연 시간, 프로세스 메모리 사용량 및 프로덕션 격리 운영 방안을 정리합니다. 사이징, 풀 분리, 프로세스 타임아웃 패턴은 [지원 제품 및 형식](/server/import-export#supported-formats) 전체에 적용되며, 아래 벤치마크 실측치는 현재 **Sheets(`.xlsx`)**를 다룹니다.
+
+## 테스트 환경
+
+각 픽스처는 Alibaba Cloud 9세대 컴퓨팅 최적화 ECS 전용 노드의 독립된 Node.js 프로세스에서 실행하여, 픽스처 간 피크 메모리(Peak RSS)가 누적되지 않도록 격리했습니다.
+
+| 구성 요소 | 사양 |
+| --- | --- |
+| Univer Exchange SDK 버전 | `@univerjs-pro/exchange-node` `1.7.0-alpha.2`(네이티브 바인딩 `1.4.0-alpha.2`) |
+| OS 및 런타임 | Ubuntu Linux, Node.js 24 |
+| 테스트 노드 | Alibaba Cloud ECS `ecs.c9i.large`(2 vCPU, 4 GiB), `ecs.c9i.xlarge`(4 vCPU, 8 GiB), `ecs.c9i.2xlarge`(8 vCPU, 16 GiB), Intel Xeon 6982P-C |
+
+## 지표 정의
+
+| 지표 | 정의 |
+| --- | --- |
+| 가져오기(Import) | 측정 라운드 전체에서 `importBuffer` 실행 시간의 평균값. |
+| 내보내기(Export) | 측정 라운드 전체에서 `exportToBuffer` 실행 시간의 평균값. |
+| P95 | 왕복 변환 시간(`importBuffer` + `exportToBuffer`)의 95번째 백분위수. |
+| 피크 RSS | 독립 프로세스에서 각 가져오기 및 내보내기 완료 후 관측된 `process.memoryUsage().rss` 최대값. |
+
+## Sheets(`.xlsx`)
+
+### 테스트 통합 문서
+
+단일 시트 픽스처는 경량 스타일과 행당 20열 구성(숫자·인라인 텍스트 17열 + `SUM`, 사칙연산, `AVERAGE` 행 단위 수식 3열, 전체 셀의 15%)을 사용합니다. 다중 시트·복합 스타일 픽스처인 `realistic-complex-100k`도 함께 측정했습니다.
+
+| 픽스처 | 파일 크기 | 유효 셀 수 | 수식(15%) | 대표 워크로드 |
+| --- | ---: | ---: | ---: | --- |
+| `small-10k` | 66.3 KiB | 10,000(500×20) | 1,500 | 고빈도 중소형 업무 시트 |
+| `medium-100k` | 655.1 KiB | 100,000(5,000×20) | 15,000 | 재무 및 ERP 보고서 |
+| `realistic-complex-100k` | 1,008.8 KiB | 100,000(2개 시트, 8종 스타일, 셀 병합, 공유 문자열) | 시트 간 `SUM`/`AVERAGE`/`IF` | 다중 시트 복합 스타일 업무 보고서 |
+| `large-500k` | 3.29 MiB | 500,000(25,000×20) | 75,000 | 대용량 상세 시트 |
+| `xlarge-1m` | 6.60 MiB | 1,000,000(50,000×20) | 150,000 | 초대용량 상세 통합 문서 |
+
+### 측정 방법
+
+- **워밍업**: 초기 1회성 로딩 비용이 지연 시간 백분위수를 왜곡하지 않도록 각 독립 프로세스는 측정 전에 워밍업을 수행합니다.
+- **샘플링**: 단일 동시성 및 다중 동시성(4 동시, 8 동시) 모두 픽스처당 5라운드를 측정했습니다.
+- **기본 변환 흐름**: 모든 라운드에서 기본 `importBuffer`와 `exportToBuffer` API를 그대로 호출하며, 가져오기와 내보내기 양 단계에서 내장 Rust 수식 엔진이 수식을 재계산합니다(외부/온라인 데이터 소스를 사용할 수 없거나 순환 참조 반복 계산이 비활성화된 경우 기존 캐시 값을 유지합니다).
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  importBuffer,
+} from "@univerjs-pro/exchange-node";
+
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "fixture.xlsx",
+});
+
+const exported = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+### 단일 동시성 확장성(`concurrency = 1`)
+
+각 셀은 `가져오기 / 내보내기 / P95 / 피크 RSS`(가져오기·내보내기 양 단계의 수식 재계산 포함)를 나타냅니다.
+
+| 픽스처 | `ecs.c9i.large`(2 vCPU / 4 GiB) | `ecs.c9i.xlarge`(4 vCPU / 8 GiB) | `ecs.c9i.2xlarge`(8 vCPU / 16 GiB) |
+| --- | --- | --- | --- |
+| `small-10k`(1만 셀 / 1,500 수식) | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MiB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MiB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MiB |
+| `medium-100k`(10만 셀 / 1.5만 수식) | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MiB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MiB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MiB |
+| `realistic-complex-100k`(10만 셀 / 다중 시트 복합 스타일) | 426.5 ms / 495.5 ms / **982.6 ms** / 547.6 MiB | 399.6 ms / 413.7 ms / **843.1 ms** / 557.8 MiB | 386.5 ms / 384.1 ms / **798.1 ms** / 612.9 MiB |
+| `large-500k`(50만 셀 / 7.5만 수식) | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MiB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MiB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MiB |
+| `xlarge-1m`(100만 셀 / 15만 수식) | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MiB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MiB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MiB |
+
+### 동시 처리량(4 동시 및 8 동시, 5라운드)
+
+단일 프로세스 동시 실행(Node.js 기본 libuv 스레드 풀 `UV_THREADPOOL_SIZE=4` 및 `UV_THREADPOOL_SIZE=8`)과 상주 자식 프로세스 워커 풀(워커당 1작업)을 `importBuffer`/`exportToBuffer`(Workbook API)와 `importBufferToSnapshot`/`exportSnapshotToBuffer`(Snapshot API) 기준으로 비교합니다.
+
+| 시나리오 | 실행 모드 | `ecs.c9i.xlarge`(4 vCPU / 8 GiB) P95 / 처리량 / 총 RSS | `ecs.c9i.2xlarge`(8 vCPU / 16 GiB) P95 / 처리량 / 총 RSS |
+| --- | --- | --- | --- |
+| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **268.0 ms** / 30.20 ops/s / 422.3 MiB | **203.8 ms** / 40.64 ops/s / 458.5 MiB |
+| `small-10k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **256.3 ms** / 31.03 ops/s / 516.3 MiB | **157.9 ms** / 50.90 ops/s / 586.6 MiB |
+| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **261.1 ms** / 30.76 ops/s / 3.00 GiB | **157.2 ms** / 51.37 ops/s / 3.23 GiB |
+| `small-10k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **255.2 ms** / 31.15 ops/s / 2.99 GiB | **143.0 ms** / 56.03 ops/s / 3.13 GiB |
+| `medium-100k`(4 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **1,208.8 ms** / 3.36 ops/s / 811.2 MiB | **896.6 ms** / 4.61 ops/s / 843.2 MiB |
+| `medium-100k`(4 동시) | 상주 워커 풀(4 워커, Workbook API) | **1,188.6 ms** / 3.43 ops/s / 2.17 GiB | **795.8 ms** / 5.09 ops/s / 2.40 GiB |
+| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=4`) | **2,325.1 ms** / 3.44 ops/s / 865.0 MiB | **1,543.2 ms** / 5.19 ops/s / 939.3 MiB |
+| `medium-100k`(8 동시) | 단일 프로세스(`UV_THREADPOOL_SIZE=8`) | **2,320.0 ms** / 3.46 ops/s / 1,086.9 MiB | **1,408.0 ms** / 5.76 ops/s / 1,187.2 MiB |
+| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Workbook API) | **2,414.2 ms** / 3.38 ops/s / 3.96 GiB | **1,277.6 ms** / 6.24 ops/s / 4.36 GiB |
+| `medium-100k`(8 동시) | 상주 워커 풀(8 워커, Snapshot API) | **2,428.5 ms** / 3.49 ops/s / 3.69 GiB | **1,238.1 ms** / 6.52 ops/s / 3.94 GiB |
+
+> 실제 지연 시간과 메모리 사용량은 스타일 밀도, 수식 복잡도, 포함된 이미지 크기에 따라 달라집니다. 프로덕션 할당량을 확정하기 전에 대표 업무 파일로 재측정하세요.
+
+### 핵심 요약
+
+- **단일 동시성 지연 시간 및 메모리**: 8 vCPU / 16 GiB 환경에서 `small-10k` 왕복 P95는 70.7 ms(379.5 MiB RSS), `medium-100k`는 557.2 ms(540.9 MiB RSS), `xlarge-1m`(가져오기·내보내기 양 단계 15만 수식 재계산)은 4.81 s(1.40 GiB RSS)입니다.
+- **8코어 동시 처리 성능 확보**: 8 vCPU / 16 GiB 단일 프로세스에서 `UV_THREADPOOL_SIZE=8`을 설정하면 8 동시 처리량이 `small-10k`에서 25.2%(40.64 → 50.90 ops/s), `medium-100k`에서 11.0%(5.19 → 5.76 ops/s) 향상됩니다. 8개 상주 자식 프로세스 워커 풀로 전환해 단일 V8 힙 GC 경합을 제거하면 `medium-100k`에서 6.24 ops/s(4 vCPU / 8 GiB 대비 1.81×), 총 RSS 4.36 GiB에 도달합니다.
+- **순수 서버 파이프라인에는 Snapshot API 권장**: JavaScript에서 `IWorkbookData`를 직접 다룰 필요가 없다면 `importBufferToSnapshot`과 `exportSnapshotToBuffer`를 사용해 8 동시 처리량을 `small-10k` 56.03 ops/s, `medium-100k` 6.52 ops/s(4코어 대비 8코어 1.90×)까지 높이고 워커당 RSS를 약 64 MiB 줄일 수 있습니다.
+
+## 프로덕션 사이징 및 풀 배포
+
+아래 풀 분리 및 확장 전략은 `@univerjs-pro/exchange-node`가 처리하는 모든 파일 형식에 적용됩니다. 실제 운영에서는 **중소형 문서의 처리량은 CPU가 제한**하며(4 vCPU / 8 GiB는 `medium-100k` 4 동시·약 3.4 ops/s에서 포화, 8 vCPU / 16 GiB는 8 워커 풀 기준 총 RSS 약 4.36 GiB), **메모리는 단일 초대형 파일 상한과 대형 파일 동시 처리 여유분**을 결정합니다(복잡한 스타일이나 이미지가 많은 대형 문서는 단일 변환당 수 GiB의 피크 RSS를 사용할 수 있습니다).
+
+인그레스 계층에서 노드별 동시성 상한과 대기열 길이를 제한(포화 시 `429 Too Many Requests` 반환)하고, 파일 크기 기준으로 두 개의 독립 워커 풀을 구성하세요([프로세스 타임아웃 및 OOM 격리](#process-timeout-and-oom-isolation) 참고). `< 100k` 셀 시트를 처리하는 활성 워커당 약 400–560 MiB의 RSS를 산정하고, 아래 표를 기준선으로 삼아 서비스 SLA와 실제 샘플 파일에 맞게 조정하세요.
+
+| 풀 | 권장 시작 사양 | 노드당 동시성 상한(워커 풀) | 기본 타임아웃 | 확장 전략 | 대상 워크로드 |
+| --- | --- | ---: | ---: | --- | --- |
+| 중소형 문서 고속 풀 | 4 vCPU / 8 GiB 또는 8 vCPU / 16 GiB | 4 vCPU는 `4`, 8 vCPU는 `6–8`(워커당 1작업) | `15s` | 수평 확장(컴퓨팅 최적화 복제본 추가) | `< 2 MiB`(예: `< 100k` 셀) |
+| 대용량 문서 격리 풀 | 8 vCPU / 16 GiB 이상 | `1–2`(워커당 1작업) | `60s–90s` | 단일 파일 RSS가 지배적일 때 메모리 수직 확장 | `>= 2 MiB`(예: `500k–1M+` 셀 또는 이미지 비중이 높은 문서) |
+
+다중 노드 토폴로지 및 협업 노드와의 분리 배포는 [배포 가이드](/server/deployment)를 참고하세요.
+
+## 프로세스 타임아웃 및 OOM 격리 [#process-timeout-and-oom-isolation]
+
+메인 Node.js 프로세스에서 `Promise.race`로 타임아웃을 걸면 호출자에게 오류만 반환될 뿐, 백그라운드 스레드에서 실행 중인 네이티브 Rust 변환 작업은 중단되지 않습니다. 확실한 하드 타임아웃과 OOM 영향 범위 격리를 위해 변환 작업을 전용 자식 프로세스에서 실행하고, 수 MiB 이상의 `Buffer` 대신 임시 파일 경로를 IPC로 전달하세요.
+
+```ts
+import { fork } from "node:child_process";
+
+export function convertInChild(
+  workerScript: string,
+  payload: { inputPath: string; outputPath: string },
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = fork(workerScript, [], { serialization: "json" });
+    let settled = false;
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.connected) child.disconnect();
+      err ? reject(err) : resolve();
+    };
+
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.once("error", (err) => finish(err));
+    child.once("message", (msg: { ok: boolean; error?: string }) => {
+      finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+`workerScript` 내부에서 `@univerjs-pro/exchange-node`의 `importFile`과 `exportToFile`을 호출하고 `process.send({ ok: true })`로 결과를 반환합니다. 일회성 자식 프로세스인 경우 전송 후 `process.exit(0)`으로 종료하세요.
+
+프로덕션 환경에서는 다음 세 가지 운영 정책을 함께 적용하는 것을 권장합니다.
+
+- **상주 워커 풀 재사용 및 시작 시 워밍업**: 요청마다 콜드 `fork`를 수행하지 않고 타임아웃 강제 종료, 크래시, OOM 발생 시에만 워커를 교체합니다. 8 vCPU / 16 GiB 실측에서 작업당 콜드 `fork`는 Node.js 프로세스 기동 및 네이티브 바인딩 로딩에 약 660 ms를 추가하는 반면, 파일 경로 IPC 기반 상주 워커 풀은 인프로세스 실행 대비 추가 오버헤드가 6 ms 미만입니다. 지연 시간에 민감한 환경에서는 트래픽을 받기 전에 소형 샘플로 1회 가져오기/내보내기를 실행해 예열해 두세요.
+- **RSS 임계치 기준 워커 주기적 재활용**: 유휴 구간에 메모리 임계치를 초과했거나 일정 수의 대형 작업을 마친 워커를 정상 재시작해 네이티브 할당기의 고수위 메모리를 기준선으로 되돌립니다.
+- **V8 외부 네이티브 메모리 여유 확보**: `--max-old-space-size`를 컨테이너 메모리 한도보다 충분히 낮게 설정해 네이티브 파일 파싱과 스냅샷 구성에 필요한 여유 메모리를 확보하세요.
+
+SDK 설치, UnitData / Snapshot API 및 실행 예제는 [Node.js 변환 라이브러리](/server/import-export/node)를 참고하세요.
