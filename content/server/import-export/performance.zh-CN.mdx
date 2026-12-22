@@ -42,73 +42,55 @@ description: "@univerjs-pro/exchange-node 服务端文件转换的测试环境�
 
 - **预热**：每个独立进程在采样前先完成预热，避免一次性初始化拉高延迟分位数。
 - **采样**：单并发场景（`concurrency = 1`）每个样章执行 5 轮测量；多并发场景（`concurrency = 4` 与 `concurrency = 8`）每个样章执行 3 轮测量，每轮并行发起 `concurrency` 组 `importBuffer` → `exportToBuffer` 往返。
-- **公式计算模式**：分别测试了 `FormulaCalculationMode.NO`（仅解析与序列化文件、保留已有缓存值）与 `FormulaCalculationMode.FORCED`（导入与导出阶段均使用 Rust 公式引擎强制重算全部公式）：
+- **默认转换链路**：每轮均直接调用默认 `importBuffer` 与 `exportToBuffer` 接口，导入与导出阶段自动通过内置 Rust 公式引擎重算全部公式：
 
 ```ts
 import { UniverInstanceType } from "@univerjs/core";
 import {
   ExchangeFormat,
-  FormulaCalculationMode,
   exportToBuffer,
   importBuffer,
 } from "@univerjs-pro/exchange-node";
-
-// 可在 FormulaCalculationMode.NO 与 FormulaCalculationMode.FORCED 间切换
-const formulaCalculation = FormulaCalculationMode.NO;
 
 const workbook = await importBuffer(xlsxBuffer, {
   type: UniverInstanceType.UNIVER_SHEET,
   format: ExchangeFormat.XLSX,
   fileName: "fixture.xlsx",
-  formulaCalculation,
 });
 
 const exported = await exportToBuffer(workbook, {
   type: UniverInstanceType.UNIVER_SHEET,
   format: ExchangeFormat.XLSX,
-  formulaCalculation,
 });
 ```
 
-### 单并发不同规模工作簿 · 不重算公式（`concurrency = 1`，`FormulaCalculationMode.NO`）
+### 单并发不同规模工作簿（`concurrency = 1`）
 
-单元格依次展示 `导入耗时 / 导出耗时 / P95 / 峰值 RSS`：
-
-| 样章 | `ecs.c9i.large`（2c4g） | `ecs.c9i.xlarge`（4c8g） | `ecs.c9i.2xlarge`（8c16g） |
-| --- | --- | --- | --- |
-| `small-10k`（1 万格） | 21.2 ms / 25.1 ms / **49.5 ms** / 318.5 MB | 21.0 ms / 22.6 ms / **45.8 ms** / 322.7 MB | 21.9 ms / 22.4 ms / **47.5 ms** / 312.7 MB |
-| `medium-100k`（10 万格） | 179.7 ms / 179.0 ms / **388.0 ms** / 477.2 MB | 179.6 ms / 139.3 ms / **328.5 ms** / 535.8 MB | 183.9 ms / 123.8 ms / **314.3 ms** / 485.8 MB |
-| `large-500k`（50 万格） | 717.7 ms / 851.6 ms / **1,579.4 ms** / 783.9 MB | 551.8 ms / 666.5 ms / **1,245.3 ms** / 931.9 MB | 487.5 ms / 723.1 ms / **1,368.2 ms** / 981.6 MB |
-| `xlarge-1m`（100 万格） | 1,442.4 ms / 1,794.2 ms / **3,351.6 ms** / 1,184.4 MB | 1,113.3 ms / 1,431.8 ms / **2,740.3 ms** / 1,201.6 MB | 979.0 ms / 1,220.8 ms / **2,225.4 ms** / 1,340.2 MB |
-
-### 单并发不同规模工作簿 · 强制重算公式（`concurrency = 1`，`FormulaCalculationMode.FORCED`）
-
-导入与导出两阶段均强制重算全部同行公式（1,500 至 150,000 个公式）：
+单元格依次展示 `导入耗时 / 导出耗时 / P95 / 峰值 RSS`（含导入与导出两阶段全量重算 1,500 至 150,000 个公式）：
 
 | 样章 | `ecs.c9i.large`（2c4g） | `ecs.c9i.xlarge`（4c8g） | `ecs.c9i.2xlarge`（8c16g） |
 | --- | --- | --- | --- |
-| `small-10k`（1,500 公式） | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MB |
-| `medium-100k`（1.5 万公式） | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MB |
-| `large-500k`（7.5 万公式） | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MB |
-| `xlarge-1m`（15 万公式） | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MB |
+| `small-10k`（1 万格 / 1,500 公式） | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MB |
+| `medium-100k`（10 万格 / 1.5 万公式） | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MB |
+| `large-500k`（50 万格 / 7.5 万公式） | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MB |
+| `xlarge-1m`（100 万格 / 15 万公式） | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MB |
 
-### 多并发吞吐表现（`concurrency = 4` 与 `concurrency = 8`，`FormulaCalculationMode.NO`）
+### 多并发吞吐表现（`concurrency = 4` 与 `concurrency = 8`）
 
 | 场景 | `ecs.c9i.large`（2c4g） | `ecs.c9i.xlarge`（4c8g） | `ecs.c9i.2xlarge`（8c16g） |
 | --- | --- | --- | --- |
-| `small-10k`（4 并发） | P95 **155.3 ms** / 峰值 RSS 370.1 MB | P95 **81.2 ms** / 峰值 RSS 365.5 MB | P95 **67.8 ms** / 峰值 RSS 365.0 MB |
-| `small-10k`（8 并发） | P95 **289.7 ms** / 峰值 RSS 370.0 MB | P95 **151.3 ms** / 峰值 RSS 355.1 MB | P95 **111.4 ms** / 峰值 RSS 384.3 MB |
-| `medium-100k`（4 并发） | P95 **1,295.3 ms** / 峰值 RSS 687.1 MB | P95 **641.6 ms** / 峰值 RSS 725.2 MB | P95 **467.2 ms** / 峰值 RSS 729.6 MB |
-| `medium-100k`（8 并发） | P95 **2,539.4 ms** / 峰值 RSS 786.0 MB | P95 **1,246.5 ms** / 峰值 RSS 862.6 MB | P95 **784.0 ms** / 峰值 RSS 869.7 MB |
+| `small-10k`（4 并发） | P95 **261.1 ms** / 峰值 RSS 406.0 MB | P95 **141.7 ms** / 峰值 RSS 389.5 MB | P95 **103.4 ms** / 峰值 RSS 445.8 MB |
+| `small-10k`（8 并发） | P95 **538.5 ms** / 峰值 RSS 420.8 MB | P95 **277.7 ms** / 峰值 RSS 425.8 MB | P95 **212.0 ms** / 峰值 RSS 444.3 MB |
+| `medium-100k`（4 并发） | P95 **2,189.9 ms** / 峰值 RSS 665.6 MB | P95 **1,155.6 ms** / 峰值 RSS 758.6 MB | P95 **1,455.5 ms** / 峰值 RSS 839.1 MB |
+| `medium-100k`（8 并发） | P95 **4,515.2 ms** / 峰值 RSS 787.6 MB | P95 **2,450.4 ms** / 峰值 RSS 834.3 MB | P95 **2,402.0 ms** / 峰值 RSS 887.9 MB |
 
-> 实际耗时与内存占用会随样式密度、嵌入图片体积及公式计算模式变化。确定生产配额前，请使用真实业务工作簿在目标环境复测。
+> 实际耗时与内存占用会随样式密度、公式复杂度及嵌入图片体积变化。确定生产配额前，请使用真实业务工作簿在目标环境复测。
 
 ### 核心结论
 
-- **常规报表毫秒级响应**：1 万格工作簿导入约 21 ms、导出约 22 ms（完整往返 P95 46–50 ms）；10 万格财务与 ERP 报表在 `8c16g` 上完整往返约 314 ms。
-- **百万格大表 2.2 秒级完成、内存可控**：依托 Rust 原生绑定，100 万单元格 `.xlsx` 在 `8c16g` 上完整导入导出仅需 2.23 s（导入 979 ms、导出 1.22 s），进程峰值 RSS 仅 1.34 GiB。
-- **内置原生公式引擎，无需外挂无头办公套件**：开启 `FormulaCalculationMode.FORCED` 在导入导出双阶段强制重算 15 万个公式，100 万格往返仅需 4.81 s，峰值 RSS 增量不到 100 MB（`1,340.2 MB` → `1,434.9 MB`）。缓存值已有效时优先选 `NO` 或 `WHEN_EMPTY`，服务端改数后再导出时开启 `FORCED`。
-- **多核并发扩展稳定**：8 并发下从 `2c4g` 升至 `8c16g`，`small-10k` P95 从 289.7 ms 降至 111.4 ms，`medium-100k` P95 从 2,539.4 ms 降至 784.0 ms（吞吐提升 3× 以上），峰值 RSS 稳定在 870 MB 以内。
+- **常规报表毫秒级响应**：1 万格工作簿（含导入导出双阶段重算 1,500 个公式）完整往返 P95 仅 71–82 ms；10 万格财务与 ERP 报表（含 1.5 万公式）在 `8c16g` 上完整往返约 557 ms。
+- **百万格大表内置原生公式重算，无需外挂无头办公套件**：依托 Rust 原生绑定与内置公式引擎，100 万单元格 `.xlsx` 在导入导出双阶段全量重算 15 万个公式，在 `8c16g` 上仅需 4.81 s，进程峰值 RSS 仅 1.43 GiB。
+- **多核并发扩展稳定**：8 并发下从 `2c4g` 升至 `8c16g`，`small-10k` P95 从 538.5 ms 降至 212.0 ms（提速 2.5×），`medium-100k` P95 从 4,515.2 ms 降至 2,402.0 ms，峰值 RSS 稳定在 890 MB 以内。
 
 ## 生产配置与分池部署
 
