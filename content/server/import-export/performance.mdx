@@ -42,7 +42,7 @@ Each workbook is a single sheet with lightweight styles and 20 columns per row: 
 
 - **Warm-up**: Each isolated process warms up before sampling so one-time initialization does not skew latency percentiles.
 - **Sampling**: Single-concurrency runs (`concurrency = 1`) execute 5 measured rounds per fixture. Concurrent runs (`concurrency = 4` and `concurrency = 8`) execute 3 measured rounds per fixture, dispatching `concurrency` parallel `importBuffer` → `exportToBuffer` round-trips per round.
-- **Default conversion flow**: Every round uses the default `importBuffer` and `exportToBuffer` APIs, which recalculate all formulas with the built-in Rust formula engine during both import and export:
+- **Default conversion flow**: Every round uses the default `importBuffer` and `exportToBuffer` APIs, which recalculate formulas with the built-in Rust formula engine during both import and export (retaining saved caches when external or online data is unavailable or iterative calculation is disabled for circular references):
 
 ```ts
 import { UniverInstanceType } from "@univerjs/core";
@@ -75,7 +75,9 @@ Each cell reports `Import / Export / P95 / Peak RSS`, including full formula rec
 | `large-500k` (500k cells, 75k formulas) | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MB |
 | `xlarge-1m` (1M cells, 150k formulas) | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MB |
 
-### Concurrent throughput (`concurrency = 4` and `concurrency = 8`)
+### Concurrent throughput (`concurrency = 4` and `concurrency = 8`, single Node.js process)
+
+The table below measures concurrent requests dispatched inside **one Node.js process** (using the default `UV_THREADPOOL_SIZE=4` and shared V8 heap):
 
 | Scenario | `ecs.c9i.large` (2c4g) | `ecs.c9i.xlarge` (4c8g) | `ecs.c9i.2xlarge` (8c16g) |
 | --- | --- | --- | --- |
@@ -84,22 +86,22 @@ Each cell reports `Import / Export / P95 / Peak RSS`, including full formula rec
 | `medium-100k` (`c=4`) | P95 **2,189.9 ms** / Peak RSS 665.6 MB | P95 **1,155.6 ms** / Peak RSS 758.6 MB | P95 **1,455.5 ms** / Peak RSS 839.1 MB |
 | `medium-100k` (`c=8`) | P95 **4,515.2 ms** / Peak RSS 787.6 MB | P95 **2,450.4 ms** / Peak RSS 834.3 MB | P95 **2,402.0 ms** / Peak RSS 887.9 MB |
 
-> Actual latency and memory vary with styling density, formula complexity, and embedded images. Re-measure with representative production workbooks before locking in quotas.
+> Single-process concurrency for `100k+`-cell workbooks plateaus beyond `4c8g` due to default `UV_THREADPOOL_SIZE=4` and V8 GC/serialization contention on the shared main thread. Actual latency and memory also vary with styling density, formula complexity, and embedded images. Re-measure with representative production workbooks before locking in quotas.
 
 ### Key takeaways
 
 - **Sub-80 ms interactive round-trips for everyday workbooks**: On 10,000-cell sheets (including 1,500 formulas recalculated on both import and export), round-trips finish in 71–82 ms P95; 100,000-cell financial and ERP reports (15,000 formulas) complete in ~557 ms P95 on `8c16g`.
 - **Million-cell throughput with built-in native formula recalculation**: Backed by Rust native bindings and the built-in formula engine—with no headless desktop suite required—a 1,000,000-cell `.xlsx` round-trip recalculating 150,000 formulas on both import and export finishes in 4.81 s within 1.43 GiB Peak RSS on `8c16g`.
-- **Predictable multi-core scaling under concurrency**: At `concurrency = 8`, moving from `2c4g` to `8c16g` reduces `small-10k` P95 from 538.5 ms to 212.0 ms (2.5× faster) and `medium-100k` P95 from 4,515.2 ms to 2,402.0 ms while keeping Peak RSS under 890 MB.
+- **Scale high-concurrency `100k+` workloads across processes, not a single V8 heap**: For `small-10k` at `concurrency = 8`, moving from `2c4g` to `8c16g` cuts P95 from 538.5 ms to 212.0 ms (2.5× faster). For `medium-100k`, single-process throughput scales ~2× from `2c4g` to `4c8g` and then becomes thread-pool/GC bound; on `8c16g` nodes, use a multi-process child worker pool (or horizontal replicas) to utilize all 8 vCPUs cleanly.
 
 ## Production sizing and deployment
 
-The pool-isolation and scaling model below applies across all file formats handled by `@univerjs-pro/exchange-node`. Enforce a bounded concurrency limit and bounded queue at your ingress layer (return `429 Too Many Requests` when full), and split traffic into two pools. Treat the thresholds below as starting points to tune against your own SLA and sample files:
+The pool-isolation and scaling model below applies across all file formats handled by `@univerjs-pro/exchange-node`. Enforce a bounded concurrency limit and bounded queue at your ingress layer (return `429 Too Many Requests` when full), and split traffic into two pools backed by dedicated child worker processes (see [Process timeout and OOM isolation](#process-timeout-and-oom-isolation)). Budget ~400–560 MB RSS per active worker handling `< 100k`-cell spreadsheets, and treat the thresholds below as starting points to tune against your own SLA and sample files:
 
-| Pool | Starting node spec | Starting max concurrency / node | Starting timeout | Scaling strategy | Workload scope |
+| Pool | Starting node spec | Starting max concurrency / node (worker pool) | Starting timeout | Scaling strategy | Workload scope |
 | --- | --- | ---: | ---: | --- | --- |
-| Small/medium fast pool | `4c8g` or `8c16g` | `4` on `4c8g`; `6–8` on `8c16g` | `15s` | Scale horizontally (add replicas) | `< 2 MB` (for example, `< 100k` spreadsheet cells) |
-| Large isolated pool | `8c16g` or larger | `1–2` | `60s–90s` | Scale vertically when single-file RSS dominates | `>= 2 MB` (for example, `500k–1M+` spreadsheet cells or media-heavy documents) |
+| Small/medium fast pool | `4c8g` or `8c16g` | `4` on `4c8g`; `6–8` on `8c16g` (1 task / worker process) | `15s` | Scale horizontally (add replicas) | `< 2 MB` (for example, `< 100k` spreadsheet cells) |
+| Large isolated pool | `8c16g` or larger | `1–2` (1 task / worker process) | `60s–90s` | Scale vertically when single-file RSS dominates | `>= 2 MB` (for example, `500k–1M+` spreadsheet cells or media-heavy documents) |
 
 For multi-node topologies and separating import/export from collaboration nodes, see the [Deployment guide](/server/deployment).
 
