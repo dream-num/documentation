@@ -1,0 +1,169 @@
+---
+icon: Gauge
+title: インポート／エクスポートの性能テストレポート
+description: "@univerjs-pro/exchange-node を用いたサーバーサイドファイル変換の検証環境・指標・実測結果、および全形式共通のプール分割・ワーカー分離・タイムアウト制御の設計指針。"
+---
+
+本レポートは、`@univerjs-pro/exchange-node` によるサーバーサイドファイル変換のレイテンシ、プロセスメモリ消費量、および本番向けの分離運用プラクティスを記録したものです。サイジング、プール分離、プロセスタイムアウトの設計指針は[サポート対象の製品と形式](/server/import-export#supported-formats)すべてに適用できます。以下のベンチマーク実測値は現在 **Sheets（`.xlsx`）** を対象としています。
+
+## テスト環境
+
+各フィクスチャは Alibaba Cloud 第 9 世代コンピュート最適化 ECS の専有ノード上で独立した Node.js プロセスとして実行し、フィクスチャ間でピークメモリ（Peak RSS）が持ち越されない条件で計測しています。
+
+| コンポーネント | 構成 |
+| --- | --- |
+| Univer Exchange SDK バージョン | `@univerjs-pro/exchange-node` `1.7.0-alpha.2`（ネイティブバインディング `1.4.0-alpha.2`） |
+| OS・ランタイム | Ubuntu Linux、Node.js 24 |
+| テストノード | Alibaba Cloud ECS `ecs.c9i.large`（2 vCPU、4 GiB）、`ecs.c9i.xlarge`（4 vCPU、8 GiB）、`ecs.c9i.2xlarge`（8 vCPU、16 GiB）、Intel Xeon 6982P-C |
+
+## 指標の定義
+
+| 指標 | 定義 |
+| --- | --- |
+| インポート | 計測ラウンド全体における `importBuffer` の平均処理時間。 |
+| エクスポート | 計測ラウンド全体における `exportToBuffer` の平均処理時間。 |
+| P95 | 往復処理時間（`importBuffer` + `exportToBuffer`）の 95 パーセンタイル。 |
+| ピーク RSS | 独立プロセスで各インポート／エクスポート実行後に観測された `process.memoryUsage().rss` の最大値。 |
+
+## Sheets（`.xlsx`）
+
+### テスト用ワークブック
+
+単一シートのフィクスチャは軽量スタイル、1 行 20 列構成（数値およびインライン文字列 17 列 + `SUM`・四則演算・`AVERAGE` の行単位数式 3 列、全セルの 15%）です。あわせて複数シート・複雑スタイルの `realistic-complex-100k` も計測しています。
+
+| フィクスチャ | ファイルサイズ | 値・数式セル数 | 数式（15%） | 想定ワークロード |
+| --- | ---: | ---: | ---: | --- |
+| `small-10k` | 66.3 KiB | 10,000（500×20） | 1,500 | 高頻度の中小業務シート |
+| `medium-100k` | 655.1 KiB | 100,000（5,000×20） | 15,000 | 財務・ERP レポート |
+| `realistic-complex-100k` | 1,008.8 KiB | 100,000（2 シート、8 スタイル、結合セル、共有文字列） | シート間 `SUM`/`AVERAGE`/`IF` | 複数シートの複雑スタイル帳票 |
+| `large-500k` | 3.29 MiB | 500,000（25,000×20） | 75,000 | 大規模明細ワークブック |
+| `xlarge-1m` | 6.60 MiB | 1,000,000（50,000×20） | 150,000 | 超大規模明細ワークブック |
+
+### 計測方法
+
+- **ウォームアップ**：初回初期化によるレイテンシの偏りを防ぐため、各独立プロセスは計測前にウォームアップを実行します。
+- **サンプリング**：単一並列および多重並列（4 並列・8 並列）のいずれも、各フィクスチャにつき 5 ラウンド計測しています。
+- **デフォルト変換フロー**：各ラウンドでデフォルトの `importBuffer` と `exportToBuffer` を直接呼び出し、インポート・エクスポート双方で内蔵 Rust 数式エンジンによる再計算を実行します（外部／オンラインデータソースが利用できない場合や循環参照の反復計算が無効な場合は既存キャッシュ値を保持します）。
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  importBuffer,
+} from "@univerjs-pro/exchange-node";
+
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "fixture.xlsx",
+});
+
+const exported = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+### 単一並列スケーリング（`concurrency = 1`）
+
+各セルは `インポート / エクスポート / P95 / ピーク RSS`（インポート・エクスポート双方での数式再計算を含む）を示します。
+
+| フィクスチャ | `ecs.c9i.large`（2 vCPU / 4 GiB） | `ecs.c9i.xlarge`（4 vCPU / 8 GiB） | `ecs.c9i.2xlarge`（8 vCPU / 16 GiB） |
+| --- | --- | --- | --- |
+| `small-10k`（1 万セル / 1,500 数式） | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MiB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MiB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MiB |
+| `medium-100k`（10 万セル / 1.5 万数式） | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MiB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MiB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MiB |
+| `realistic-complex-100k`（10 万セル / 複数シート複雑スタイル） | 426.5 ms / 495.5 ms / **982.6 ms** / 547.6 MiB | 399.6 ms / 413.7 ms / **843.1 ms** / 557.8 MiB | 386.5 ms / 384.1 ms / **798.1 ms** / 612.9 MiB |
+| `large-500k`（50 万セル / 7.5 万数式） | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MiB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MiB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MiB |
+| `xlarge-1m`（100 万セル / 15 万数式） | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MiB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MiB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MiB |
+
+### 並列スループット（4 並列・8 並列、5 ラウンド）
+
+単一プロセス並列（Node.js デフォルトの libuv スレッドプール `UV_THREADPOOL_SIZE=4` および `UV_THREADPOOL_SIZE=8`）と、常駐子プロセスワーカープール（1 ワーカーあたり 1 タスク）を、`importBuffer`/`exportToBuffer`（Workbook API）と `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）の両方で比較しています。
+
+| シナリオ | 実行モード | `ecs.c9i.xlarge`（4 vCPU / 8 GiB）P95 / スループット / 合計 RSS | `ecs.c9i.2xlarge`（8 vCPU / 16 GiB）P95 / スループット / 合計 RSS |
+| --- | --- | --- | --- |
+| `small-10k`（8 並列） | 単一プロセス（`UV_THREADPOOL_SIZE=4`） | **268.0 ms** / 30.20 ops/s / 422.3 MiB | **203.8 ms** / 40.64 ops/s / 458.5 MiB |
+| `small-10k`（8 並列） | 単一プロセス（`UV_THREADPOOL_SIZE=8`） | **256.3 ms** / 31.03 ops/s / 516.3 MiB | **157.9 ms** / 50.90 ops/s / 586.6 MiB |
+| `small-10k`（8 並列） | 常駐ワーカープール（8 ワーカー、Workbook API） | **261.1 ms** / 30.76 ops/s / 3.00 GiB | **157.2 ms** / 51.37 ops/s / 3.23 GiB |
+| `small-10k`（8 並列） | 常駐ワーカープール（8 ワーカー、Snapshot API） | **255.2 ms** / 31.15 ops/s / 2.99 GiB | **143.0 ms** / 56.03 ops/s / 3.13 GiB |
+| `medium-100k`（4 並列） | 単一プロセス（`UV_THREADPOOL_SIZE=4`） | **1,208.8 ms** / 3.36 ops/s / 811.2 MiB | **896.6 ms** / 4.61 ops/s / 843.2 MiB |
+| `medium-100k`（4 並列） | 常駐ワーカープール（4 ワーカー、Workbook API） | **1,188.6 ms** / 3.43 ops/s / 2.17 GiB | **795.8 ms** / 5.09 ops/s / 2.40 GiB |
+| `medium-100k`（8 並列） | 単一プロセス（`UV_THREADPOOL_SIZE=4`） | **2,325.1 ms** / 3.44 ops/s / 865.0 MiB | **1,543.2 ms** / 5.19 ops/s / 939.3 MiB |
+| `medium-100k`（8 並列） | 単一プロセス（`UV_THREADPOOL_SIZE=8`） | **2,320.0 ms** / 3.46 ops/s / 1,086.9 MiB | **1,408.0 ms** / 5.76 ops/s / 1,187.2 MiB |
+| `medium-100k`（8 並列） | 常駐ワーカープール（8 ワーカー、Workbook API） | **2,414.2 ms** / 3.38 ops/s / 3.96 GiB | **1,277.6 ms** / 6.24 ops/s / 4.36 GiB |
+| `medium-100k`（8 並列） | 常駐ワーカープール（8 ワーカー、Snapshot API） | **2,428.5 ms** / 3.49 ops/s / 3.69 GiB | **1,238.1 ms** / 6.52 ops/s / 3.94 GiB |
+
+> 実際のレイテンシとメモリ使用量は、スタイル密度・数式の複雑さ・埋め込み画像サイズによって変動します。本番クォータを確定する前に、代表的な実務ワークブックで再計測してください。
+
+### 主なポイント
+
+- **単一並列のレイテンシとメモリ**：8 vCPU / 16 GiB 環境では、`small-10k` の往復 P95 が 70.7 ms（379.5 MiB RSS）、`medium-100k` が 557.2 ms（540.9 MiB RSS）、`xlarge-1m`（15 万数式をインポート・エクスポート双方で再計算）が 4.81 s（1.40 GiB RSS）です。
+- **8 コア並列性能の引き出し方**：8 vCPU / 16 GiB の単一プロセスで `UV_THREADPOOL_SIZE=8` を指定すると、8 並列スループットが `small-10k` で 25.2%（40.64 → 50.90 ops/s）、`medium-100k` で 11.0%（5.19 → 5.76 ops/s）向上します。さらに 8 子プロセスの常駐ワーカープールに移行して単一 V8 ヒープ上の GC 競合を解消すると、`medium-100k` で 6.24 ops/s（4 vCPU / 8 GiB 比 1.81×）、合計 RSS 4.36 GiB に達します。
+- **純サーバーサイドパイプラインでは Snapshot API を優先**：JavaScript 側で `IWorkbookData` を参照する必要がない場合は、`importBufferToSnapshot` と `exportSnapshotToBuffer` により 8 並列スループットが `small-10k` で 56.03 ops/s、`medium-100k` で 6.52 ops/s（4 コアから 8 コアで 1.90×）に伸び、ワーカーあたり RSS も約 64 MiB 削減できます。
+
+## 本番サイジングとプール構成
+
+以下のプール分離とスケーリング設計は `@univerjs-pro/exchange-node` が扱うすべてのファイル形式に適用できます。実運用では、**中小ファイルの並列スループットは CPU が律速**（4 vCPU / 8 GiB は `medium-100k` 4 並列・約 3.4 ops/s で飽和、8 vCPU / 16 GiB は 8 ワーカー時でも合計 RSS 約 4.36 GiB）となり、**メモリは単一巨大ファイルの上限と大規模ファイル並列数の安全マージン**を決めます（重スタイルや画像を含む大規模ファイルは 1 変換で数 GiB を消費する場合があります）。
+
+イングレス層でノードごとの並列数上限とキュー長を制限（満杯時は `429 Too Many Requests` を返却）し、ファイル規模別に 2 つのワーカープールへ分離してください（[プロセスタイムアウトと OOM 分離](#process-timeout-and-oom-isolation)を参照）。`< 100k` セル相当の表を扱うアクティブワーカー 1 つあたり 400–560 MiB の RSS を見込み、下表を初期値として自社の SLA と実データに合わせて調整してください。
+
+| プール | 初期ノード仕様 | ノードあたり並列上限（ワーカープール） | 初期タイムアウト | スケール方針 | 対象ワークロード |
+| --- | --- | ---: | ---: | --- | --- |
+| 中小ファイル高速プール | 4 vCPU / 8 GiB または 8 vCPU / 16 GiB | 4 vCPU は `4`、8 vCPU は `6–8`（1 ワーカー 1 タスク） | `15s` | 水平スケール（コンピュート最適化レプリカを追加） | `< 2 MiB`（例：`< 100k` セル） |
+| 大規模ファイル分離プール | 8 vCPU / 16 GiB 以上 | `1–2`（1 ワーカー 1 タスク） | `60s–90s` | 単一ファイル RSS が支配的な場合はメモリを垂直スケール | `>= 2 MiB`（例：`500k–1M+` セルや画像中心のドキュメント） |
+
+マルチノード構成や共同編集ノードとの分離トポロジについては、[デプロイガイド](/server/deployment)を参照してください。
+
+## プロセスタイムアウトと OOM 分離 [#process-timeout-and-oom-isolation]
+
+メインの Node.js プロセス内で `Promise.race` を使ってタイムアウト処理を行っても、呼び出し元にエラーが返るだけで、バックグラウンドスレッド上のネイティブ Rust 変換処理自体は停止しません。確実なハードタイムアウトと OOM 影響範囲の封じ込めを実現するには、変換処理を専用の子プロセスで実行し、数 MiB 超の `Buffer` ではなく一時ファイルパスを IPC で受け渡してください。
+
+```ts
+import { fork } from "node:child_process";
+
+export function convertInChild(
+  workerScript: string,
+  payload: { inputPath: string; outputPath: string },
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = fork(workerScript, [], { serialization: "json" });
+    let settled = false;
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.connected) child.disconnect();
+      err ? reject(err) : resolve();
+    };
+
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.once("error", (err) => finish(err));
+    child.once("message", (msg: { ok: boolean; error?: string }) => {
+      finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+`workerScript` 内では `@univerjs-pro/exchange-node` の `importFile` と `exportToFile` を呼び出し、`process.send({ ok: true })` で結果を返します。ワンショット子プロセスの場合は送信後に `process.exit(0)` で終了させてください。
+
+本番運用では次の 3 点を併用することを推奨します。
+
+- **常駐ワーカープールを再利用し起動時にウォームアップする**：リクエストごとにコールド `fork` せず、タイムアウト強制終了・クラッシュ・OOM 発生時のみワーカーを差し替えます。8 vCPU / 16 GiB の実測では、ジョブごとのコールド `fork` はプロセス起動とネイティブバインディング読み込みで約 660 ms のオーバーヘッドが加算されますが、ファイルパス IPC を用いる常駐ワーカープールのオーバーヘッドはインプロセス実行比 6 ms 未満です。レイテンシ重視の環境では、トラフィック受付前に極小サンプルで 1 回インポート／エクスポートを実行して予熱しておきます。
+- **RSS 閾値でワーカーを定期リサイクルする**：アイドル時間帯にメモリ閾値を超えた（または一定件数の大規模ジョブを完了した）ワーカーをグレースフルに再起動し、ネイティブアロケータの高水位メモリをベースラインに戻します。
+- **V8 外のネイティブメモリ余白を確保する**：`--max-old-space-size` をコンテナメモリ上限より十分低く設定し、ネイティブのファイル解析やスナップショット構築のための余白を確保します。
+
+SDK のインストール、UnitData / Snapshot API、実行可能なサンプルは [Node.js 変換ライブラリ](/server/import-export/node)を参照してください。

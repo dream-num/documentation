@@ -1,0 +1,169 @@
+---
+icon: Gauge
+title: Informe de pruebas de rendimiento de importación y exportación
+description: Entorno de pruebas, métricas y resultados de conversión de archivos en servidor con @univerjs-pro/exchange-node, además de dimensionamiento por pools, aislamiento de workers y control de tiempos de espera.
+---
+
+Este informe documenta la latencia de conversión de archivos en el servidor, el consumo de memoria por proceso y las prácticas de aislamiento en producción para `@univerjs-pro/exchange-node`. Los patrones de dimensionamiento, separación por pools y tiempo límite de proceso se aplican a todos los [productos y formatos compatibles](/server/import-export#supported-formats). La sección de benchmarks a continuación cubre actualmente **Sheets (`.xlsx`)**.
+
+## Entorno de pruebas
+
+Cada archivo de prueba se ejecutó en un proceso Node.js aislado sobre una instancia dedicada ECS de 9.ª generación de Alibaba Cloud para evitar que el Peak RSS de un caso afectara al siguiente.
+
+| Componente | Configuración |
+| --- | --- |
+| Versión de Univer Exchange SDK | `@univerjs-pro/exchange-node` `1.7.0-alpha.2` (binding nativo `1.4.0-alpha.2`) |
+| Sistema operativo y runtime | Ubuntu Linux, Node.js 24 |
+| Nodos de prueba | Alibaba Cloud ECS `ecs.c9i.large` (2 vCPU, 4 GiB), `ecs.c9i.xlarge` (4 vCPU, 8 GiB), `ecs.c9i.2xlarge` (8 vCPU, 16 GiB), Intel Xeon 6982P-C |
+
+## Métricas
+
+| Métrica | Definición |
+| --- | --- |
+| Importación | Duración media de `importBuffer` en las rondas medidas. |
+| Exportación | Duración media de `exportToBuffer` en las rondas medidas. |
+| P95 | Percentil 95 del tiempo total de ida y vuelta (`importBuffer` + `exportToBuffer`). |
+| Peak RSS | Valor máximo de `process.memoryUsage().rss` observado en el proceso aislado tras cada importación y exportación. |
+
+## Sheets (`.xlsx`)
+
+### Libros de prueba
+
+Los libros de una sola hoja usan estilos ligeros y 20 columnas por fila: 17 columnas de datos (números y texto en línea) más 3 columnas de fórmulas por fila (`SUM`, aritmética y `AVERAGE`, 15% de las celdas). También se incluye el libro multihoja con estilos complejos `realistic-complex-100k`.
+
+| Caso | Tamaño | Celdas pobladas | Fórmulas (15%) | Carga típica |
+| --- | ---: | ---: | ---: | --- |
+| `small-10k` | 66.3 KiB | 10,000 (500×20) | 1,500 | Hojas operativas frecuentes |
+| `medium-100k` | 655.1 KiB | 100,000 (5,000×20) | 15,000 | Informes financieros y ERP |
+| `realistic-complex-100k` | 1,008.8 KiB | 100,000 (2 hojas, 8 estilos, celdas combinadas, cadenas compartidas) | `SUM`/`AVERAGE`/`IF` entre hojas | Informes empresariales multihoja con estilos |
+| `large-500k` | 3.29 MiB | 500,000 (25,000×20) | 75,000 | Libros de detalle pesados |
+| `xlarge-1m` | 6.60 MiB | 1,000,000 (50,000×20) | 150,000 | Libros de detalle extragrandes |
+
+### Método
+
+- **Precalentamiento**: cada proceso aislado realiza una fase de calentamiento previa para que la inicialización única no distorsione los percentiles de latencia.
+- **Muestreo**: tanto las pruebas de concurrencia única (`concurrency = 1`) como las concurrentes (4 y 8 solicitudes simultáneas) ejecutan 5 rondas medidas por caso.
+- **Flujo de conversión por defecto**: cada ronda invoca directamente las APIs predeterminadas `importBuffer` y `exportToBuffer`, que recalculan las fórmulas con el motor Rust integrado tanto al importar como al exportar (conservando valores en caché cuando no hay fuentes externas/en línea o la iteración para referencias circulares está desactivada):
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  importBuffer,
+} from "@univerjs-pro/exchange-node";
+
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "fixture.xlsx",
+});
+
+const exported = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+### Escalado en concurrencia única (`concurrency = 1`)
+
+Cada celda muestra `Importación / Exportación / P95 / Peak RSS`, incluyendo el recálculo de fórmulas (de 1,500 a 150,000 fórmulas) en ambas fases:
+
+| Caso | `ecs.c9i.large` (2 vCPU / 4 GiB) | `ecs.c9i.xlarge` (4 vCPU / 8 GiB) | `ecs.c9i.2xlarge` (8 vCPU / 16 GiB) |
+| --- | --- | --- | --- |
+| `small-10k` (10k celdas, 1.5k fórmulas) | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MiB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MiB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MiB |
+| `medium-100k` (100k celdas, 15k fórmulas) | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MiB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MiB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MiB |
+| `realistic-complex-100k` (100k celdas, multihoja con estilos) | 426.5 ms / 495.5 ms / **982.6 ms** / 547.6 MiB | 399.6 ms / 413.7 ms / **843.1 ms** / 557.8 MiB | 386.5 ms / 384.1 ms / **798.1 ms** / 612.9 MiB |
+| `large-500k` (500k celdas, 75k fórmulas) | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MiB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MiB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MiB |
+| `xlarge-1m` (1M celdas, 150k fórmulas) | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MiB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MiB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MiB |
+
+### Rendimiento concurrente (4 y 8 solicitudes simultáneas, 5 rondas)
+
+La tabla compara la concurrencia en un único proceso (con el pool libuv predeterminado de Node.js `UV_THREADPOOL_SIZE=4` y `UV_THREADPOOL_SIZE=8`) frente a un pool de workers en procesos hijo residentes (una tarea por worker), tanto con `importBuffer`/`exportToBuffer` (API Workbook) como con `importBufferToSnapshot`/`exportSnapshotToBuffer` (API Snapshot):
+
+| Escenario | Modo de ejecución | `ecs.c9i.xlarge` (4 vCPU / 8 GiB) P95 / Rendimiento / RSS total | `ecs.c9i.2xlarge` (8 vCPU / 16 GiB) P95 / Rendimiento / RSS total |
+| --- | --- | --- | --- |
+| `small-10k` (8 concurrentes) | Proceso único (`UV_THREADPOOL_SIZE=4`) | **268.0 ms** / 30.20 ops/s / 422.3 MiB | **203.8 ms** / 40.64 ops/s / 458.5 MiB |
+| `small-10k` (8 concurrentes) | Proceso único (`UV_THREADPOOL_SIZE=8`) | **256.3 ms** / 31.03 ops/s / 516.3 MiB | **157.9 ms** / 50.90 ops/s / 586.6 MiB |
+| `small-10k` (8 concurrentes) | Pool de workers residentes (8 workers, API Workbook) | **261.1 ms** / 30.76 ops/s / 3.00 GiB | **157.2 ms** / 51.37 ops/s / 3.23 GiB |
+| `small-10k` (8 concurrentes) | Pool de workers residentes (8 workers, API Snapshot) | **255.2 ms** / 31.15 ops/s / 2.99 GiB | **143.0 ms** / 56.03 ops/s / 3.13 GiB |
+| `medium-100k` (4 concurrentes) | Proceso único (`UV_THREADPOOL_SIZE=4`) | **1,208.8 ms** / 3.36 ops/s / 811.2 MiB | **896.6 ms** / 4.61 ops/s / 843.2 MiB |
+| `medium-100k` (4 concurrentes) | Pool de workers residentes (4 workers, API Workbook) | **1,188.6 ms** / 3.43 ops/s / 2.17 GiB | **795.8 ms** / 5.09 ops/s / 2.40 GiB |
+| `medium-100k` (8 concurrentes) | Proceso único (`UV_THREADPOOL_SIZE=4`) | **2,325.1 ms** / 3.44 ops/s / 865.0 MiB | **1,543.2 ms** / 5.19 ops/s / 939.3 MiB |
+| `medium-100k` (8 concurrentes) | Proceso único (`UV_THREADPOOL_SIZE=8`) | **2,320.0 ms** / 3.46 ops/s / 1,086.9 MiB | **1,408.0 ms** / 5.76 ops/s / 1,187.2 MiB |
+| `medium-100k` (8 concurrentes) | Pool de workers residentes (8 workers, API Workbook) | **2,414.2 ms** / 3.38 ops/s / 3.96 GiB | **1,277.6 ms** / 6.24 ops/s / 4.36 GiB |
+| `medium-100k` (8 concurrentes) | Pool de workers residentes (8 workers, API Snapshot) | **2,428.5 ms** / 3.49 ops/s / 3.69 GiB | **1,238.1 ms** / 6.52 ops/s / 3.94 GiB |
+
+> La latencia y la memoria reales varían según la densidad de estilos, la complejidad de fórmulas y el tamaño de las imágenes incrustadas. Vuelve a medir con libros representativos antes de fijar cuotas de producción.
+
+### Conclusiones clave
+
+- **Latencia en concurrencia única**: en 8 vCPU / 16 GiB, `small-10k` completa el ciclo completo en 70.7 ms P95 (379.5 MiB RSS), `medium-100k` en 557.2 ms P95 (540.9 MiB RSS) y `xlarge-1m` (150,000 fórmulas recalculadas en importación y exportación) en 4.81 s P95 (1.40 GiB RSS).
+- **Aprovechamiento de 8 vCPU en concurrencia**: configurar `UV_THREADPOOL_SIZE=8` en un solo proceso aumenta el rendimiento con 8 solicitudes concurrentes un 25.2% en `small-10k` (40.64 → 50.90 ops/s) y un 11.0% en `medium-100k` (5.19 → 5.76 ops/s). Pasar a un pool de 8 procesos hijo elimina la contención de GC en el heap V8 compartido y alcanza 6.24 ops/s en `medium-100k` (1.81× frente a 4 vCPU / 8 GiB) con 4.36 GiB de RSS total.
+- **API Snapshot para pipelines de servidor puro**: cuando el servicio no necesita inspeccionar `IWorkbookData` en JavaScript, `importBufferToSnapshot` y `exportSnapshotToBuffer` alcanzan 56.03 ops/s en `small-10k` y 6.52 ops/s en `medium-100k` (escalado de 1.90× de 4 a 8 vCPU), reduciendo además ~64 MiB de RSS por worker.
+
+## Dimensionamiento y despliegue en producción
+
+El modelo de aislamiento por pools y escalado se aplica a todos los formatos que gestiona `@univerjs-pro/exchange-node`. En la práctica, **la CPU limita el rendimiento de libros pequeños y medianos** (un nodo de 4 vCPU / 8 GiB satura en 4 tareas `medium-100k` simultáneas a ~3.4 ops/s, y uno de 8 vCPU / 16 GiB con 8 workers consume ~4.36 GiB de RSS total), mientras que **la memoria limita el tamaño máximo por archivo y la concurrencia de archivos grandes** (documentos muy grandes o con muchas imágenes pueden requerir varios GiB de pico RSS por conversión).
+
+Aplica límites de concurrencia y cola en tu capa de entrada (devolviendo `429 Too Many Requests` al llenarse) y divide el tráfico en dos pools con procesos hijo dedicados (ver [Tiempo límite de proceso y aislamiento ante OOM](#process-timeout-and-oom-isolation)). Reserva ~400–560 MiB de RSS por worker activo para hojas `< 100k` celdas y utiliza la tabla como punto de partida para ajustar según tu SLA:
+
+| Pool | Especificación inicial | Concurrencia máx. / nodo (pool de workers) | Tiempo límite inicial | Estrategia de escalado | Alcance de carga |
+| --- | --- | ---: | ---: | --- | --- |
+| Pool rápido pequeño/mediano | 4 vCPU / 8 GiB u 8 vCPU / 16 GiB | `4` en 4 vCPU; `6–8` en 8 vCPU (1 tarea / worker) | `15s` | Escalar horizontalmente (añadir réplicas de cómputo) | `< 2 MiB` (p. ej., `< 100k` celdas) |
+| Pool aislado grande | 8 vCPU / 16 GiB o superior | `1–2` (1 tarea / worker) | `60s–90s` | Escalar memoria verticalmente si domina el RSS por archivo | `>= 2 MiB` (p. ej., `500k–1M+` celdas o documentos con muchas imágenes) |
+
+Para topologías multinodo y separación de nodos de importación/exportación frente a colaboración, consulta la [Guía de despliegue](/server/deployment).
+
+## Tiempo límite de proceso y aislamiento ante OOM [#process-timeout-and-oom-isolation]
+
+Usar `Promise.race` en el proceso principal de Node.js devuelve un error de tiempo límite al invocador, pero no detiene la conversión nativa en Rust que sigue ejecutándose en el hilo de trabajo. Para garantizar tiempos límite estrictos y contener los cierres por OOM en cualquier formato, ejecuta las conversiones en procesos hijo dedicados y pasa rutas de archivos temporales por IPC en lugar de `Buffer` de varios MiB.
+
+```ts
+import { fork } from "node:child_process";
+
+export function convertInChild(
+  workerScript: string,
+  payload: { inputPath: string; outputPath: string },
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = fork(workerScript, [], { serialization: "json" });
+    let settled = false;
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.connected) child.disconnect();
+      err ? reject(err) : resolve();
+    };
+
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.once("error", (err) => finish(err));
+    child.once("message", (msg: { ok: boolean; error?: string }) => {
+      finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+Dentro de `workerScript`, invoca `importFile` y `exportToFile` de `@univerjs-pro/exchange-node`, informa `{ ok: true }` mediante `process.send` y finaliza con `process.exit(0)` en workers de un solo uso.
+
+En producción:
+
+- **Reutiliza un pool de workers residentes y precaliéntalos al arrancar** en lugar de hacer `fork` en frío en cada solicitud, sustituyendo un worker solo tras tiempo límite, fallo o OOM. En 8 vCPU / 16 GiB, hacer `fork` en frío por trabajo añade ~660 ms de arranque de Node.js y carga del binding nativo, mientras que un pool residente con IPC por ruta de archivo añade menos de 6 ms respecto a la ejecución en proceso. Para cargas sensibles a la latencia, ejecuta una importación y exportación de muestra al iniciar el worker antes de enviarle tráfico real.
+- **Recicla workers por umbral de RSS** (o tras un número fijo de trabajos grandes) en ventanas de inactividad para devolver el asignador nativo a su línea base.
+- **Reserva memoria del contenedor fuera de V8**: configura `--max-old-space-size` claramente por debajo del límite del contenedor para dejar margen al análisis nativo de archivos y la construcción de snapshots.
+
+Para la instalación del SDK, las APIs UnitData/Snapshot y ejemplos ejecutables, consulta [Biblioteca de conversión Node.js](/server/import-export/node).

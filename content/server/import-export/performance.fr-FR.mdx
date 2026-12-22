@@ -1,0 +1,169 @@
+---
+icon: Gauge
+title: Rapport de tests de performance d’import/export
+description: Environnement de test, métriques et résultats de conversion de fichiers côté serveur avec @univerjs-pro/exchange-node, ainsi que le dimensionnement par pools, l’isolation des workers et la gestion des délais d’expiration.
+---
+
+Ce rapport documente la latence de conversion de fichiers côté serveur, la consommation mémoire par processus et les pratiques d’isolation en production pour `@univerjs-pro/exchange-node`. Les principes de dimensionnement, de séparation par pools et de délai d’expiration s’appliquent à l’ensemble des [produits et formats pris en charge](/server/import-export#supported-formats). Les mesures ci-dessous couvrent actuellement **Sheets (`.xlsx`)**.
+
+## Environnement de test
+
+Chaque jeu de test a été exécuté dans un processus Node.js isolé sur une instance ECS dédiée de 9e génération d’Alibaba Cloud afin que le Peak RSS d’un test ne se répercute pas sur le suivant.
+
+| Composant | Configuration |
+| --- | --- |
+| Version du SDK Univer Exchange | `@univerjs-pro/exchange-node` `1.7.0-alpha.2` (binding natif `1.4.0-alpha.2`) |
+| OS et runtime | Ubuntu Linux, Node.js 24 |
+| Nœuds de test | Alibaba Cloud ECS `ecs.c9i.large` (2 vCPU, 4 Gio), `ecs.c9i.xlarge` (4 vCPU, 8 Gio), `ecs.c9i.2xlarge` (8 vCPU, 16 Gio), Intel Xeon 6982P-C |
+
+## Métriques
+
+| Métrique | Définition |
+| --- | --- |
+| Import | Durée moyenne d’`importBuffer` sur les cycles mesurés. |
+| Export | Durée moyenne d’`exportToBuffer` sur les cycles mesurés. |
+| P95 | 95e percentile de la durée aller-retour (`importBuffer` + `exportToBuffer`). |
+| Peak RSS | Valeur maximale de `process.memoryUsage().rss` observée dans le processus isolé après chaque import et export. |
+
+## Sheets (`.xlsx`)
+
+### Classeurs de test
+
+Les classeurs mono-feuille comportent des styles légers et 20 colonnes par ligne : 17 colonnes de valeurs (nombres et texte en ligne) et 3 colonnes de formules par ligne (`SUM`, arithmétique et `AVERAGE`, soit 15 % des cellules). Le jeu multi-feuilles à styles complexes `realistic-complex-100k` est également mesuré.
+
+| Jeu de test | Taille | Cellules remplies | Formules (15 %) | Charge type |
+| --- | ---: | ---: | ---: | --- |
+| `small-10k` | 66,3 Kio | 10 000 (500×20) | 1 500 | Feuilles opérationnelles fréquentes |
+| `medium-100k` | 655,1 Kio | 100 000 (5 000×20) | 15 000 | Rapports financiers et ERP |
+| `realistic-complex-100k` | 1 008,8 Kio | 100 000 (2 feuilles, 8 styles, fusions, chaînes partagées) | `SUM`/`AVERAGE`/`IF` inter-feuilles | Rapports métier multi-feuilles stylés |
+| `large-500k` | 3,29 Mio | 500 000 (25 000×20) | 75 000 | Classeurs détaillés volumineux |
+| `xlarge-1m` | 6,60 Mio | 1 000 000 (50 000×20) | 150 000 | Très grands classeurs détaillés |
+
+### Méthode
+
+- **Préchauffage** : chaque processus isolé effectue une passe de préchauffage avant la mesure afin que l’initialisation unique ne biaise pas les percentiles.
+- **Échantillonnage** : les tests à concurrence unique (`concurrency = 1`) et concurrents (4 et 8 requêtes simultanées) exécutent 5 cycles mesurés par jeu de test.
+- **Flux de conversion par défaut** : chaque cycle appelle directement `importBuffer` et `exportToBuffer` par défaut, qui recalculent les formules avec le moteur Rust intégré lors de l’import et de l’export (en conservant les caches enregistrés lorsque les données externes/en ligne sont indisponibles ou que le calcul itératif des références circulaires est désactivé) :
+
+```ts
+import { UniverInstanceType } from "@univerjs/core";
+import {
+  ExchangeFormat,
+  exportToBuffer,
+  importBuffer,
+} from "@univerjs-pro/exchange-node";
+
+const workbook = await importBuffer(xlsxBuffer, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+  fileName: "fixture.xlsx",
+});
+
+const exported = await exportToBuffer(workbook, {
+  type: UniverInstanceType.UNIVER_SHEET,
+  format: ExchangeFormat.XLSX,
+});
+```
+
+### Montée en charge à concurrence unique (`concurrency = 1`)
+
+Chaque cellule indique `Import / Export / P95 / Peak RSS`, incluant le recalcul des formules (de 1 500 à 150 000 formules) à l’import et à l’export :
+
+| Jeu de test | `ecs.c9i.large` (2 vCPU / 4 Gio) | `ecs.c9i.xlarge` (4 vCPU / 8 Gio) | `ecs.c9i.2xlarge` (8 vCPU / 16 Gio) |
+| --- | --- | --- | --- |
+| `small-10k` (10k cellules, 1,5k formules) | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 Mio | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 Mio | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 Mio |
+| `medium-100k` (100k cellules, 15k formules) | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 Mio | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 Mio | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 Mio |
+| `realistic-complex-100k` (100k cellules, multi-feuilles stylé) | 426.5 ms / 495.5 ms / **982.6 ms** / 547.6 Mio | 399.6 ms / 413.7 ms / **843.1 ms** / 557.8 Mio | 386.5 ms / 384.1 ms / **798.1 ms** / 612.9 Mio |
+| `large-500k` (500k cellules, 75k formules) | 1 400.3 ms / 1 674.7 ms / **3 137.9 ms** / 913.1 Mio | 1 262.9 ms / 1 496.4 ms / **2 815.7 ms** / 944.2 Mio | 1 035.1 ms / 1 253.5 ms / **2 310.1 ms** / 968.9 Mio |
+| `xlarge-1m` (1M cellules, 150k formules) | 2 827.1 ms / 3 429.9 ms / **6 368.4 ms** / 1 344.4 Mio | 2 568.4 ms / 3 051.0 ms / **5 651.0 ms** / 1 323.4 Mio | 2 088.4 ms / 2 611.4 ms / **4 811.4 ms** / 1 434.9 Mio |
+
+### Débit concurrent (4 et 8 requêtes simultanées, 5 cycles)
+
+Le tableau compare la concurrence mono-processus (pool libuv par défaut `UV_THREADPOOL_SIZE=4` et `UV_THREADPOOL_SIZE=8`) à un pool de workers en processus enfants persistants (1 tâche par worker) avec `importBuffer`/`exportToBuffer` (API Workbook) et `importBufferToSnapshot`/`exportSnapshotToBuffer` (API Snapshot) :
+
+| Scénario | Mode d’exécution | `ecs.c9i.xlarge` (4 vCPU / 8 Gio) P95 / Débit / RSS total | `ecs.c9i.2xlarge` (8 vCPU / 16 Gio) P95 / Débit / RSS total |
+| --- | --- | --- | --- |
+| `small-10k` (8 simultanés) | Mono-processus (`UV_THREADPOOL_SIZE=4`) | **268.0 ms** / 30.20 ops/s / 422.3 Mio | **203.8 ms** / 40.64 ops/s / 458.5 Mio |
+| `small-10k` (8 simultanés) | Mono-processus (`UV_THREADPOOL_SIZE=8`) | **256.3 ms** / 31.03 ops/s / 516.3 Mio | **157.9 ms** / 50.90 ops/s / 586.6 Mio |
+| `small-10k` (8 simultanés) | Pool de workers persistants (8 workers, API Workbook) | **261.1 ms** / 30.76 ops/s / 3.00 Gio | **157.2 ms** / 51.37 ops/s / 3.23 Gio |
+| `small-10k` (8 simultanés) | Pool de workers persistants (8 workers, API Snapshot) | **255.2 ms** / 31.15 ops/s / 2.99 Gio | **143.0 ms** / 56.03 ops/s / 3.13 Gio |
+| `medium-100k` (4 simultanés) | Mono-processus (`UV_THREADPOOL_SIZE=4`) | **1 208.8 ms** / 3.36 ops/s / 811.2 Mio | **896.6 ms** / 4.61 ops/s / 843.2 Mio |
+| `medium-100k` (4 simultanés) | Pool de workers persistants (4 workers, API Workbook) | **1 188.6 ms** / 3.43 ops/s / 2.17 Gio | **795.8 ms** / 5.09 ops/s / 2.40 Gio |
+| `medium-100k` (8 simultanés) | Mono-processus (`UV_THREADPOOL_SIZE=4`) | **2 325.1 ms** / 3.44 ops/s / 865.0 Mio | **1 543.2 ms** / 5.19 ops/s / 939.3 Mio |
+| `medium-100k` (8 simultanés) | Mono-processus (`UV_THREADPOOL_SIZE=8`) | **2 320.0 ms** / 3.46 ops/s / 1 086.9 Mio | **1 408.0 ms** / 5.76 ops/s / 1 187.2 Mio |
+| `medium-100k` (8 simultanés) | Pool de workers persistants (8 workers, API Workbook) | **2 414.2 ms** / 3.38 ops/s / 3.96 Gio | **1 277.6 ms** / 6.24 ops/s / 4.36 Gio |
+| `medium-100k` (8 simultanés) | Pool de workers persistants (8 workers, API Snapshot) | **2 428.5 ms** / 3.49 ops/s / 3.69 Gio | **1 238.1 ms** / 6.52 ops/s / 3.94 Gio |
+
+> La latence et la mémoire réelles varient selon la densité des styles, la complexité des formules et la taille des images intégrées. Remesurez avec des classeurs représentatifs avant de figer vos quotas.
+
+### Points clés
+
+- **Latence en concurrence unique** : sur 8 vCPU / 16 Gio, `small-10k` s’exécute en 70,7 ms P95 (379,5 Mio RSS), `medium-100k` en 557,2 ms P95 (540,9 Mio RSS) et `xlarge-1m` (150 000 formules recalculées à l’import et à l’export) en 4,81 s P95 (1,40 Gio RSS).
+- **Exploitation des 8 vCPU en concurrence** : définir `UV_THREADPOOL_SIZE=8` en mono-processus augmente le débit à 8 requêtes simultanées de 25,2 % sur `small-10k` (40,64 → 50,90 ops/s) et de 11,0 % sur `medium-100k` (5,19 → 5,76 ops/s). Un pool de 8 processus enfants supprime la contention GC sur le tas V8 partagé et atteint 6,24 ops/s sur `medium-100k` (1,81× par rapport à 4 vCPU / 8 Gio) pour 4,36 Gio de RSS total.
+- **API Snapshot pour les pipelines purement serveur** : si le service n’a pas besoin de manipuler `IWorkbookData` en JavaScript, `importBufferToSnapshot` et `exportSnapshotToBuffer` atteignent 56,03 ops/s sur `small-10k` et 6,52 ops/s sur `medium-100k` (facteur 1,90× de 4 à 8 vCPU) tout en économisant ~64 Mio de RSS par worker.
+
+## Dimensionnement et déploiement en production
+
+Ce modèle d’isolation par pools s’applique à tous les formats pris en charge par `@univerjs-pro/exchange-node`. En pratique, **le CPU borne le débit des classeurs petits et moyens** (un nœud 4 vCPU / 8 Gio sature à 4 tâches `medium-100k` simultanées autour de 3,4 ops/s, et un nœud 8 vCPU / 16 Gio avec 8 workers consomme ~4,36 Gio de RSS total), tandis que **la mémoire borne la taille maximale d’un fichier unique et la concurrence des gros fichiers** (les documents très volumineux ou riches en médias peuvent mobiliser plusieurs Gio de RSS par conversion).
+
+Limitez la concurrence et la file d’attente en entrée (renvoyez `429 Too Many Requests` à saturation) et séparez le trafic en deux pools de processus enfants dédiés (voir [Délai d’expiration de processus et isolation OOM](#process-timeout-and-oom-isolation)). Prévoyez ~400–560 Mio de RSS par worker actif pour les classeurs `< 100k` cellules et ajustez les valeurs ci-dessous selon votre SLA :
+
+| Pool | Spécification de départ | Concurrence max / nœud (pool de workers) | Délai initial | Stratégie de montée en charge | Périmètre |
+| --- | --- | ---: | ---: | --- | --- |
+| Pool rapide petit/moyen | 4 vCPU / 8 Gio ou 8 vCPU / 16 Gio | `4` sur 4 vCPU ; `6–8` sur 8 vCPU (1 tâche / worker) | `15s` | Montée horizontale (réplicas orientés calcul) | `< 2 Mio` (ex. `< 100k` cellules) |
+| Pool isolé volumineux | 8 vCPU / 16 Gio ou plus | `1–2` (1 tâche / worker) | `60s–90s` | Montée verticale mémoire si le RSS unitaire domine | `>= 2 Mio` (ex. `500k–1M+` cellules ou documents riches en médias) |
+
+Pour les topologies multi-nœuds et la séparation des nœuds d’import/export et de collaboration, consultez le [Guide de déploiement](/server/deployment).
+
+## Délai d’expiration de processus et isolation OOM [#process-timeout-and-oom-isolation]
+
+Dans le processus principal Node.js, `Promise.race` renvoie une erreur de délai dépassé à l’appelant mais n’interrompt pas la conversion native Rust en cours sur le thread worker. Pour garantir un délai strict et confiner les arrêts OOM quel que soit le format, exécutez les conversions dans des processus enfants dédiés et transmettez des chemins de fichiers temporaires via IPC plutôt que des `Buffer` de plusieurs Mio.
+
+```ts
+import { fork } from "node:child_process";
+
+export function convertInChild(
+  workerScript: string,
+  payload: { inputPath: string; outputPath: string },
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = fork(workerScript, [], { serialization: "json" });
+    let settled = false;
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.connected) child.disconnect();
+      err ? reject(err) : resolve();
+    };
+
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.once("error", (err) => finish(err));
+    child.once("message", (msg: { ok: boolean; error?: string }) => {
+      finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    });
+
+    child.send(payload);
+  });
+}
+```
+
+Dans `workerScript`, appelez `importFile` et `exportToFile` depuis `@univerjs-pro/exchange-node`, renvoyez `{ ok: true }` via `process.send` et terminez par `process.exit(0)` pour un worker à usage unique.
+
+En production :
+
+- **Réutilisez un pool de workers persistants et préchauffez-les au démarrage** plutôt que d’effectuer un `fork` à froid à chaque requête, en ne remplaçant un worker qu’après délai dépassé, plantage ou OOM. Sur 8 vCPU / 16 Gio, un `fork` à froid par tâche ajoute ~660 ms de démarrage Node.js et de chargement du binding natif, contre moins de 6 ms de surcoût pour un pool persistant avec IPC par chemin de fichier. Pour les charges sensibles à la latence, exécutez un mini import/export d’amorçage avant d’acheminer le trafic réel.
+- **Recyclez les workers sur un seuil RSS** (ou après un nombre fixe de gros traitements) pendant les périodes creuses afin de ramener l’allocateur natif à sa ligne de base.
+- **Réservez de la mémoire conteneur hors V8** : réglez `--max-old-space-size` nettement sous la limite du conteneur pour laisser de la marge au parsing natif et à la construction des snapshots.
+
+Pour l’installation du SDK, les API UnitData/Snapshot et des exemples complets, consultez [Bibliothèque de conversion Node.js](/server/import-export/node).
