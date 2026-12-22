@@ -64,3 +64,9 @@ We welcome contributions to the documentation. Please ensure your changes follow
 Office SDK pages in `content/docs` are maintained in all eight site languages. Keep translated feature catalogs aligned with the English source, including category order, support states, open-source flags, links, and chart previews. Preserve SDK/API identifiers and existing fragment links when translating.
 
 For more information about contributing to Web SDK, see the [main repository](https://github.com/dream-num/univer).
+
+## Deployment (Maintainers Only)
+
+> **Internal maintainers only**: External contributors do not need to run deployment workflows.
+
+Maintainers can deploy or roll back the site via the [Deploy Documentation](.github/workflows/deploy-use-ecs.yml) GitHub Actions workflow (`staging` / `international`, with optional `image-tag` to redeploy an existing image). Internal build and infrastructure details are maintained in the organization's private infrastructure repository.
