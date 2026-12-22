@@ -41,7 +41,7 @@ description: "@univerjs-pro/exchange-node 服务端文件转换的测试环境�
 ### 测试方法
 
 - **预热**：每个独立进程在采样前先完成预热，避免一次性初始化拉高延迟分位数。
-- **采样**：单并发场景（`concurrency = 1`）每个样章执行 5 轮测量；多并发场景（`concurrency = 4` 与 `concurrency = 8`）每个样章执行 3 轮测量，每轮并行发起 `concurrency` 组 `importBuffer` → `exportToBuffer` 往返。
+- **采样**：单并发与多并发（4 并发、8 并发）场景均按每个样章执行 5 轮测量。
 - **默认转换链路**：每轮均直接调用默认 `importBuffer` 与 `exportToBuffer` 接口，导入与导出阶段自动通过内置 Rust 公式引擎重算公式（外部/在线数据源不可用或未开启循环引用迭代计算时沿用已有缓存值）：
 
 ```ts
@@ -66,42 +66,50 @@ const exported = await exportToBuffer(workbook, {
 
 ### 单并发不同规模工作簿（`concurrency = 1`）
 
-单元格依次展示 `导入耗时 / 导出耗时 / P95 / 峰值 RSS`（含导入与导出两阶段全量重算 1,500 至 150,000 个公式）：
+单元格依次展示 `导入耗时 / 导出耗时 / P95 / 峰值 RSS`（含导入与导出两阶段公式重算，1,500 至 150,000 个公式）：
 
-| 样章 | `ecs.c9i.large`（2c4g） | `ecs.c9i.xlarge`（4c8g） | `ecs.c9i.2xlarge`（8c16g） |
+| 样章 | `ecs.c9i.large`（2 vCPU / 4 GiB） | `ecs.c9i.xlarge`（4 vCPU / 8 GiB） | `ecs.c9i.2xlarge`（8 vCPU / 16 GiB） |
 | --- | --- | --- | --- |
-| `small-10k`（1 万格 / 1,500 公式） | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MB |
-| `medium-100k`（10 万格 / 1.5 万公式） | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MB |
-| `large-500k`（50 万格 / 7.5 万公式） | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MB |
-| `xlarge-1m`（100 万格 / 15 万公式） | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MB |
+| `small-10k`（1 万格 / 1,500 公式） | 34.3 ms / 42.9 ms / **81.6 ms** / 355.8 MiB | 34.8 ms / 40.7 ms / **78.9 ms** / 374.0 MiB | 31.8 ms / 36.8 ms / **70.7 ms** / 379.5 MiB |
+| `medium-100k`（10 万格 / 1.5 万公式） | 311.2 ms / 339.9 ms / **661.1 ms** / 560.5 MiB | 312.3 ms / 302.2 ms / **628.6 ms** / 554.1 MiB | 286.3 ms / 262.2 ms / **557.2 ms** / 540.9 MiB |
+| `large-500k`（50 万格 / 7.5 万公式） | 1,400.3 ms / 1,674.7 ms / **3,137.9 ms** / 913.1 MiB | 1,262.9 ms / 1,496.4 ms / **2,815.7 ms** / 944.2 MiB | 1,035.1 ms / 1,253.5 ms / **2,310.1 ms** / 968.9 MiB |
+| `xlarge-1m`（100 万格 / 15 万公式） | 2,827.1 ms / 3,429.9 ms / **6,368.4 ms** / 1,344.4 MiB | 2,568.4 ms / 3,051.0 ms / **5,651.0 ms** / 1,323.4 MiB | 2,088.4 ms / 2,611.4 ms / **4,811.4 ms** / 1,434.9 MiB |
 
-### 多并发吞吐表现（`concurrency = 4` 与 `concurrency = 8`，单 Node.js 进程）
+### 多并发吞吐表现（4 并发与 8 并发，5 轮采样）
 
-下表记录在**单个 Node.js 进程内**并行发起多组转换的实测结果（默认 `UV_THREADPOOL_SIZE=4`、共享单个 V8 堆）：
+下表对比单进程并发（Node.js 默认 libuv 线程池 `UV_THREADPOOL_SIZE=4` 与调大至 `UV_THREADPOOL_SIZE=8`）和常驻子进程 Worker 池（每子进程处理 1 任务），并包含 `importBuffer`/`exportToBuffer`（Workbook API）与 `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）两种接口：
 
-| 场景 | `ecs.c9i.large`（2c4g） | `ecs.c9i.xlarge`（4c8g） | `ecs.c9i.2xlarge`（8c16g） |
+| 场景 | 运行模式 | `ecs.c9i.xlarge`（4 vCPU / 8 GiB）P95 / 吞吐 / 总 RSS | `ecs.c9i.2xlarge`（8 vCPU / 16 GiB）P95 / 吞吐 / 总 RSS |
 | --- | --- | --- | --- |
-| `small-10k`（4 并发） | P95 **261.1 ms** / 峰值 RSS 406.0 MB | P95 **141.7 ms** / 峰值 RSS 389.5 MB | P95 **103.4 ms** / 峰值 RSS 445.8 MB |
-| `small-10k`（8 并发） | P95 **538.5 ms** / 峰值 RSS 420.8 MB | P95 **277.7 ms** / 峰值 RSS 425.8 MB | P95 **212.0 ms** / 峰值 RSS 444.3 MB |
-| `medium-100k`（4 并发） | P95 **2,189.9 ms** / 峰值 RSS 665.6 MB | P95 **1,155.6 ms** / 峰值 RSS 758.6 MB | P95 **1,455.5 ms** / 峰值 RSS 839.1 MB |
-| `medium-100k`（8 并发） | P95 **4,515.2 ms** / 峰值 RSS 787.6 MB | P95 **2,450.4 ms** / 峰值 RSS 834.3 MB | P95 **2,402.0 ms** / 峰值 RSS 887.9 MB |
+| `small-10k`（8 并发） | 单进程（`UV_THREADPOOL_SIZE=4`） | **268.0 ms** / 30.20 ops/s / 422.3 MiB | **203.8 ms** / 40.64 ops/s / 458.5 MiB |
+| `small-10k`（8 并发） | 单进程（`UV_THREADPOOL_SIZE=8`） | **256.3 ms** / 31.03 ops/s / 516.3 MiB | **157.9 ms** / 50.90 ops/s / 586.6 MiB |
+| `small-10k`（8 并发） | 常驻 Worker 池（8 子进程，Workbook API） | **261.1 ms** / 30.76 ops/s / 3.00 GiB | **157.2 ms** / 51.37 ops/s / 3.23 GiB |
+| `small-10k`（8 并发） | 常驻 Worker 池（8 子进程，Snapshot API） | **255.2 ms** / 31.15 ops/s / 2.99 GiB | **143.0 ms** / 56.03 ops/s / 3.13 GiB |
+| `medium-100k`（4 并发） | 单进程（`UV_THREADPOOL_SIZE=4`） | **1,208.8 ms** / 3.36 ops/s / 811.2 MiB | **896.6 ms** / 4.61 ops/s / 843.2 MiB |
+| `medium-100k`（4 并发） | 常驻 Worker 池（4 子进程，Workbook API） | **1,188.6 ms** / 3.43 ops/s / 2.17 GiB | **795.8 ms** / 5.09 ops/s / 2.40 GiB |
+| `medium-100k`（8 并发） | 单进程（`UV_THREADPOOL_SIZE=4`） | **2,325.1 ms** / 3.44 ops/s / 865.0 MiB | **1,543.2 ms** / 5.19 ops/s / 939.3 MiB |
+| `medium-100k`（8 并发） | 单进程（`UV_THREADPOOL_SIZE=8`） | **2,320.0 ms** / 3.46 ops/s / 1,086.9 MiB | **1,408.0 ms** / 5.76 ops/s / 1,187.2 MiB |
+| `medium-100k`（8 并发） | 常驻 Worker 池（8 子进程，Workbook API） | **2,414.2 ms** / 3.38 ops/s / 3.96 GiB | **1,277.6 ms** / 6.24 ops/s / 4.36 GiB |
+| `medium-100k`（8 并发） | 常驻 Worker 池（8 子进程，Snapshot API） | **2,428.5 ms** / 3.49 ops/s / 3.69 GiB | **1,238.1 ms** / 6.52 ops/s / 3.94 GiB |
 
-> 在单 Node.js 进程内并发处理 10 万格以上工作簿时，超过 `4c8g` 后会受默认 `UV_THREADPOOL_SIZE=4` 与 V8 主线程序列化/GC 竞争限制而趋于平缓。实际耗时与内存占用还会随样式密度、公式复杂度及嵌入图片体积变化；确定生产配额前，请使用真实业务工作簿在目标环境复测。
+> 实际耗时与内存占用会随样式密度、公式复杂度及嵌入图片体积变化。确定生产配额前，请使用真实业务工作簿在目标环境复测。
 
 ### 核心结论
 
-- **常规报表毫秒级响应**：1 万格工作簿（含导入导出双阶段重算 1,500 个公式）完整往返 P95 仅 71–82 ms；10 万格财务与 ERP 报表（含 1.5 万公式）在 `8c16g` 上完整往返约 557 ms。
-- **百万格大表内置原生公式重算，无需外挂无头办公套件**：依托 Rust 原生绑定与内置公式引擎，100 万单元格 `.xlsx` 在导入导出双阶段全量重算 15 万个公式，在 `8c16g` 上仅需 4.81 s，进程峰值 RSS 仅 1.43 GiB。
-- **高并发大表应靠多子进程/多副本扩展，而非堆在单个 V8 进程内**：`small-10k` 在 8 并发下从 `2c4g` 升至 `8c16g` 可提速 2.5×（538.5 ms → 212.0 ms）；而 `medium-100k` 在单进程内从 `2c4g` 到 `4c8g` 提速近 2× 后即触及单进程线程池与 GC 瓶颈，在 `8c16g` 节点上建议配合下文的多子进程 Worker 池或水平副本打满 8 核。
+- **单并发延迟与内存**：在 8 vCPU / 16 GiB 上，`small-10k` 完整往返 P95 为 70.7 ms（379.5 MiB RSS），`medium-100k` 为 557.2 ms（540.9 MiB RSS），`xlarge-1m`（导入与导出双阶段重算 15 万个公式）为 4.81 s（1.40 GiB RSS）。
+- **释放 8 核并发能力**：在 8 vCPU / 16 GiB 单进程中设置 `UV_THREADPOOL_SIZE=8`，可将 8 并发吞吐提升 25.2%（`small-10k`：40.64 → 50.90 ops/s）和 11.0%（`medium-100k`：5.19 → 5.76 ops/s）；改用 8 个常驻子进程 Worker 池消除单 V8 堆 GC 争抢后，`medium-100k` 吞吐达 6.24 ops/s（为 4 vCPU / 8 GiB 的 1.81×），整机总 RSS 为 4.36 GiB。
+- **纯服务端流水线优先用 Snapshot API**：若服务端无需在 JavaScript 中展开 `IWorkbookData`，使用 `importBufferToSnapshot` 与 `exportSnapshotToBuffer` 可将 8 并发吞吐提升至 `small-10k` 56.03 ops/s、`medium-100k` 6.52 ops/s（4 核到 8 核扩展 1.90×），且单个 Worker 内存减少约 64 MiB。
 
 ## 生产配置与分池部署
 
-以下分池隔离与扩缩容策略适用于 `@univerjs-pro/exchange-node` 处理的各类文件格式。请在网关或任务队列层限制单节点并发上限与排队长度（满载时快速返回 `429 Too Many Requests`），并按文件规模拆分两个独立工作池、配合独立子进程 Worker 执行（参见[进程超时控制与防 OOM 隔离](#进程超时控制与防-oom-隔离)）。处理 `< 100k` 单元格表格时，建议按每个活跃子进程预留约 400–560 MB 内存；下表为起步参考值，请结合自身 SLA 与真实样本调优：
+以下分池隔离与扩缩容策略适用于 `@univerjs-pro/exchange-node` 处理的各类文件格式。实际部署中，**CPU 决定中小文档的并发吞吐**（4 vCPU / 8 GiB 在 4 并发 `medium-100k` 时即达 ~3.4 ops/s 上限；8 vCPU / 16 GiB 开满 8 个子进程 Worker 池时整机总 RSS 为 ~4.36 GiB），而**内存决定单个超大文件的处理上限与并发余量**（超大表格或重图文文件单次转换峰值可能占用数 GiB）。
+
+请在网关或任务队列层限制单节点并发上限与排队长度（满载时快速返回 `429 Too Many Requests`），并按文件规模拆分两个独立工作池、配合独立子进程 Worker 执行（参见[进程超时控制与防 OOM 隔离](#进程超时控制与防-oom-隔离)）。处理 `< 100k` 单元格表格时，按每个活跃子进程预留约 400–560 MiB 内存；下表为起步参考值，请结合自身 SLA 与真实样本调优：
 
 | 业务分池 | 起步节点规格 | 起步并发上限 / 节点（子进程池） | 起步超时 | 扩展方式 | 适用文档范围 |
 | --- | --- | ---: | ---: | --- | --- |
-| 中小文档快速池 | `4c8g` 或 `8c16g` | `4c8g` 建议 `4`；`8c16g` 建议 `6–8`（每子进程 1 任务） | `15s` | 水平扩展（增加节点副本） | `< 2 MB`（如 `< 100k` 表格单元格） |
-| 大表 / 大文档隔离池 | `8c16g` 及以上 | `1–2`（每子进程 1 任务） | `60s–90s` | 单文件 RSS 接近上限时垂直扩展 | `>= 2 MB`（如 `500k–1M+` 单元格或重图文文档） |
+| 中小文档快速池 | 4 vCPU / 8 GiB 或 8 vCPU / 16 GiB | 4 vCPU 建议 `4`；8 vCPU 建议 `6–8`（每子进程 1 任务） | `15s` | 水平扩展（增加计算型节点副本） | `< 2 MiB`（如 `< 100k` 表格单元格） |
+| 大表 / 大文档隔离池 | 8 vCPU / 16 GiB 及以上 | `1–2`（每子进程 1 任务） | `60s–90s` | 单文件 RSS 接近上限时垂直扩展内存 | `>= 2 MiB`（如 `500k–1M+` 单元格或重图文文档） |
 
 关于单机合并部署或将导入导出节点与协同服务拆分的拓扑方案，参见[部署指引](/server/deployment)。
 
@@ -125,6 +133,7 @@ export function convertInChild(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (child.connected) child.disconnect();
       err ? reject(err) : resolve();
     };
 
@@ -134,6 +143,7 @@ export function convertInChild(
       finish(new Error(`Conversion timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
+    child.once("error", (err) => finish(err));
     child.once("message", (msg: { ok: boolean; error?: string }) => {
       finish(msg.ok ? undefined : new Error(msg.error ?? "Conversion failed"));
     });
@@ -146,7 +156,7 @@ export function convertInChild(
 }
 ```
 
-在 `workerScript` 中调用 `@univerjs-pro/exchange-node` 的 `importFile` 与 `exportToFile` 完成转换，再通过 `process.send({ ok: true })` 返回结果。
+在 `workerScript` 中调用 `@univerjs-pro/exchange-node` 的 `importFile` 与 `exportToFile` 完成转换，通过 `process.send({ ok: true })` 返回结果；若为一次性子进程，发送后主动调用 `process.exit(0)` 退出。
 
 生产环境建议同时落三条运维策略：
 
