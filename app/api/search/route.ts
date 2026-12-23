@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   const scope = parseSearchScope(url.searchParams.get('scope'))
   const locale = normalizeLocale(url.searchParams.get('locale') ?? undefined)
   const requestedSources: SearchResultSource[] =
-    scope === 'all' ? ['overview', 'guides', 'server', 'ai', 'reference', 'blog'] : [scope]
+    scope === 'all' ? ['overview', 'guides', 'server', 'ai', 'reference', 'errors', 'blog'] : [scope]
   try {
     return Response.json(await searchDocumentation(query, locale, requestedSources))
   } catch (error) {

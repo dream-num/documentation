@@ -8,8 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Link, usePathname, useRouter } from '@/i18n/navigation'
 import { clsx } from '@/lib/clsx'
+import { getErrorCode } from '@/lib/errors/search'
+import { getErrorMessages } from '@/messages/errors'
 
-const searchScopes: SearchScope[] = ['all', 'overview', 'guides', 'server', 'ai', 'reference', 'blog']
+const searchScopes: SearchScope[] = ['all', 'overview', 'guides', 'server', 'ai', 'reference', 'errors', 'blog']
 
 function getResultDotClass(result: IScopedSearchResult) {
   if (/\/guides\/sheets(?:\/|$)/.test(result.url)) return 'bg-[#35BD4B]'
@@ -48,6 +50,10 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
   const isLoading = Boolean(trimmedQuery) && (response.key !== requestKey || response.status === 'loading')
   const hasError = response.key === requestKey && response.status === 'error'
   const activeResult = results[activeIndex]
+
+  function scopeLabel(source: SearchScope) {
+    return source === 'errors' ? getErrorMessages(lang).title : t(`search.scope.${source}`)
+  }
 
   function changeOpen(value: boolean) {
     setOpen(value)
@@ -96,7 +102,12 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
     const timeout = window.setTimeout(async () => {
       setResponse({ key: requestKey, status: 'loading', results: [] })
       try {
-        const params = new URLSearchParams({ query: trimmedQuery, scope, locale: lang })
+        const code = getErrorCode(trimmedQuery)
+        const params = new URLSearchParams({
+          query: code ? `U${code}` : trimmedQuery,
+          scope: code && scope === 'all' ? 'errors' : scope,
+          locale: lang,
+        })
         const result = await fetch(`/api/search?${params}`, { signal: controller.signal })
         if (!result.ok) throw new Error(`Search returned ${result.status}`)
         const data: IScopedSearchResult[] = await result.json()
@@ -228,7 +239,7 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
                 inputRef.current?.focus()
               }}
             >
-              {t(`search.scope.${item}`)}
+              {scopeLabel(item)}
             </button>
           ))}
         </div>
@@ -247,6 +258,13 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
                     : t('search.no-result')
                   : t('search.type-to-search')}
           </div>
+          {scope === 'errors' && !trimmedQuery && (
+            <div className="-mt-8 mb-6 text-center text-sm">
+              <Link href="/errors" className="underline underline-offset-4" onClick={() => setOpen(false)}>
+                {getErrorMessages(lang).title}
+              </Link>
+            </div>
+          )}
           {hasError && (
             <div className="-mt-8 mb-6 text-center">
               <Button size="sm" variant="outline" onClick={() => setRetry((value) => value + 1)}>
@@ -280,14 +298,14 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
                         aria-hidden="true"
                         className={clsx('size-1.5 shrink-0 rounded-full', getResultDotClass(result))}
                       />
-                      <span className="shrink-0 font-medium">{t(`search.scope.${result.source}`)}</span>
-                      {result.breadcrumbs.slice(0, -1).filter((part) => part !== t(`search.scope.${result.source}`))
-                        .length > 0 ? (
+                      <span className="shrink-0 font-medium">{scopeLabel(result.source)}</span>
+                      {result.breadcrumbs.slice(0, -1).filter((part) => part !== scopeLabel(result.source)).length >
+                      0 ? (
                         <span className="truncate opacity-80">
                           /{' '}
                           {result.breadcrumbs
                             .slice(0, -1)
-                            .filter((part) => part !== t(`search.scope.${result.source}`))
+                            .filter((part) => part !== scopeLabel(result.source))
                             .join(' / ')}
                         </span>
                       ) : null}

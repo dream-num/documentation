@@ -1,7 +1,7 @@
 import type { StructuredData } from 'fumadocs-core/mdx-plugins/remark-structure'
 import type { SortedResult } from 'fumadocs-core/search'
 
-export type SearchScope = 'all' | 'overview' | 'guides' | 'server' | 'ai' | 'reference' | 'blog'
+export type SearchScope = 'all' | 'overview' | 'guides' | 'server' | 'ai' | 'reference' | 'blog' | 'errors'
 export type SearchResultSource = Exclude<SearchScope, 'all'>
 
 export interface IScopedSearchResult {
@@ -20,6 +20,7 @@ export function parseSearchScope(value: string | null): SearchScope {
     value === 'server' ||
     value === 'ai' ||
     value === 'reference' ||
+    value === 'errors' ||
     value === 'blog'
   )
     return value

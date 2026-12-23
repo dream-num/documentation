@@ -3,6 +3,8 @@ import { structure } from 'fumadocs-core/mdx-plugins/remark-structure'
 import { createFromSource } from 'fumadocs-core/search/server'
 import type { Locale } from '@/i18n/routing'
 import type { SearchResultSource } from '@/lib/guides/search'
+import { getErrorPages } from '@/lib/errors/pages'
+import { filterErrorPages } from '@/lib/errors/search'
 import { indexReferenceMembers, normalizeScopedSearchResults, rankSearchResults } from '@/lib/guides/search'
 import { ai, blog, guides, overview, reference, server } from '@/lib/source'
 
@@ -10,7 +12,7 @@ const sources = { overview, guides, server, ai, reference, blog }
 const handlers = new Map<string, ReturnType<typeof createFromSource>>()
 const referenceStructures = new Map<string, Promise<StructuredData>>()
 
-function getSearchHandler(source: SearchResultSource, locale: Locale) {
+function getSearchHandler(source: Exclude<SearchResultSource, 'errors'>, locale: Locale) {
   const key = `${source}:${locale}`
   const existing = handlers.get(key)
   if (existing) return existing
@@ -55,6 +57,16 @@ function getSearchHandler(source: SearchResultSource, locale: Locale) {
 export async function searchDocumentation(query: string, locale: Locale, requestedSources: SearchResultSource[]) {
   const groups = await Promise.all(
     requestedSources.map(async (source) => {
+      if (source === 'errors') {
+        return filterErrorPages(getErrorPages(locale), query).map(({ code, title, description }) => ({
+          id: `errors:${code}`,
+          title: `U${code} · ${title}`,
+          url: `/errors/${code}`,
+          content: description,
+          breadcrumbs: [],
+          source,
+        }))
+      }
       const term = source === 'reference' ? (query.replace(/\(\)$/, '').split('.').at(-1) ?? query) : query
       const results = await getSearchHandler(source, locale).search(term, { locale, limit: 60 })
       return normalizeScopedSearchResults(results, source, query)
