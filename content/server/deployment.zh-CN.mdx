@@ -1,46 +1,56 @@
 ---
 icon: Boxes
 title: 部署指引
-description: 按规模为 Server SDK 应用选择部署形态：单机、拆分导入导出、多协同节点。
+description: 按规模为 Server SDK 应用选择部署形态：单机、独立导入导出节点、多节点。
 ---
 
-Server SDK 应用可按能力组合与并发规模采用不同部署形态。部署只决定同一套模块组装运行在多少个节点上。
+Server SDK 应用可按能力组合与并发规模采用不同部署形态，从单进程合布逐步演进到独立导入导出与多节点扩展。
 
-| 形态                          | 协同     | 导入导出 | 推荐规模                         |
-| ----------------------------- | -------- | -------- | -------------------------------- |
-| [单机](#单机)                 | 一个节点 | 同一节点 | 本地应用、开发测试、少量内部用户 |
-| [拆分导入导出](#拆分导入导出) | 一个节点 | 独立节点 | 多人线上服务，单节点容量以内     |
-| [多节点](#多协同节点)         | 多个节点 | 独立节点 | 超出单节点容量，或需要故障切换   |
+| 形态                                   | 协同     | 导入导出                    | 推荐规模                           |
+| -------------------------------------- | -------- | --------------------------- | ---------------------------------- |
+| [单机](#单机)                          | 一个节点 | 同一节点                    | 本地应用、开发测试、少量内部用户   |
+| [独立导入导出节点](#separate-exchange) | 一个节点 | 独立节点                    | 多人线上服务，单协同节点容量以内   |
+| [多节点](#multi-node)                  | 多个节点 | 受理节点 + 独立 Worker 扩展 | 超出单节点容量，或需要故障切换     |
 
-估算单节点容量时，可参考[协同性能测试报告](/server/collaboration/performance)，按文档大小、同时编辑人数和提交频率对照测试结果。
+估算单节点容量时，协同编辑负载可参考[协同性能测试报告](/server/collaboration/performance)，文件转换延迟与内存基线可参考[导入导出性能测试报告](/server/import-export/performance)。
 
 ## 单机
 
 所有组件运行在一个 Node.js 进程中，浏览器直接连接该进程。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"浏览器\"]) --> App[\"协同 + 导入导出\"]\n    App --> DB[(\"数据库\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"浏览器\"]) --> App[\"协同 + 导入导出\"]\n    App --> DB[(\"数据库\")]\n    App --> Storage[(\"文件存储\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
 - Database Adapter 实现 `IDatabaseAdapter` 契约，见 [Database Adapter](/server/collaboration/database-adapters)。
-- 导入导出由 Exchange Service 和 File Service 提供，见 [Office 导入导出](/server/collaboration/extensions/exchange)。
+- 导入导出由 Exchange Service 和 File Service 提供，见 [Office 导入导出](/server/collaboration/extensions/exchange) 与 [文件存储](/server/collaboration/extensions/file-storage)。
 - 转换属于 CPU 密集型操作，大文件会拖慢协同。
 
 当转换开始影响协同延迟，或服务需要为大量用户保持响应时，将导入导出拆分到独立节点。
 
-## 拆分导入导出
+## 独立导入导出节点 [#separate-exchange]
 
-导入导出运行在独立节点上，协同仍运行在单个节点上。网关分别路由两类请求，两边连接同一个数据库。
+导入导出与文件服务运行在独立节点上，协同仍运行在单个节点上。网关分别路由两类请求，两边连接同一个数据库。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"浏览器\"]) --> Gateway[\"网关\"]\n    Gateway -->|\"协同请求\"| Node[\"协同节点\"]\n    Gateway -->|\"导入导出请求\"| Exchange[\"导入导出节点\"]\n    Node --> DB[(\"数据库\")]\n    Exchange --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"浏览器\"]) --> Gateway[\"网关\"]\n    Gateway -->|\"协同请求\"| Node[\"协同节点\"]\n    Gateway -->|\"导入导出 / 文件请求\"| Exchange[\"导入导出节点\"]\n    Node --> DB[(\"数据库\")]\n    Exchange --> DB\n    Exchange --> Storage[(\"文件存储\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
-导入导出节点组装 Database Adapter、`UniverCollabService`、File Service 和 Exchange Service，并直接访问数据库；注入点与单机部署相同。两类节点都将 File Service 指向同一份文件存储，并在 `UniverCollabService` 上安装同一套权限 Middleware。
+导入导出节点组装 Database Adapter、`UniverCollabService`、File Service 和 Exchange Service，直接访问数据库与文件存储，并在 `UniverCollabService` 上安装与协同节点一致的权限 Middleware。
 
-单节点的并发承载能力受 CPU 与内存限制。容量不足或需要故障切换时，扩展为多节点。
+单节点的并发承载能力受 CPU 与内存限制。容量不足或需要故障切换时，扩展为[多节点](#multi-node)。
 
-## 多协同节点
+## 多节点 [#multi-node]
 
-多个协同节点运行同一份代码，连接同一个数据库。pub/sub adapter 在节点之间中继 Room、Presence 和广播，ticket store 共享 Session Ticket，Redis 实现由 `@univerjs-pro/collaboration-cluster-redis` 提供。所有节点使用同一份许可证，许可证须覆盖实际运行的节点数，见[协同节点](/server/collaboration/license#nodes)。参考实现见 [Multi-node](/server/collaboration/examples#multi-node)。
+多节点生产环境按负载特征与故障域拆分为三层独立进程：**协同节点**、**导入导出节点**与**独立 Exchange Worker**，让实时编辑、文件传输与原生转换各自独立扩缩容。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"浏览器\"]) --> Gateway[\"网关\"]\n    subgraph Nodes[\"协同节点\"]\n        direction TB\n        A[\"节点 A\"]\n        B[\"节点 B\"]\n    end\n    Gateway -->|\"协同请求\"| A\n    Gateway --> B\n    subgraph Exchange[\"导入导出节点\"]\n        direction TB\n        X1[\"节点 A\"]\n        X2[\"节点 B\"]\n    end\n    Gateway -->|\"导入导出请求\"| X1\n    Gateway --> X2\n    A --- PubSub[(\"pub/sub + ticket store\")]\n    B --- PubSub\n    A --> DB[(\"数据库\")]\n    B --> DB\n    X1 --> DB\n    X2 --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Callout title="可运行示例">
+
+在 [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) 运行 `pnpm example:multi-node`，通过 Docker Compose 启动包含 PostgreSQL + S3（RustFS）、Redis、RabbitMQ、Nginx 与三层节点的多节点示例，说明见[协同示例 · Multi-node](/server/collaboration/examples#multi-node)。
+
+</Callout>
+
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"浏览器\"]) --> Gateway[\"网关\"]\n    subgraph Collab[\"协同节点 × N\"]\n        A[\"协同节点 A\"]\n        B[\"协同节点 B\"]\n    end\n    subgraph Exchange[\"导入导出节点 × N\"]\n        EA[\"受理节点 A\"]\n        EB[\"受理节点 B\"]\n    end\n    subgraph Workers[\"Exchange Worker × N\"]\n        W1[\"Worker 1\"]\n        W2[\"Worker 2\"]\n    end\n    subgraph Storage[\"共享存储\"]\n        DB[(\"数据库\")]\n        Obj[(\"对象存储\")]\n    end\n    Gateway -->|\"协同请求\"| Collab\n    Gateway -->|\"导入导出 / 文件请求\"| Exchange\n    Collab --- PubSub[(\"pub/sub + ticket store\")]\n    Collab --> Storage\n    Exchange -->|\"入队\"| MQ[(\"消息队列\")]\n    MQ -->|\"消费\"| Workers\n    Exchange --> Storage\n    Workers --> Storage\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+
+### 协同节点 [#multi-node-collab]
+
+多个协同节点运行同一份代码，负责实时协同与页面请求，推荐通过 `@univerjs-pro/collaboration-database-postgres-s3` 将元数据存 PostgreSQL、大型 Sheet block 存对象存储。pub/sub adapter 在节点之间中继 Room、Presence 和广播，ticket store 共享 Session Ticket，Redis 实现由 `@univerjs-pro/collaboration-cluster-redis` 提供。所有节点使用同一份许可证，许可证须覆盖实际运行的节点数，见[协同节点](/server/collaboration/license#nodes)。
 
 每个协同节点将 Redis 的 pub/sub adapter 和 ticket store 传给 Endpoint，其余组装不变：
 
@@ -58,6 +68,16 @@ const ticketStore = new RedisSessionTicketStore({ client });
 const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
 ```
 
+### 导入导出节点 [#multi-node-exchange]
+
+将 HTTP 受理与格式转换拆为两层独立进程，分别按请求并发与队列深度扩展：
+
+- **导入导出节点（受理层）**：挂载 `UniverFileEndpoint` 与分离模式的 `UniverExchangeService`，负责文件上传下载、请求鉴权、写入共享任务存储（`IExchangeTaskStore`）并将纯 JSON 作业推入消息队列。网关按轮询分发请求，并可独立配置上传体积上限与超时。
+- **Exchange Worker（执行层）**：运行 `ExchangeJobRunner` 消费消息队列并执行原生格式转换，建议单进程并发设为 `1`、按队列深度水平扩展副本以获得进程级 OOM 隔离。
+- **消息队列选型**：使用独立消息队列解耦受理与转换，公有云可选 AWS SQS 等托管队列，自托管推荐 RabbitMQ 或独立持久化 Redis + BullMQ。
+
+在仅部署数据库与文件存储的环境中，多副本导入导出节点也可通过共享 `taskStore` 在进程内执行转换，由任意节点响应任务查询。三种扩展形态的对比、架构细节与组装代码见 [Office 导入导出 · 横向扩展](/server/collaboration/extensions/exchange#scaling)。
+
 ## 进一步
 
-一个特别大的文档会拖慢同一节点上小文档的请求。可以按文档大小划分节点池，由网关将大文档路由到专门的节点池。路由键仍然是 unit ID，各节点池共用数据库和 pub/sub。
+一个特别大的文档会拖慢同一节点上小文档的请求。协同节点可以按文档大小划分节点池，由网关按 unit ID 将大文档路由到专门的节点池，各池共用数据库和 pub/sub；导入导出在分离 Worker 模式下也可按业务规则或文件元数据将作业路由到不同的队列池。

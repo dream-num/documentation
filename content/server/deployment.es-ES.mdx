@@ -1,48 +1,58 @@
 ---
 icon: Boxes
 title: Guía de despliegue
-description: Elige la forma de despliegue de una aplicación Server SDK según su escala, desde una sola máquina hasta varios nodos de colaboración.
+description: "Elige la forma de despliegue de una aplicación Server SDK según su escala: una sola máquina, nodo dedicado de importación y exportación o varios nodos."
 ---
 
-Las aplicaciones basadas en Server SDK pueden adoptar distintas formas de despliegue según la combinación de capacidades y la escala de concurrencia. El despliegue solo determina en cuántos nodos se ejecuta el mismo ensamblaje de módulos.
+Las aplicaciones basadas en Server SDK pueden adoptar distintas formas de despliegue según la combinación de capacidades y la escala de concurrencia, evolucionando desde un solo proceso hasta nodos dedicados de importación y exportación y escalado multinodo.
 
 | Forma | Colaboración | Importación y exportación | Escala recomendada |
 | --- | --- | --- | --- |
 | [Una sola máquina](#una-sola-máquina) | Un nodo | El mismo nodo | Aplicaciones locales, desarrollo y pruebas, pocos usuarios internos |
-| [Separar la importación y exportación](#separar-la-importación-y-exportación) | Un nodo | Nodo independiente | Servicio en línea multiusuario dentro de la capacidad de un nodo |
-| [Varios nodos](#varios-nodos-de-colaboración) | Varios nodos | Nodo independiente | Más allá de la capacidad de un nodo, o conmutación por error entre nodos |
+| [Nodo dedicado de importación y exportación](#separate-exchange) | Un nodo | Nodo independiente | Servicio en línea multiusuario dentro de la capacidad de un nodo de colaboración |
+| [Varios nodos](#multi-node) | Varios nodos | Nodos de recepción + Workers independientes | Más allá de la capacidad de un nodo o para conmutación por error |
 
-Para dimensionar un nodo, compare el tamaño de sus documentos, el número de editores simultáneos y la frecuencia de envío con las mediciones de [Pruebas de rendimiento de la colaboración](/server/collaboration/performance).
+Para dimensionar un solo nodo, consulta [Pruebas de rendimiento de la colaboración](/server/collaboration/performance) para la carga de edición y el [Informe de pruebas de rendimiento de importación y exportación](/server/import-export/performance) para las líneas base de latencia y memoria de conversión.
 
 ## Una sola máquina
 
 Todos los componentes funcionan en un solo proceso Node.js, y el navegador se conecta a ese proceso directamente.
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"Navegador\"]) --> App[\"Colaboración + Exchange\"]\n    App --> DB[(\"Base de datos\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"Navegador\"]) --> App[\"Colaboración + importación y exportación\"]\n    App --> DB[(\"Base de datos\")]\n    App --> Storage[(\"Almacenamiento de archivos\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
 - El Database Adapter implementa el contrato `IDatabaseAdapter`; consulta [Adaptadores de base de datos](/server/collaboration/database-adapters).
-- La importación y exportación corren a cargo de Exchange Service y File Service; consulta [Importación y exportación de Office](/server/collaboration/extensions/exchange).
+- La importación y exportación corren a cargo de Exchange Service y File Service; consulta [Importación y exportación de Office](/server/collaboration/extensions/exchange) y [Almacenamiento de archivos](/server/collaboration/extensions/file-storage).
 - Conversión es CPU-bound, por lo que un archivo grande retarda la colaboración.
 
 Mueva la importación y la exportación a un nodo separado cuando las conversiones comienzan a afectar la latencia de la colaboración, o cuando el servicio debe seguir siendo sensible para muchos usuarios.
 
-## Separar la importación y exportación
+## Nodo dedicado de importación y exportación [#separate-exchange]
 
-La importación y exportación se ejecutan en un nodo dedicado mientras la colaboración permanece en un solo nodo. La puerta de entrada recorre los dos tipos de solicitudes por separado, y ambas partes utilizan la misma base de datos.
+La importación y exportación junto con el servicio de archivos se ejecutan en un nodo dedicado mientras la colaboración permanece en un solo nodo. La puerta de enlace enruta los dos tipos de solicitudes por separado y ambas partes se conectan a la misma base de datos.
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"Navegador\"]) --> Gateway[\"Gateway\"]\n    Gateway -->|\"Solicitudes de colaboración\"| Node[\"Nodo de colaboración\"]\n    Gateway -->|\"Solicitudes de importación y exportación\"| Exchange[\"Nodo de importación y exportación\"]\n    Node --> DB[(\"Base de datos\")]\n    Exchange --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"Navegador\"]) --> Gateway[\"Gateway\"]\n    Gateway -->|\"Solicitudes de colaboración\"| Node[\"Nodo de colaboración\"]\n    Gateway -->|\"Solicitudes de importación, exportación y archivos\"| Exchange[\"Nodo de importación y exportación\"]\n    Node --> DB[(\"Base de datos\")]\n    Exchange --> DB\n    Exchange --> Storage[(\"Almacenamiento de archivos\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
-El nodo de importación y exportación monta el Adaptador de Bases de Datos, un `UniverCollabService`, Servicio de Archivo y Servicio de Intercambio, y luego trabaja directamente con la base de datos. Los puntos de inyección son los mismos que en una sola máquina. Ambos nodos apuntan Servicio de Archivo en el mismo almacenamiento de archivos, y ambos instalan la misma autorización Middleware en `UniverCollabService`.
+El nodo de importación y exportación ensambla el Database Adapter, `UniverCollabService`, File Service y Exchange Service, accede directamente a la base de datos y al almacenamiento de archivos, e instala en `UniverCollabService` el mismo Middleware de autorización que el nodo de colaboración.
 
-La capacidad de concurrencia de un solo nodo está limitada por la CPU y la memoria. Cuando esa capacidad resulte insuficiente o necesites conmutación por error, escala a varios nodos.
+La capacidad de concurrencia de un solo nodo está limitada por la CPU y la memoria. Cuando esa capacidad resulte insuficiente o necesites conmutación por error, escala a [varios nodos](#multi-node).
 
-## Varios nodos de colaboración
+## Varios nodos [#multi-node]
 
-Varios nodos de colaboración ejecutan el mismo código contra la misma base de datos. Un adaptador pub/sub relés Habitaciones, Presencia y transmisiones entre los nodos, y una tienda de entradas comparte entradas Sesión Tickets. `@univerjs-pro/collaboration-cluster-redis` proporciona la implementación de Redis. Cada nodo utiliza la misma Licencia, que cubre el número de nodos que se ejecutan; véase [nodos de colaboración](/server/collaboration/license#nodes). Para una implementación de referencia, vea [Nodos múltiples](/server/collaboration/examples#multi-node).
+Un entorno de producción multinodo se divide según el perfil de carga y los dominios de fallo en tres capas de procesos independientes: **nodos de colaboración**, **nodos de importación y exportación** y **Exchange Workers independientes**, lo que permite escalar por separado la edición en tiempo real, la transferencia de archivos y la conversión nativa.
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"Navegador\"]) --> Gateway[\"Gateway\"]\n    subgraph Nodes[\"Nodos de colaboración\"]\n        direction TB\n        A[\"Nodo A\"]\n        B[\"Nodo B\"]\n    end\n    Gateway -->|\"Solicitudes de colaboración\"| A\n    Gateway --> B\n    subgraph Exchange[\"Nodos de importación y exportación\"]\n        direction TB\n        X1[\"Nodo A\"]\n        X2[\"Nodo B\"]\n    end\n    Gateway -->|\"Solicitudes de importación y exportación\"| X1\n    Gateway --> X2\n    A --- PubSub[(\"pub/sub + ticket store\")]\n    B --- PubSub\n    A --> DB[(\"Base de datos\")]\n    B --> DB\n    X1 --> DB\n    X2 --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Callout title="Ejemplo ejecutable">
 
-Cada nodo de colaboración pasa por el adaptador Redis pub/sub y la tienda de entradas al Endpoint. El resto de la asamblea no se cambia:
+Ejecuta `pnpm example:multi-node` en [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) para iniciar mediante Docker Compose el ejemplo multinodo con PostgreSQL + S3 (RustFS), Redis, RabbitMQ, Nginx y las tres capas de nodos; consulta los detalles en [Ejemplos de colaboración · Multi-node](/server/collaboration/examples#multi-node).
+
+</Callout>
+
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"Navegador\"]) --> Gateway[\"Gateway\"]\n    subgraph Collab[\"Nodos de colaboración × N\"]\n        A[\"Nodo de colaboración A\"]\n        B[\"Nodo de colaboración B\"]\n    end\n    subgraph Exchange[\"Nodos de importación y exportación × N\"]\n        EA[\"Nodo de recepción A\"]\n        EB[\"Nodo de recepción B\"]\n    end\n    subgraph Workers[\"Exchange Worker × N\"]\n        W1[\"Worker 1\"]\n        W2[\"Worker 2\"]\n    end\n    subgraph Storage[\"Almacenamiento compartido\"]\n        DB[(\"Base de datos\")]\n        Obj[(\"Almacenamiento de objetos\")]\n    end\n    Gateway -->|\"Solicitudes de colaboración\"| Collab\n    Gateway -->|\"Solicitudes de importación, exportación y archivos\"| Exchange\n    Collab --- PubSub[(\"pub/sub + ticket store\")]\n    Collab --> Storage\n    Exchange -->|\"Encolar\"| MQ[(\"Cola de mensajes\")]\n    MQ -->|\"Consumir\"| Workers\n    Exchange --> Storage\n    Workers --> Storage\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+
+### Nodos de colaboración [#multi-node-collab]
+
+Varios nodos de colaboración ejecutan el mismo código para atender la colaboración en tiempo real y las solicitudes de página; se recomienda usar `@univerjs-pro/collaboration-database-postgres-s3` para almacenar los metadatos en PostgreSQL y los bloques grandes de Sheet en almacenamiento de objetos. Un adaptador pub/sub retransmite Rooms, Presence y difusiones entre los nodos, y un ticket store comparte los Session Tickets; `@univerjs-pro/collaboration-cluster-redis` proporciona la implementación en Redis. Todos los nodos utilizan la misma licencia, que cubre el número de nodos en ejecución; consulta [Nodos de colaboración](/server/collaboration/license#nodes).
+
+Cada nodo de colaboración pasa el adaptador pub/sub y el ticket store de Redis al Endpoint; el resto del ensamblaje no cambia:
 
 ```ts
 import { createClient } from "redis";
@@ -58,6 +68,16 @@ const ticketStore = new RedisSessionTicketStore({ client });
 const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
 ```
 
+### Nodos de importación y exportación [#multi-node-exchange]
+
+Divide la recepción HTTP y la conversión de formatos en dos capas de procesos independientes para escalarlas por separado según la concurrencia de solicitudes y la profundidad de la cola:
+
+- **Nodos de importación y exportación (capa de recepción)**: montan `UniverFileEndpoint` y `UniverExchangeService` en modo desacoplado, gestionan la subida y descarga de archivos, la autorización de solicitudes, el registro en el almacén de tareas compartido (`IExchangeTaskStore`) y el envío de trabajos en JSON puro a la cola de mensajes. La puerta de enlace distribuye las solicitudes por round-robin y permite configurar de forma independiente el límite de tamaño de subida y los timeouts.
+- **Exchange Workers (capa de ejecución)**: ejecutan `ExchangeJobRunner` para consumir la cola de mensajes y realizar conversiones nativas de formato; se recomienda establecer la concurrencia en `1` por proceso y escalar réplicas horizontalmente según la profundidad de la cola para obtener aislamiento OOM a nivel de proceso.
+- **Selección de cola de mensajes**: utiliza una cola de mensajes dedicada para desacoplar la recepción de la conversión; en nube pública puedes usar servicios gestionados como AWS SQS, y en despliegue propio se recomienda RabbitMQ o un Redis dedicado con persistencia + BullMQ.
+
+En entornos donde solo se despliegan base de datos y almacenamiento de archivos, varias réplicas de nodos de importación y exportación también pueden ejecutar conversiones en proceso mediante un `taskStore` compartido, permitiendo que cualquier nodo atienda las consultas de tareas. Consulta la comparativa de los tres modos de escalado, los detalles de arquitectura y el código de ensamblaje en [Importación y exportación de Office · Escalado horizontal](/server/collaboration/extensions/exchange#scaling).
+
 ## Más allá
 
-Un documento muy grande ralentiza las solicitudes de documentos pequeños en el mismo nodo. Dividir las piscinas de nodo por tamaño de documento y dejar que la ruta de entrada documentos grandes a una piscina dedicada. La clave de enrutamiento sigue siendo el ID de unidad, y cada piscina comparte la base de datos y pub/sub.
+Un documento muy grande ralentiza las solicitudes de documentos pequeños en el mismo nodo. Para la colaboración, divide los grupos de nodos por tamaño de documento y deja que la puerta de enlace enrute los documentos grandes a un grupo dedicado por unit ID (todos los grupos comparten la base de datos y pub/sub). En el modo desacoplado de importación y exportación, enruta los trabajos a colas de Workers dedicadas según reglas de aplicación o metadatos de archivo.
