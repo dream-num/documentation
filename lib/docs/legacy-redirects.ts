@@ -203,8 +203,6 @@ export const LEGACY_DOCS_PATHS: ReadonlyMap<string, string> = new Map([
   ['/reference/facade/find-replace', '/reference/facade/text-finder'],
   // Other pages
   ['/icons', '/guides/icons'],
-  ['/overview/examples/workspace', '/overview/examples/office-lab'],
-  ['/overview/examples/officelab', '/overview/examples/office-lab'],
 ])
 
 export interface ILegacyDocsRedirect {

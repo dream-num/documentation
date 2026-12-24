@@ -9,23 +9,41 @@ import {
   ShapeTypeEnum,
 } from '@univerjs-pro/engine-shape'
 import { PageElementTypeEnum, PageTypeEnum, SlideBackgroundTypeEnum } from '@univerjs-pro/slides'
-import { palette as c, workshop } from './workshop'
+import { LocaleType } from '@univerjs/core'
 
-function label(
-  id: string,
-  text: string,
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-  fontSize: number,
-  color: string = c.ink,
-  bold = false,
-): ISlideShapeElement {
+const SLIDE_WIDTH = 840
+const SLIDE_HEIGHT = 472.5
+const CARD_PADDING = { left: 18, top: 14, right: 18, bottom: 14 }
+
+interface ITextShapeOptions {
+  bold?: boolean
+  color: string
+  fontSize: number
+  height: number
+  id: string
+  left: number
+  text: string
+  top: number
+  width: number
+}
+
+interface ICardShapeOptions extends ITextShapeOptions {
+  fill: string
+  shapeType?: ShapeTypeEnum
+  stroke: string
+}
+
+function createTextShape(options: ITextShapeOptions): ISlideShapeElement {
   return {
-    id,
+    id: options.id,
     type: PageElementTypeEnum.Shape,
-    transform: { left, top, width, height, rotation: 0 },
+    transform: {
+      left: options.left,
+      top: options.top,
+      width: options.width,
+      height: options.height,
+      rotation: 0,
+    },
     shapeData: {
       shapeType: ShapeTypeEnum.Rect,
       isTextBox: true,
@@ -35,245 +53,642 @@ function label(
       shapeText: {
         isHorizontal: true,
         isRichText: false,
-        text,
-        color,
+        text: options.text,
+        color: options.color,
         fontFamily: 'Arial',
-        fontSize,
-        bold,
+        fontSize: options.fontSize,
+        bold: options.bold,
         autoFitType: ShapeTextAutoFitType.NormAutoFit,
         textWrap: ShapeTextWrapType.Square,
       },
     },
   }
 }
-function bar(
+
+function createCenteredTextShape(options: ITextShapeOptions): ISlideShapeElement {
+  return {
+    id: options.id,
+    type: PageElementTypeEnum.Shape,
+    transform: {
+      left: options.left,
+      top: options.top,
+      width: options.width,
+      height: options.height,
+      rotation: 0,
+    },
+    shapeData: {
+      shapeType: ShapeTypeEnum.Rect,
+      fill: { fillType: ShapeFillEnum.NoFill },
+      stroke: { lineStrokeType: ShapeLineTypeEnum.NoLine },
+      textRectPadding: { left: 0, top: 0, right: 0, bottom: 0 },
+      shapeText: {
+        isHorizontal: true,
+        isRichText: false,
+        text: options.text,
+        color: options.color,
+        fontFamily: 'Arial',
+        fontSize: options.fontSize,
+        bold: options.bold,
+        autoFitType: ShapeTextAutoFitType.NoAutoFit,
+        textWrap: ShapeTextWrapType.Square,
+      },
+    },
+  }
+}
+
+function createCardShape(options: ICardShapeOptions): ISlideShapeElement {
+  return {
+    id: options.id,
+    type: PageElementTypeEnum.Shape,
+    transform: {
+      left: options.left,
+      top: options.top,
+      width: options.width,
+      height: options.height,
+      rotation: 0,
+    },
+    shapeData: {
+      shapeType: options.shapeType ?? ShapeTypeEnum.RoundRect,
+      fill: { fillType: ShapeFillEnum.SolidFill, color: options.fill },
+      stroke: { lineStrokeType: ShapeLineTypeEnum.SolidLine, color: options.stroke, width: 1 },
+      textRectPadding: CARD_PADDING,
+      shapeText: {
+        isHorizontal: true,
+        isRichText: false,
+        text: options.text,
+        color: options.color,
+        fontFamily: 'Arial',
+        fontSize: options.fontSize,
+        bold: options.bold,
+        autoFitType: ShapeTextAutoFitType.NormAutoFit,
+        textWrap: ShapeTextWrapType.Square,
+      },
+    },
+  }
+}
+
+function createDecorativeShape(
   id: string,
+  shapeType: ShapeTypeEnum,
   left: number,
   top: number,
   width: number,
   height: number,
   fill: string,
-  circle = false,
+  stroke = fill,
 ): ISlideShapeElement {
   return {
     id,
     type: PageElementTypeEnum.Shape,
     transform: { left, top, width, height, rotation: 0 },
     shapeData: {
-      shapeType: circle ? ShapeTypeEnum.Ellipse : ShapeTypeEnum.Rect,
+      shapeType,
       fill: { fillType: ShapeFillEnum.SolidFill, color: fill },
-      stroke: { lineStrokeType: ShapeLineTypeEnum.NoLine },
+      stroke: { lineStrokeType: ShapeLineTypeEnum.SolidLine, color: stroke, width: 0 },
     },
   }
 }
-function slide(id: string, title: string, subtitle: string, foot: string, content: ISlideShapeElement[]): ISlidePage {
-  const items = [
-    label(id + '-title', title, 32, 32, 776, 55, id === 'cover' ? 32 : 25, c.ink, true),
-    label(id + '-subtitle', subtitle, 42, 93, 756, 36, 13, c.muted),
-    ...content,
-    bar(id + '-rule', 44, 412, 752, 1, c.edge),
-    label(id + '-footer', foot, 40, 424, 760, 24, 11, c.emphasis, true),
+
+function createContentSlide(
+  id: string,
+  chapter: string,
+  title: string,
+  subtitle: string,
+  instruction: string,
+): ISlidePage {
+  const elements = [
+    createTextShape({
+      id: 'chapter',
+      left: 54,
+      top: 26,
+      width: 700,
+      height: 18,
+      text: chapter,
+      color: '#0F766E',
+      fontSize: 10,
+      bold: true,
+    }),
+    createTextShape({
+      id: 'title',
+      left: 54,
+      top: 52,
+      width: 732,
+      height: 44,
+      text: title,
+      color: '#102A43',
+      fontSize: 29,
+      bold: true,
+    }),
+    createTextShape({
+      id: 'subtitle',
+      left: 56,
+      top: 100,
+      width: 730,
+      height: 28,
+      text: subtitle,
+      color: '#627D98',
+      fontSize: 13,
+    }),
+    createTextShape({
+      id: 'instruction',
+      left: 54,
+      top: 435,
+      width: 734,
+      height: 22,
+      text: instruction,
+      color: '#0F766E',
+      fontSize: 11,
+      bold: true,
+    }),
   ]
   return {
     id,
     pageType: PageTypeEnum.Slide,
     name: title,
-    background: { type: SlideBackgroundTypeEnum.Solid, color: c.paper },
-    elementOrder: items.map((e) => e.id),
-    elements: Object.fromEntries(items.map((e) => [e.id, e])),
+    background: { type: SlideBackgroundTypeEnum.Solid, color: '#FFFFFF' },
+    elementOrder: elements.map((element) => element.id),
+    elements: Object.fromEntries(elements.map((element) => [element.id, element])),
   }
 }
 
-export function createSlides(viewWidth: number, viewHeight: number, mobile: boolean): ISlideData {
-  const { locale, name, sessions, requests, seats, confirmed, waiting, options } = workshop
-  const cover = slide(
-    'cover',
-    name,
-    `${requests} registrations across six labs   /   ${confirmed} confirmed   /   ${waiting} waiting`,
-    'Confirmed seats by session   /   Morning 10:00   +   Afternoon 14:00',
-    [
-      ...[0, 1, 2, 3].map((i) => bar('grid-' + i, 44, 159 + i * 60, 752, 1, c.edge)),
-      ...sessions.flatMap((s, i) => {
-        const x = 60 + i * 124
-        const h = s.confirmed * 2.5
-        return [
-          bar(s.product + '-bar', x + 17, 339 - h, 66, h, c.tint),
-          bar(s.product + '-top', x + 17, 339 - h, 66, 3, s.color),
-          label(s.product + '-number', String(s.confirmed), x, 306 - h, 100, 30, 17, c.ink, true),
-          label(s.product, s.product, x - 10, 354, 120, 26, 13, s.color, true),
-        ]
-      }),
-    ],
-  )
-  const chart = slide(
-    'demand',
-    'Where do we need more seats?',
-    `The venue has ${seats} seats, but the busiest sessions are full.`,
-    'Select the chart and edit the source data to test a larger room.',
-    [],
-  )
-  chart.elementOrder.push('attendance-chart')
-  chart.elements['attendance-chart'] = {
-    id: 'attendance-chart',
-    type: PageElementTypeEnum.Chart,
-    chartId: 'attendance',
-    transform: { left: 54, top: 140, width: 732, height: 256, rotation: 0 },
-  }
-  const attendance: IChartResourceSnapshot = {
-    id: 'attendance',
-    dataSourceId: 'reservations',
-    chartType: ChartTypeBits.Column,
-    context: {
-      header: { band: { startOffset: 0, endOffset: 0 } },
-      chartContext: { categoryIndexes: [0], seriesIndexes: [1, 2] },
-    },
-    style: {
-      palette: [c.line, c.outline],
-      fontFamily: 'Arial',
-      fontSize: 12,
-      backgroundColor: c.paper,
-      borderWidth: 0,
-    },
-  }
-  const timetable = slide(
-    'schedule',
-    'Room assignments',
-    'Three rooms run in parallel. The room lead signs off before each lab.',
-    'Edit the table if a session moves to another room.',
-    [],
-  )
-  const flow = slide(
-    'flow',
-    'Releasing a reserved seat',
-    'The room lead updates the roster before volunteers call the next name.',
-    'Edit a SmartArt node to adapt the handoff to your team.',
-    [
-      label(
-        'time',
-        '10:10   /   14:10      Release unclaimed seats ten minutes after the start.',
-        38,
-        319,
-        764,
-        36,
-        14,
-        c.teal,
-        true,
-      ),
-    ],
-  )
-  const costs = slide(
-    'costs',
-    'What does a second run cost?',
-    `Each new session costs $${workshop.fee} to staff. Materials cost $7 per Sheets seat and $8 per Bases seat.`,
-    'The two rooms share one budget. A seat only incurs material costs once accepted.',
-    options.slice(1).flatMap((o, i) => {
-      const y = 150 + i * 119
-      return [
-        label('plan-' + i, `${o.label}     /     ${o.accepted} places`, 46, y, 335, 35, 15, c.ink, true),
-        bar('materials-' + i, 75, y + 46, o.materials * 2.48, 48, c.tint),
-        label(
-          'material-value-' + i,
-          `Materials   $${o.materials}`,
-          75,
-          y + 46,
-          o.materials * 2.48,
-          48,
-          14,
-          c.emphasis,
-          true,
-        ),
-        bar('staff-' + i, 75 + o.materials * 2.48, y + 46, o.staffing * 2.48, 48, c.mint),
-        label(
-          'staff-value-' + i,
-          `Staff   $${o.staffing}`,
-          75 + o.materials * 2.48,
-          y + 46,
-          o.staffing * 2.48,
-          48,
-          14,
-          c.teal,
-          true,
-        ),
-        label('total-' + i, `$${o.cost}`, 645, y + 46, 111, 48, 22, i === 0 ? c.emphasis : c.orange, true),
-      ]
-    }),
-  )
-  const scenarios = slide(
-    'scenarios',
-    'How many invitations can we send?',
-    `We have $${workshop.balance} left. The full waitlist would cost $${options[2].cost}.`,
-    'Approve the middle option now, or request more funding before sending all 18 offers.',
-    [
-      label(
-        'shortfall',
-        'Four more places would require $29 in additional funding.',
-        50,
-        347,
-        740,
-        44,
-        14,
-        c.orange,
-        true,
-      ),
-    ],
-  )
-  const decision = slide(
-    'actions',
-    'Open 14 more places',
-    'Invite people in check-in order once both instructors confirm the extra sessions.',
-    'Next step   /   Share the revised list with the registration desk.',
-    sessions
-      .filter((s) => s.waiting)
-      .flatMap((s, i) => {
-        const x = 44 + i * 388
-        return [
-          bar(s.product + '-wash', x, 155, 364, 213, c.wash),
-          bar(s.product + '-line', x, 155, 364, 3, s.color),
-          label(s.product + '-name', s.product, x, 177, 364, 32, 16, s.color, true),
-          label(s.product + '-queue', '+' + s.extra, x, 215, 364, 74, 40, c.ink, true),
-          label(
-            s.product + '-owner',
-            `${s.lead}   /   Room ${s.room}   /   ${s.waiting - s.extra} still waiting`,
-            x,
-            301,
-            364,
-            30,
-            13,
-            c.muted,
-          ),
-        ]
-      }),
-  )
-  const slides = [cover, chart, timetable, flow, costs, scenarios, decision]
-  return {
-    id: 'workshop-briefing',
-    name,
-    appVersion: '1.0.3',
-    rev: 1,
-    locale,
-    defaultPageSize: { width: 840, height: 472.5 },
-    slideOrder: slides.map((s) => s.id),
-    activeSlideId: 'cover',
-    // Reserve space for the filmstrip, rulers, notes and ribbon.
-    zoomRatio: Math.max(
-      0.1,
-      Math.min(0.83, (viewWidth - (mobile ? 36 : 354)) / 840, (viewHeight - (mobile ? 88 : 274)) / 472.5),
-    ),
-    slides: Object.fromEntries(slides.map((s) => [s.id, s])),
-    resources: [
-      {
-        name: 'SLIDE_CHART_PLUGIN',
-        data: JSON.stringify({
-          charts: { attendance },
-          dataSources: {
-            reservations: {
-              id: 'reservations',
-              name: 'Registration',
-              values: [['Session', 'Requests', 'Seats'], ...sessions.map((s) => [s.product, s.requests, s.seats])],
-            },
+const chartSlide = createContentSlide(
+  'visuals',
+  '02  /  NATIVE CHARTS',
+  'Every chart starts with real data',
+  'Sample object counts in three presentation templates. This chart has its own source data.',
+  'TRY IT  ·  Select the chart to explore its data, styles, and chart types.',
+)
+chartSlide.elementOrder.push('template-chart')
+chartSlide.elements['template-chart'] = {
+  id: 'template-chart',
+  type: PageElementTypeEnum.Chart,
+  chartId: 'template-composition',
+  transform: { left: 54, top: 142, width: 732, height: 276, rotation: 0 },
+}
+const templateChart: IChartResourceSnapshot = {
+  id: 'template-composition',
+  dataSourceId: 'template-data',
+  chartType: ChartTypeBits.Column,
+  context: {
+    header: { band: { startOffset: 0, endOffset: 0 } },
+    chartContext: { categoryIndexes: [0], seriesIndexes: [1, 2, 3] },
+  },
+  style: {
+    palette: ['#0F766E', '#3B82F6', '#F59E0B'],
+    fontFamily: 'Arial',
+    fontSize: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 0,
+  },
+}
+
+const processSlide = createContentSlide(
+  'sequence',
+  '04  /  SMARTART & STRUCTURE',
+  'From an outline to a visual story',
+  'This process is one SmartArt object. Edit its nodes, add a step, or switch the layout.',
+  'TRY IT  ·  Select the diagram and open its text pane to reshape the story.',
+)
+for (const [index, text] of [
+  'Start with rich text,\nshapes, and a clear layout.',
+  'Explain a pattern with\na native chart or table.',
+  'Arrange the story and\nprepare your speaker notes.',
+].entries()) {
+  const element = createTextShape({
+    id: `process-detail-${index}`,
+    left: 68 + index * 247,
+    top: 330,
+    width: 210,
+    height: 60,
+    text,
+    fontSize: 14,
+    color: '#486581',
+  })
+  processSlide.elementOrder.push(element.id)
+  processSlide.elements[element.id] = element
+}
+
+export const homeSlideData: ISlideData = {
+  id: 'univer-slides-product-tour',
+  name: 'Univer Slides · Tell your story',
+  appVersion: '1.0.3',
+  rev: 2,
+  locale: LocaleType.EN_US,
+  defaultPageSize: { width: SLIDE_WIDTH, height: SLIDE_HEIGHT },
+  slideOrder: ['cover', 'vocabulary', 'visuals', 'comparison', 'sequence'],
+  resources: [
+    {
+      name: 'SLIDE_CHART_PLUGIN',
+      data: JSON.stringify({
+        charts: { 'template-composition': templateChart },
+        dataSources: {
+          'template-data': {
+            id: 'template-data',
+            name: 'Presentation composition',
+            values: [
+              ['Template', 'Text boxes', 'Shapes', 'Charts & tables'],
+              ['Product tour', 12, 8, 3],
+              ['Quarterly report', 8, 4, 7],
+              ['Workshop', 6, 14, 2],
+            ],
           },
+        },
+      }),
+    },
+  ],
+  activeSlideId: 'cover',
+  zoomRatio: 1,
+  slides: {
+    cover: {
+      id: 'cover',
+      pageType: PageTypeEnum.Slide,
+      name: 'Meet Univer Slides',
+      background: { type: SlideBackgroundTypeEnum.Solid, color: '#0B1F33' },
+      elementOrder: [
+        'accent-orbit',
+        'accent-core',
+        'accent-line',
+        'eyebrow',
+        'title',
+        'subtitle',
+        'visuals-card',
+        'date-card',
+        'footer',
+      ],
+      elements: {
+        'accent-orbit': createDecorativeShape('accent-orbit', ShapeTypeEnum.Ellipse, 610, -86, 320, 320, '#143A52'),
+        'accent-core': createDecorativeShape('accent-core', ShapeTypeEnum.Ellipse, 688, -8, 164, 164, '#1F9D8B'),
+        'accent-line': createDecorativeShape('accent-line', ShapeTypeEnum.Rect, 58, 78, 54, 5, '#F59E0B'),
+        eyebrow: createTextShape({
+          id: 'eyebrow',
+          left: 58,
+          top: 46,
+          width: 460,
+          height: 24,
+          text: 'UNIVER SLIDES  /  AN EDITABLE INTRODUCTION',
+          color: '#73D6C9',
+          fontSize: 13,
+          bold: true,
+        }),
+        title: createTextShape({
+          id: 'title',
+          left: 58,
+          top: 108,
+          width: 565,
+          height: 122,
+          text: 'Your story.\nOn every slide.',
+          color: '#F8FAFC',
+          fontSize: 43,
+          bold: true,
+        }),
+        subtitle: createTextShape({
+          id: 'subtitle',
+          left: 60,
+          top: 250,
+          width: 520,
+          height: 62,
+          text: 'Rich text. Native charts. Editable tables. SmartArt. One presentation.',
+          color: '#B8C9D9',
+          fontSize: 17,
+        }),
+        'visuals-card': createCardShape({
+          id: 'visuals-card',
+          left: 600,
+          top: 252,
+          width: 178,
+          height: 112,
+          text: 'EDIT\nME',
+          fill: '#F8FAFC',
+          stroke: '#D9E2EC',
+          color: '#102A43',
+          fontSize: 25,
+          bold: true,
+        }),
+        'date-card': createCardShape({
+          id: 'date-card',
+          left: 60,
+          top: 350,
+          width: 262,
+          height: 52,
+          text: 'SELECT & EDIT',
+          fill: '#163C55',
+          stroke: '#2B5870',
+          color: '#F8FAFC',
+          fontSize: 15,
+          bold: true,
+        }),
+        footer: createTextShape({
+          id: 'footer',
+          left: 60,
+          top: 430,
+          width: 640,
+          height: 20,
+          text: 'UNIVER SLIDES  ·  A PRESENTATION ABOUT PRESENTATIONS',
+          color: '#7693A8',
+          fontSize: 11,
+          bold: true,
         }),
       },
-    ],
-  }
+    },
+    vocabulary: {
+      id: 'vocabulary',
+      pageType: PageTypeEnum.Slide,
+      name: 'A visual vocabulary',
+      background: { type: SlideBackgroundTypeEnum.Solid, color: '#F7F4ED' },
+      elementOrder: [
+        'eyebrow',
+        'title',
+        'subtitle',
+        'card-1',
+        'card-1-accent',
+        'card-1-metric',
+        'card-1-label',
+        'card-1-detail',
+        'card-2',
+        'card-2-accent',
+        'card-2-metric',
+        'card-2-label',
+        'card-2-detail',
+        'card-3',
+        'card-3-accent',
+        'card-3-metric',
+        'card-3-label',
+        'card-3-detail',
+        'card-4',
+        'card-4-accent',
+        'card-4-metric',
+        'card-4-label',
+        'card-4-detail',
+        'your-turn-strip',
+        'your-turn-label',
+        'your-turn-text',
+      ],
+      elements: {
+        eyebrow: createTextShape({
+          id: 'eyebrow',
+          left: 54,
+          top: 27,
+          width: 210,
+          height: 18,
+          text: '01  /  VISUAL VOCABULARY',
+          color: '#0F766E',
+          fontSize: 10,
+          bold: true,
+        }),
+        title: createTextShape({
+          id: 'title',
+          left: 54,
+          top: 55,
+          width: 650,
+          height: 42,
+          text: 'A slide is a canvas for ideas',
+          color: '#102A43',
+          fontSize: 29,
+          bold: true,
+        }),
+        subtitle: createTextShape({
+          id: 'subtitle',
+          left: 56,
+          top: 101,
+          width: 700,
+          height: 24,
+          text: 'These cards are made from editable shapes and text.',
+          color: '#627D98',
+          fontSize: 14,
+        }),
+        'card-1': createCardShape({
+          id: 'card-1',
+          left: 54,
+          top: 154,
+          width: 170,
+          height: 174,
+          text: '',
+          fill: '#FFFFFF',
+          stroke: '#C6EDE7',
+          color: '#115E59',
+          fontSize: 1,
+          shapeType: ShapeTypeEnum.Rect,
+        }),
+        'card-1-accent': createDecorativeShape('card-1-accent', ShapeTypeEnum.Rect, 54, 154, 170, 5, '#1F9D8B'),
+        'card-1-metric': createCenteredTextShape({
+          id: 'card-1-metric',
+          left: 54,
+          top: 181,
+          width: 170,
+          height: 40,
+          text: 'Aa',
+          color: '#115E59',
+          fontSize: 27,
+          bold: true,
+        }),
+        'card-1-label': createCenteredTextShape({
+          id: 'card-1-label',
+          left: 54,
+          top: 231,
+          width: 170,
+          height: 22,
+          text: 'TYPOGRAPHY',
+          color: '#115E59',
+          fontSize: 12,
+          bold: true,
+        }),
+        'card-1-detail': createCenteredTextShape({
+          id: 'card-1-detail',
+          left: 54,
+          top: 271,
+          width: 170,
+          height: 22,
+          text: 'Make a point',
+          color: '#5C7F7A',
+          fontSize: 11,
+          bold: true,
+        }),
+        'card-2': createCardShape({
+          id: 'card-2',
+          left: 242,
+          top: 154,
+          width: 170,
+          height: 174,
+          text: '',
+          fill: '#FFFFFF',
+          stroke: '#D6E4FF',
+          color: '#1E3A8A',
+          fontSize: 1,
+          shapeType: ShapeTypeEnum.Rect,
+        }),
+        'card-2-accent': createDecorativeShape('card-2-accent', ShapeTypeEnum.Rect, 242, 154, 170, 5, '#3B82F6'),
+        'card-2-metric': createCenteredTextShape({
+          id: 'card-2-metric',
+          left: 242,
+          top: 181,
+          width: 170,
+          height: 40,
+          text: '↗',
+          color: '#1E3A8A',
+          fontSize: 27,
+          bold: true,
+        }),
+        'card-2-label': createCenteredTextShape({
+          id: 'card-2-label',
+          left: 242,
+          top: 231,
+          width: 170,
+          height: 22,
+          text: 'SHAPES',
+          color: '#1E3A8A',
+          fontSize: 12,
+          bold: true,
+        }),
+        'card-2-detail': createCenteredTextShape({
+          id: 'card-2-detail',
+          left: 242,
+          top: 271,
+          width: 170,
+          height: 22,
+          text: 'Build a diagram',
+          color: '#6479A8',
+          fontSize: 11,
+          bold: true,
+        }),
+        'card-3': createCardShape({
+          id: 'card-3',
+          left: 430,
+          top: 154,
+          width: 170,
+          height: 174,
+          text: '',
+          fill: '#FFFCF5',
+          stroke: '#F7E2B0',
+          color: '#9A3412',
+          fontSize: 1,
+          shapeType: ShapeTypeEnum.Rect,
+        }),
+        'card-3-accent': createDecorativeShape('card-3-accent', ShapeTypeEnum.Rect, 430, 154, 170, 5, '#F59E0B'),
+        'card-3-metric': createCenteredTextShape({
+          id: 'card-3-metric',
+          left: 430,
+          top: 181,
+          width: 170,
+          height: 40,
+          text: '16:9',
+          color: '#9A3412',
+          fontSize: 27,
+          bold: true,
+        }),
+        'card-3-label': createCenteredTextShape({
+          id: 'card-3-label',
+          left: 430,
+          top: 231,
+          width: 170,
+          height: 22,
+          text: 'LAYOUT',
+          color: '#9A3412',
+          fontSize: 12,
+          bold: true,
+        }),
+        'card-3-detail': createCenteredTextShape({
+          id: 'card-3-detail',
+          left: 430,
+          top: 271,
+          width: 170,
+          height: 22,
+          text: 'Find a balance',
+          color: '#A46A4D',
+          fontSize: 11,
+          bold: true,
+        }),
+        'card-4': createCardShape({
+          id: 'card-4',
+          left: 618,
+          top: 154,
+          width: 170,
+          height: 174,
+          text: '',
+          fill: '#FFF8F7',
+          stroke: '#F3D1D1',
+          color: '#991B1B',
+          fontSize: 1,
+          shapeType: ShapeTypeEnum.Rect,
+        }),
+        'card-4-accent': createDecorativeShape('card-4-accent', ShapeTypeEnum.Rect, 618, 154, 170, 5, '#E25555'),
+        'card-4-metric': createCenteredTextShape({
+          id: 'card-4-metric',
+          left: 618,
+          top: 181,
+          width: 170,
+          height: 40,
+          text: '→',
+          color: '#991B1B',
+          fontSize: 27,
+          bold: true,
+        }),
+        'card-4-label': createCenteredTextShape({
+          id: 'card-4-label',
+          left: 618,
+          top: 231,
+          width: 170,
+          height: 22,
+          text: 'STORY',
+          color: '#991B1B',
+          fontSize: 12,
+          bold: true,
+        }),
+        'card-4-detail': createCenteredTextShape({
+          id: 'card-4-detail',
+          left: 618,
+          top: 271,
+          width: 170,
+          height: 22,
+          text: 'Guide the eye',
+          color: '#A46363',
+          fontSize: 11,
+          bold: true,
+        }),
+        'your-turn-strip': createCardShape({
+          id: 'your-turn-strip',
+          left: 54,
+          top: 358,
+          width: 734,
+          height: 58,
+          text: '',
+          fill: '#102A43',
+          stroke: '#102A43',
+          color: '#FFFFFF',
+          fontSize: 1,
+          shapeType: ShapeTypeEnum.Rect,
+        }),
+        'your-turn-label': createCenteredTextShape({
+          id: 'your-turn-label',
+          left: 68,
+          top: 375,
+          width: 108,
+          height: 20,
+          text: 'TRY IT',
+          color: '#73D6C9',
+          fontSize: 11,
+          bold: true,
+        }),
+        'your-turn-text': createCenteredTextShape({
+          id: 'your-turn-text',
+          left: 182,
+          top: 370,
+          width: 585,
+          height: 30,
+          text: 'Move a card. Change a color. Make this slide yours.',
+          color: '#FFFFFF',
+          fontSize: 14,
+          bold: true,
+        }),
+      },
+    },
+    visuals: chartSlide,
+    comparison: createContentSlide(
+      'comparison',
+      '03  /  EDITABLE TABLES',
+      'Choose the right visual language',
+      'A native table with a merged heading, styled cells, and an editable feature comparison.',
+      'TRY IT  ·  Double-click a cell. Resize a column. Add a row for your own idea.',
+    ),
+    sequence: processSlide,
+  },
 }

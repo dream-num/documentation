@@ -288,88 +288,237 @@ const esESMessages = {
   },
   home: {
     slogan: 'Un SDK de Office de alto rendimiento y totalmente personalizable',
-    description: 'Con Univer Office SDK, las personas y los agentes de IA colaboran en su aplicación. Combine',
-    products:
-      '<sheets>hojas de cálculo</sheets>, <docs>documentos</docs>, <slides>presentaciones</slides>, <bases>Bases</bases>, <boards>Tableros</boards> y <pdfs>PDF</pdfs>.',
-    release: 'Univer Office SDK v{version} ya disponible',
-    customers: 'Con la confianza de equipos y empresas de todos los sectores',
+    description:
+      'Univer Office SDK integra un entorno de ejecución de Office unificado en su producto para que personas y agentes de IA colaboren con herramientas que se pueden combinar e integrar libremente: ',
+    'description-split': ',',
+    'description-period': 'libremente.',
+    'description-and': 'y',
+    'description-sheets': 'hojas de cálculo',
+    'description-docs': 'documentos',
+    'description-slides': 'presentaciones',
+    'banner-release': 'ha sido lanzado',
+    examples: {
+      eyebrow: 'Ejemplos interactivos',
+      title: 'Un lanzamiento, cada espacio de trabajo',
+      description:
+        'Explore un lanzamiento de producto conectado en seis experiencias de Univer Office SDK totalmente editables, desde la planificación y la narrativa hasta la colaboración visual y los PDF.',
+    },
+    customer: {
+      title: 'Con la confianza de equipos y empresas de todos los sectores',
+    },
+    logocloud: {
+      title: 'Con la confianza de equipos y empresas de todos los sectores',
+    },
+    scenes: {
+      title: 'Impulsa cada flujo de trabajo',
+      subtitle: 'Hojas de cálculo, documentos, presentaciones y más',
+      sheets: {
+        title: 'Hojas de cálculo',
+        desc: 'Interfaz familiar similar a Excel. Admite más de 500 funciones, referencias entre hojas, clasificación y filtrado, paneles congelados y edición de celdas de texto enriquecido.',
+      },
+      docs: {
+        'reference-language-notice':
+          'Esta página de API está disponible actualmente en inglés. Las firmas y los identificadores no cambian con el idioma.',
+        title: 'Documentos',
+        desc: 'Editor de texto enriquecido tipo Word con estadísticas de documentos, enlaces en texto enriquecido, estilos de párrafo, tablas, listas, encabezados, pies y comentarios.',
+      },
+      slides: {
+        title: 'Presentaciones',
+        desc: 'Editor de diapositivas tipo PowerPoint con SmartArt editable, gráficos, diseño de tablas y renderizado Canvas2D uniforme entre plataformas.',
+      },
+      bases: {
+        title: 'Bases',
+        desc: 'Aplicaciones empresariales basadas en tablas con modelado de campo, múltiples vistas, administración de registros y flujos de trabajo de datos con poco código.',
+      },
+      boards: {
+        title: 'Tableros',
+        desc: 'Lienzo infinito para colaboración visual con fondos de imagen, contenedores, formas, impresión y exportación PNG/JPEG.',
+      },
+      pdf: {
+        title: 'PDF',
+        desc: 'Cree, edite, recorra de forma continua e imprima páginas PDF con texto, imágenes, tablas, listas y anotaciones.',
+      },
+    },
+    devexp: {
+      title: 'Creado para desarrolladores',
+      subtitle: 'Un marco de trabajo completo con arquitectura de microkernel + complemento. Comience en minutos.',
+      step1: {
+        title: 'Instalar',
+        desc: 'Instale los paquetes principales de Web SDK mediante npm, hilo o pnpm.',
+      },
+      step2: {
+        title: 'Elija el modo',
+        desc: 'Modo preestablecido para una integración rápida a través de paquetes preestablecidos; Modo de complemento para un control detallado mediante el registro manual de complementos.',
+      },
+      step3: {
+        title: 'Configurar',
+        desc: 'Inicializar la instancia de Web SDK y cargar los complementos y recursos locales necesarios.',
+      },
+      step4: {
+        title: 'Renderizar',
+        desc: 'Montar en un elemento DOM, cargar datos y renderizar la edición interfaz.',
+      },
+      preset: {
+        label: 'Preset',
+      },
+      plugin: {
+        label: 'Plugin',
+      },
+      copy: 'Copiar',
+      copied: 'Copiado',
+    },
+    enterprise: {
+      title: 'Rendimiento listo para empresas',
+      subtitle: 'Puntos de referencia verificados para cargas de trabajo de producción',
+      metric1: {
+        label: 'Cargar 1 millón de celdas',
+        suffix: 's',
+      },
+      metric2: {
+        label: 'Desplazar 6 millones de celdas',
+        suffix: 'FPS',
+      },
+      metric3: {
+        label: '20 000 fórmulas',
+        suffix: 's',
+      },
+      metric4: {
+        label: 'Concurrentes usuarios',
+        suffix: '+',
+      },
+      feature1: {
+        title: 'Alto rendimiento',
+        desc: 'Motor de renderizado Canvas2D con 50–60 FPS con desplazamiento de hasta 6 millones de celdas.',
+      },
+      feature2: {
+        title: 'Motor de fórmulas',
+        desc: 'Más de 500 funciones integradas, funciones personalizadas, fórmulas de matriz y rangos con nombre.',
+      },
+      feature3: {
+        title: 'Colaboración',
+        desc: 'Colaboración en tiempo real con algoritmo OT y resolución de conflictos.',
+      },
+      feature4: {
+        title: 'Importación y exportación',
+        desc: 'Importe y exporte formatos habituales como xlsx, csv, tsv, docx, pptx y pdf.',
+      },
+      feature5: {
+        title: 'Imprimir y PDF',
+        desc: 'Imprima contenido, genere archivos PDF y exporte gráficos y otros contenidos visuales como imágenes.',
+      },
+      feature6: {
+        title: 'Implementación',
+        desc: 'Combina capacidades de backend con Server SDK y despliega tu propia aplicación.',
+      },
+      feature7: {
+        title: 'Modo oscuro',
+        desc: 'Varios temas integrados con soporte para el modo oscuro.',
+      },
+      feature8: {
+        title: 'Extensibilidad de complementos',
+        desc: 'Más de 100 complementos oficiales para ampliar fácilmente hojas, documentos y diapositivas.',
+      },
+      feature9: {
+        title: 'Internacionalización',
+        desc: 'Soporte multilingüe y local para usuarios globales.',
+      },
+      feature10: {
+        title: 'Multiplataforma',
+        desc: 'Soporte web, Node.js y dispositivos móviles con una base de código.',
+      },
+      feature11: {
+        title: 'Historial de edición',
+        desc: 'Realice un seguimiento de cada cambio con deshacer, rehacer y restaurar la versión.',
+      },
+      feature12: {
+        title: 'Visualización de datos',
+        desc: 'Tablas dinámicas, gráficos y formato condicional para obtener información clara.',
+      },
+    },
+    headless: {
+      title: 'Headless Univer',
+      subtitle: 'Procese documentos en el servidor con soporte nativo para IA y automatización',
+      feature1: {
+        title: 'Node.js Soporte',
+        desc: 'Ejecute headless Univer directamente en Node.js sin un navegador.',
+      },
+      feature2: {
+        title: 'Sin representación de interfaz de usuario',
+        desc: 'Excluya complementos de interfaz de usuario y céntrese en los datos y la computación.',
+      },
+      feature3: {
+        title: 'Arquitectura isomorfa',
+        desc: 'Reutilice la misma base de código en el navegador y el servidor.',
+      },
+      feature4: {
+        title: 'IA y automatización',
+        desc: 'Los LLM y los agentes pueden llamar directamente a la API de Facade para lectura/escritura y análisis automatizados de documentos.',
+      },
+    },
+    server: {
+      title: 'Combine las capacidades de su servidor',
+      description:
+        'Combine la colaboración en tiempo real, la conversión de archivos y las extensiones de Server SDK según las necesidades de su aplicación.',
+      collaboration: {
+        title: 'Colaboración en tiempo real',
+        description:
+          'Permita que los equipos editen el mismo contenido con sincronización de documentos y resolución de conflictos.',
+      },
+      conversion: {
+        title: 'Conversión de archivos',
+        description:
+          'Convierta entre archivos de Office y datos de documentos, de forma independiente o junto con los servicios de colaboración.',
+      },
+      extensions: {
+        title: 'Extensiones de colaboración',
+        description: 'Añada historial, comentarios y Worktree según lo necesite su flujo de colaboración.',
+      },
+      application: {
+        title: 'Los servicios de su aplicación',
+        description:
+          'Conecte la autenticación, los permisos y el almacenamiento existentes. Despliegue y gestione en su propio entorno.',
+      },
+      cta: 'Leer la documentación de Server SDK',
+    },
+    ecosystem: {
+      title: 'Extienda con complementos e integraciones',
+      subtitle: 'Construya un ecosistema rico',
+      plugins: {
+        title: 'Complementos',
+        desc: 'Más de 100 complementos oficiales que cubren hojas, documentos, diapositivas, colaboración y más.',
+        cta: 'Ver complementos',
+      },
+      integrations: {
+        title: 'Integraciones',
+        desc: 'React, Vue, Angular, Next.js, Astro, componentes web y JS simple.',
+        cta: 'Ver integraciones',
+      },
+      community: {
+        title: 'Comunidad',
+        desc: 'Comparta experiencias de integración, comunique problemas y participe en la comunidad en GitHub.',
+        cta: 'Únase en GitHub',
+      },
+    },
     cta: {
       title: 'La próxima experiencia Office.\nCréela usted.',
       description:
         'Combine hojas de cálculo, documentos y más con Univer Office SDK.\nCree un producto donde las personas y los agentes de IA creen juntos.',
       start: 'Empezar a crear',
     },
-    title: 'Documentación de Univer',
-    search: 'Buscar guías',
-    start: 'Inicio rápido',
-    install: 'Instalar',
-    tryDemo: 'Probar',
-    close: 'Cerrar demo',
-    enterFullscreen: 'Entrar en pantalla completa',
-    exitFullscreen: 'Salir de pantalla completa',
-    layout: 'Diseño del documento',
-    modern: 'Moderno',
-    traditional: 'Clásico',
-    integrations: 'Integraciones',
-    integrateIn: 'Integrar en {framework}',
-    sheets: 'Hojas de cálculo y fórmulas',
-    docs: 'Texto enriquecido y diseño',
-    slides: 'Diapositivas y presentaciones',
-    bases: 'Tablas y vistas relacionales',
-    boards: 'Pizarras y mapas mentales',
-    pdfs: 'Lectura y anotación de PDF',
-    browseIcons: 'Ver los {count} iconos',
-    copyIconImport: 'Haz clic en un icono para copiar su import de React.',
-    serverSummary: 'Añade colaboración en tiempo real y conversión de archivos de Office a tu servidor Node.js.',
-    aiSummary:
-      'Crea una CLI de Office para que los agentes editen documentos y te envíen los cambios para su revisión.',
-    collaboration: 'Colaboración en tiempo real',
-    exchange: 'Importar y exportar archivos',
-    history: 'Historial de versiones',
-    deployment: 'Despliegue',
-    operations: 'Lectura y escritura',
-    review: 'Revisar cambios del agente',
-    inspection: 'Inspección visual',
-    examples: 'Ejemplos de código',
-    formula: 'Calcular una suma',
-    formulaHint: 'C2 muestra 200 y se actualiza al cambiar A2 o B2.',
-    paragraph: 'Formato de párrafo',
-    paragraphHint: 'Añade un título de 18 puntos al final del documento activo.',
-    snapshot: 'Exportar instantánea',
-    snapshotHint: 'Convierte el libro activo a JSON para guardarlo en tu aplicación.',
-    theme: 'Modo oscuro',
-    themeHint: 'Cambia el tema del editor sin volver a crear la instancia.',
-    projects: 'Ejemplos de código abierto',
-    allProjects: 'Todos los ejemplos',
-    openworkspace:
-      'Autoaloja un espacio agéntico que combina siete editores de Office con Drive, Chat, Meet, Mail, Projects y Flows.',
-    officelab:
-      'Organiza archivos de Office como repositorios tipo GitHub donde los agentes abren pull requests Worktree para revisar.',
-    copilot: 'Conecta un modelo a un editor de React para hacer preguntas y modificar archivos desde el chat.',
-    cli: 'Deja que un agente edite archivos locales de Office y revisa los cambios en el navegador.',
-    mcpSummary:
-      'Permite que tu agente de programación consulte la documentación y las API y genere el código de inicio del editor.',
-    connect: 'Guía de conexión',
-    showcase: {
-      all: 'Todas las demos',
-      embed: 'Integración',
-      baseInDoc: 'Base en un documento',
-      boardInSheet: 'Pizarra como pestaña de hoja',
-      docInBoard: 'Documento en una pizarra',
-      charts: 'Gráficos',
-      pie: 'Gráficos circulares y de anillos',
-      dateAxis: 'Ejes de categorías y fechas',
-      trend: 'Líneas de tendencia',
-      mobile: 'Móvil',
-      budget: 'Presupuesto y gasto real',
-      notes: 'Actas de reuniones',
-      inventory: 'Reposición de inventario',
-      'customization-integration': 'Personalización',
-      menu: 'Menús personalizados',
-      formula: 'Fórmulas personalizadas',
-      instances: 'Instancias independientes',
+    features: {
+      conbination: {
+        title: 'Complementos completos para diversos productos',
+      },
+      integration: {
+        title: 'Integración en cualquier lugar',
+      },
+      performance: {
+        title: 'Rendimiento incomparable',
+      },
+      customizability: {
+        title: 'Personalice todo',
+      },
     },
-    copyMcp: 'Copiar la URL del servidor MCP',
   },
   blog: {
     title: 'Blog',

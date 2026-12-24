@@ -1,24 +1,23 @@
 'use client'
 
 import ChartUIEnUS from '@univerjs-pro/chart-ui/locale/en-US'
-import { replaceSmartArtTextContent, ShapeFillEnum } from '@univerjs-pro/engine-shape'
+import { replaceSmartArtTextContent } from '@univerjs-pro/engine-shape'
 import ShapeEditorUIEnUS from '@univerjs-pro/shape-editor-ui/locale/en-US'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
 import { UniverSlidesChartPlugin } from '@univerjs-pro/slides-chart'
-import { UniverSlidesChartMobileUIPlugin, UniverSlidesChartUIPlugin } from '@univerjs-pro/slides-chart-ui'
+import { UniverSlidesChartUIPlugin } from '@univerjs-pro/slides-chart-ui'
 import SlidesChartUIEnUS from '@univerjs-pro/slides-chart-ui/locale/en-US'
 import { UniverSlidesTablePlugin } from '@univerjs-pro/slides-table'
-import { UniverSlidesTableMobileUIPlugin, UniverSlidesTableUIPlugin } from '@univerjs-pro/slides-table-ui'
+import { UniverSlidesTableUIPlugin } from '@univerjs-pro/slides-table-ui'
 import SlidesTableUIEnUS from '@univerjs-pro/slides-table-ui/locale/en-US'
-import { UniverSlidesMobileUIPlugin, UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
+import { UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
 import SlidesUIEnUS from '@univerjs-pro/slides-ui/locale/en-US'
 import { BooleanNumber, mergeLocales, UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { useCallback } from 'react'
 import type { IUniverCanvasProps } from './canvas'
 import { UniverCanvas } from './canvas'
-import { createSlides } from './slides-data'
-import { palette as c, workshop } from './workshop'
+import { homeSlideData } from './slides-data'
 import '@univerjs-pro/shape-editor-ui/lib/index.css'
 import '@univerjs-pro/slides-ui/lib/index.css'
 import '@univerjs-pro/chart-ui/lib/index.css'
@@ -34,92 +33,66 @@ const locales = mergeLocales(ShapeEditorUIEnUS, SlidesUIEnUS, ChartUIEnUS, Slide
 export default function SlidesDemo() {
   const seedSlides = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
     const presentation = univerAPI.getActivePresentation()!
-    const { sessions, waiting } = workshop
-    const notes = {
-      cover: 'Ask the room leads to compare bookings across the two time slots.',
-      demand: `There are ${waiting} more requests than places in the two busiest sessions. Spare seats in other sessions do not clear the queue.`,
-      schedule: 'Check the room, instructor and time for every session.',
-      flow: 'Demonstrate check-in for a single group before opening the desk.',
-      costs:
-        'Compare staffing and materials separately. The two options use the same instructors and differ only in seat count.',
-      scenarios:
-        'Invite nine people from the Sheets queue and five from Bases. Recheck the budget if any unit price changes.',
-      actions: 'Ask both leads to confirm a follow-up session before sending invitations.',
-    }
-    for (const [id, note] of Object.entries(notes)) presentation.getSlideById(id)!.setSpeakerNotes(note)
-    function insertTable(id: string, rows: string[][], widths: number[], top: number, height: number) {
-      const target = presentation.getSlideById(id)!
-      const table = target.insertTable(
-        target.newTable().setValues(rows).setAbsolutePosition(54, top).setSize(732, height).build(),
-      )!
-      widths.forEach((width, i) => table.setColumnWidth(i, width))
-      table.setCellTextStyle(table.getTableRange(), { fs: 12, ff: 'Arial' })
-      table.setCellTextColor(table.getTableRange(), c.ink)
-      rows.forEach((_, i) =>
-        table.setCellBackground(table.getRowsRange(i), i === 0 ? c.tint : i % 2 ? c.paper : c.wash),
-      )
-      table.setCellTextColor(table.getRowsRange(0), c.emphasis)
-      table.setCellTextStyle(table.getRowsRange(0), { bl: BooleanNumber.TRUE })
-    }
-    insertTable(
-      'schedule',
-      [
-        ['Session', 'Lab', 'Room', 'Time', 'Lead'],
-        ...sessions.map((s) => [s.product, s.title, s.room, s.time, s.lead]),
-      ],
-      [128, 270, 104, 116, 114],
-      141,
-      252,
+    const chartSlide = presentation.getSlideById('visuals')!
+    chartSlide.setSpeakerNotes(
+      'These are illustrative template counts, not product benchmarks. Select the chart and edit its embedded data to change the visualization.',
     )
-    insertTable(
-      'scenarios',
-      [
-        ['Plan', 'Admit', 'Waiting', 'New cost', 'Balance'],
-        ...workshop.options.map((o) => [
-          o.label,
-          String(o.accepted),
-          String(o.remaining),
-          `$${o.cost}`,
-          o.balance < 0 ? `−$${-o.balance}` : `$${o.balance}`,
-        ]),
-      ],
-      [222, 110, 120, 140, 140],
-      151,
-      178,
-    )
-    const flow = presentation.getSlideById('flow')!
-    const diagram = flow.insertSmartArt('urn:microsoft.com/office/officeart/2005/8/layout/process1', {
-      left: 58,
-      top: 170,
-      width: 724,
-      height: 112,
+
+    const tableSlide = presentation.getSlideById('comparison')!
+    const table = tableSlide.insertTable(
+      tableSlide
+        .newTable()
+        .setValues([
+          ['UNIVER SLIDES · A toolkit for your story', '', ''],
+          ['Element', 'Use it for', 'Try it here'],
+          ['Rich text', 'Headlines, labels, speaker notes', 'Change a font or emphasis'],
+          ['Shapes', 'Cards, callouts, visual hierarchy', 'Resize, rotate, recolor'],
+          ['Charts', 'Compare values and show trends', 'Edit the source data'],
+          ['Tables', 'Keep a comparison structured', 'Merge, style, insert rows'],
+          ['SmartArt', 'Explain relationships and steps', 'Edit nodes and layouts'],
+        ])
+        .setAbsolutePosition(54, 146)
+        .setSize(732, 266)
+        .build(),
+    )!
+    table.mergeCells({ startRow: 0, endRow: 0, startColumn: 0, endColumn: 2 })
+    table.setColumnWidth(0, 136)
+    table.setColumnWidth(1, 298)
+    table.setColumnWidth(2, 298)
+    table.setCellTextStyle(table.getTableRange(), { fs: 12, ff: 'Arial' })
+    table.setCellBackground(table.getRowsRange(0, 2), '#102A43')
+    table.setCellTextColor(table.getRowsRange(0, 2), '#FFFFFF')
+    table.setCellTextStyle(table.getRowsRange(0, 2), { bl: BooleanNumber.TRUE })
+    for (const row of [2, 4, 6]) table.setCellBackground(table.getRowsRange(row), '#EAF5F2')
+
+    const diagramSlide = presentation.getSlideById('sequence')!
+    const diagram = diagramSlide.insertSmartArt('urn:microsoft.com/office/officeart/2005/8/layout/process1', {
+      left: 68,
+      top: 178,
+      width: 704,
+      height: 111,
     })!
     const data = diagram.getSmartArtData()!
-    const labels = ['Check in', 'Release seats', 'Call waitlist']
-    Object.entries(data.nodes).forEach(([id, node], i) => {
-      diagram.updateSmartArtNode(id, { text: replaceSmartArtTextContent(node.text, labels[i]) })
+    const nodeLabels = ['Create', 'Visualize', 'Present']
+    Object.keys(data.nodes).forEach((nodeId, index) => {
+      diagram.updateSmartArtNode(nodeId, {
+        text: replaceSmartArtTextContent(data.nodes[nodeId].text, nodeLabels[index]),
+      })
     })
-    const styled = structuredClone(diagram.getSmartArtData()!)
-    for (const shape of Object.values(styled.presentationShapes)) {
-      if (shape.shapeData.fill?.fillType === ShapeFillEnum.SolidFill) {
-        shape.shapeData.fill.color = shape.dataNodeIds.length ? c.emphasis : c.line
-      }
-    }
-    diagram.setSmartArtData(styled)
+    diagramSlide.setSpeakerNotes(
+      'Use the SmartArt text pane to extend this outline. The layout follows the content tree; each node remains editable.',
+    )
   }, [])
 
   const initialize = useCallback<IUniverCanvasProps['initialize']>(
-    (univer, { container, mobile }) => {
+    (univer) => {
       univer.registerPlugin(UniverSlidesPlugin)
-      univer.registerPlugin(mobile ? UniverSlidesMobileUIPlugin : UniverSlidesUIPlugin)
+      univer.registerPlugin(UniverSlidesUIPlugin)
       univer.registerPlugin(UniverSlidesChartPlugin)
-      univer.registerPlugin(mobile ? UniverSlidesChartMobileUIPlugin : UniverSlidesChartUIPlugin)
+      univer.registerPlugin(UniverSlidesChartUIPlugin)
       univer.registerPlugin(UniverSlidesTablePlugin)
-      univer.registerPlugin(mobile ? UniverSlidesTableMobileUIPlugin : UniverSlidesTableUIPlugin)
-      univer.createUnit(
-        UniverInstanceType.UNIVER_SLIDE,
-        createSlides(container.clientWidth, container.clientHeight, mobile),
-      )
+      univer.registerPlugin(UniverSlidesTableUIPlugin)
+      univer.createUnit(UniverInstanceType.UNIVER_SLIDE, homeSlideData)
 
       const univerAPI = FUniver.newAPI(univer)
       return { api: univerAPI, onRendered: () => seedSlides(univerAPI) }

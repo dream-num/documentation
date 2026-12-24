@@ -286,85 +286,233 @@ const koKRMessages = {
   home: {
     slogan: '고성능, 자유롭게 맞춤 설정하는 Office SDK',
     description:
-      'Univer Office SDK를 사용하면 앱에서 사람과 AI 에이전트가 함께 작업할 수 있습니다. 원하는 도구를 조합해 보세요.',
-    products:
-      '<sheets>스프레드시트</sheets>, <docs>문서</docs>, <slides>프레젠테이션</slides>, <bases>Bases</bases>, <boards>Boards</boards> 및 <pdfs>PDF</pdfs>.',
-    release: 'Univer Office SDK v{version}이 출시되었습니다',
-    customers: '다양한 업계의 팀과 기업이 신뢰합니다',
+      'Univer Office SDK는 통합 Office 런타임을 제품에 제공하여 사람과 AI 에이전트의 협업을 지원합니다. 자유롭게 조합하고 임베드할 수 있는 도구: ',
+    'description-split': ', ',
+    'description-period': '을 자유롭게 다룰 수 있습니다.',
+    'description-and': ' 및 ',
+    'description-sheets': '스프레드시트',
+    'description-docs': '문서',
+    'description-slides': '프레젠테이션',
+    'banner-release': '이 출시되었습니다',
+    examples: {
+      eyebrow: '인터랙티브 예제',
+      title: '하나의 출시, 모든 워크스페이스',
+      description:
+        '기획과 스토리텔링부터 시각적 협업과 PDF까지, 편집 가능한 여섯 가지 Univer Office SDK 경험으로 연결된 제품 출시 과정을 살펴보세요.',
+    },
+    customer: {
+      title: '다양한 업계의 팀과 기업이 신뢰합니다',
+    },
+    logocloud: {
+      title: '다양한 업계의 팀과 기업이 신뢰합니다',
+    },
+    scenes: {
+      title: '모든 워크플로를 강화하세요',
+      subtitle: '스프레드시트, 문서, 프레젠테이션 등',
+      sheets: {
+        title: '스프레드시트',
+        desc: '익숙한 Excel 스타일 인터페이스입니다. 500개 이상의 함수, 시트 간 참조, 정렬 및 필터링, 틀 고정, 셀 서식 있는 텍스트 편집을 지원합니다.',
+      },
+      docs: {
+        'reference-language-notice':
+          '이 API 페이지의 본문은 현재 영어로 제공됩니다. 코드 시그니처와 식별자는 언어에 따라 바뀌지 않습니다.',
+        title: '문서',
+        desc: '문서 통계, 리치 텍스트 링크, 단락 스타일, 표, 목록, 머리글, 바닥글, 주석을 지원하는 Word 스타일 편집기입니다.',
+      },
+      slides: {
+        title: '프레젠테이션',
+        desc: '편집 가능한 SmartArt, 차트, 표 디자인과 일관된 크로스 플랫폼 Canvas2D 렌더링을 제공하는 PowerPoint 스타일 편집기입니다.',
+      },
+      bases: {
+        title: 'Bases',
+        desc: '필드 모델링, 여러 보기, 레코드 관리, 로우 코드 데이터 워크플로를 제공하는 테이블 기반 비즈니스 앱입니다.',
+      },
+      boards: {
+        title: 'Boards',
+        desc: '이미지 배경, 컨테이너, 도형, 인쇄, PNG/JPEG 내보내기를 지원하는 시각적 협업용 무한 캔버스입니다.',
+      },
+      pdf: {
+        title: 'PDF',
+        desc: '텍스트, 이미지, 표, 목록, 주석이 있는 PDF 페이지를 만들고 편집하며 연속 탐색하고 인쇄합니다.',
+      },
+    },
+    devexp: {
+      title: '개발자를 위해 설계되었습니다',
+      subtitle: '마이크로커널 + 플러그인 아키텍처 기반의 풀스택 프레임워크입니다. 몇 분 안에 시작할 수 있습니다.',
+      step1: {
+        title: '설치',
+        desc: 'npm, yarn 또는 pnpm으로 Web SDK 핵심 패키지를 설치합니다.',
+      },
+      step2: {
+        title: '모드 선택',
+        desc: 'Preset 모드는 프리셋 패키지로 빠르게 통합하며, Plugin 모드는 플러그인을 직접 등록하여 세밀하게 제어합니다.',
+      },
+      step3: {
+        title: '구성',
+        desc: 'Web SDK 인스턴스를 초기화하고 필요한 플러그인과 로케일 리소스를 로드합니다.',
+      },
+      step4: {
+        title: '렌더링',
+        desc: 'DOM 요소에 마운트하고 데이터를 로드하여 편집 인터페이스를 렌더링합니다.',
+      },
+      preset: {
+        label: 'Preset',
+      },
+      plugin: {
+        label: 'Plugin',
+      },
+      copy: '복사',
+      copied: '복사됨',
+    },
+    enterprise: {
+      title: '엔터프라이즈급 성능',
+      subtitle: '프로덕션 워크로드에서 검증된 벤치마크',
+      metric1: {
+        label: '100만 셀 로드',
+        suffix: '초',
+      },
+      metric2: {
+        label: '600만 셀 스크롤',
+        suffix: ' FPS',
+      },
+      metric3: {
+        label: '2만 개 수식',
+        suffix: '초',
+      },
+      metric4: {
+        label: '동시 사용자',
+        suffix: '+',
+      },
+      feature1: {
+        title: '고성능',
+        desc: 'Canvas2D 렌더링 엔진으로 600만 셀까지 스크롤해도 50~60 FPS를 유지합니다.',
+      },
+      feature2: {
+        title: '수식 엔진',
+        desc: '500개 이상의 기본 제공 함수와 사용자 지정 함수, 배열 수식, 이름이 지정된 범위를 지원합니다.',
+      },
+      feature3: {
+        title: '협업',
+        desc: 'OT 알고리즘과 충돌 해결을 이용한 실시간 협업을 지원합니다.',
+      },
+      feature4: {
+        title: '가져오기 및 내보내기',
+        desc: 'xlsx, csv, tsv, docx, pptx, pdf 등 일반적인 형식의 가져오기와 내보내기를 지원합니다.',
+      },
+      feature5: {
+        title: '인쇄 및 PDF',
+        desc: '인쇄와 PDF 출력을 지원하며, 차트 등의 콘텐츠를 이미지로 내보낼 수 있습니다.',
+      },
+      feature6: {
+        title: '배포',
+        desc: 'Server SDK로 필요한 백엔드 기능을 조합하고 자체 앱에 배포합니다.',
+      },
+      feature7: {
+        title: '다크 모드',
+        desc: '다양한 테마를 기본 제공하며 다크 모드를 지원합니다.',
+      },
+      feature8: {
+        title: '플러그인 확장성',
+        desc: '100개 이상의 공식 플러그인으로 Sheets, Docs, Slides를 쉽게 확장합니다.',
+      },
+      feature9: {
+        title: '국제화',
+        desc: '전 세계 사용자를 위한 다국어 및 로케일 지원을 제공합니다.',
+      },
+      feature10: {
+        title: '크로스 플랫폼',
+        desc: '하나의 코드베이스로 Web, Node.js, 모바일을 지원합니다.',
+      },
+      feature11: {
+        title: '편집 기록',
+        desc: '모든 변경을 추적하고 실행 취소, 다시 실행, 버전 복원을 지원합니다.',
+      },
+      feature12: {
+        title: '데이터 시각화',
+        desc: '피벗 테이블, 차트, 조건부 서식으로 데이터를 명확하게 보여 줍니다.',
+      },
+    },
+    headless: {
+      title: 'Headless Univer',
+      subtitle: 'AI와 자동화를 기본 지원하는 서버 측 문서 처리',
+      feature1: {
+        title: 'Node.js 지원',
+        desc: '브라우저 없이 Node.js에서 headless Univer를 직접 실행합니다.',
+      },
+      feature2: {
+        title: 'UI 렌더링 없음',
+        desc: 'UI 플러그인을 제외하고 데이터와 계산에 집중합니다.',
+      },
+      feature3: {
+        title: '동형 아키텍처',
+        desc: '동일한 코드베이스를 브라우저와 서버에서 재사용합니다.',
+      },
+      feature4: {
+        title: 'AI 및 자동화',
+        desc: 'LLM과 에이전트가 Facade API를 직접 호출하여 문서를 자동으로 읽고, 쓰고, 분석할 수 있습니다.',
+      },
+    },
+    server: {
+      title: '서버도 필요한 기능만 조합하세요',
+      description:
+        'Server SDK의 실시간 협업, 파일 변환, 확장 모듈을 필요한 만큼 조합하여 기존 업무 시스템에 추가하세요.',
+      collaboration: {
+        title: '실시간 협업',
+        description: '문서 동기화와 충돌 해결을 통해 팀이 같은 콘텐츠를 함께 편집할 수 있습니다.',
+      },
+      conversion: {
+        title: '파일 변환',
+        description: 'Office 파일과 문서 데이터를 상호 변환하며, 단독으로 또는 협업 서비스와 함께 사용할 수 있습니다.',
+      },
+      extensions: {
+        title: '협업 확장',
+        description: '필요에 따라 기록, 댓글, Worktree를 추가하여 협업 흐름을 확장하세요.',
+      },
+      application: {
+        title: '기존 업무 서비스',
+        description: '기존 인증, 권한, 데이터 저장소를 연결하고 직접 배포 및 관리하세요.',
+      },
+      cta: 'Server SDK 문서 보기',
+    },
+    ecosystem: {
+      title: '플러그인과 통합으로 확장하세요',
+      subtitle: '풍부한 생태계 위에서 구축하세요',
+      plugins: {
+        title: '플러그인',
+        desc: 'Sheets, Docs, Slides, 협업 등을 아우르는 100개 이상의 공식 플러그인입니다.',
+        cta: '플러그인 보기',
+      },
+      integrations: {
+        title: '통합',
+        desc: 'React, Vue, Angular, Next.js, Astro, Web Components 및 순수 JS를 지원합니다.',
+        cta: '통합 보기',
+      },
+      community: {
+        title: '커뮤니티',
+        desc: 'GitHub에서 통합 경험을 공유하고, 문제와 제안을 전달하며, 커뮤니티 토론에 참여하세요.',
+        cta: 'GitHub 참여하기',
+      },
+    },
     cta: {
       title: '다음 세대의 Office 경험,\n당신이 만드세요.',
       description:
         'Univer Office SDK로 스프레드시트, 문서 등의 기능을 자유롭게 조합하세요.\n사람과 AI 에이전트가 함께 창조하는 제품을 만드세요.',
       start: '만들기 시작',
     },
-    title: 'Univer 개발자 문서',
-    search: '가이드, API, 예제 검색',
-    start: '빠른 시작',
-    install: '설치',
-    tryDemo: '체험',
-    close: '데모 닫기',
-    enterFullscreen: '전체 화면으로 전환',
-    exitFullscreen: '전체 화면 종료',
-    layout: '문서 레이아웃',
-    modern: '모던',
-    traditional: '클래식',
-    integrations: '프레임워크 통합',
-    integrateIn: '{framework}에 통합하기',
-    sheets: '스프레드시트 및 수식',
-    docs: '서식 있는 문서와 레이아웃',
-    slides: '슬라이드와 프레젠테이션',
-    bases: '관계형 테이블 및 보기',
-    boards: '화이트보드와 마인드맵',
-    pdfs: 'PDF 보기 및 주석',
-    browseIcons: '아이콘 {count}개 모두 보기',
-    copyIconImport: '아이콘을 클릭하면 React import 문이 복사됩니다.',
-    serverSummary: '기존 Node.js 서버에 실시간 협업과 Office 파일 변환 기능을 추가하세요.',
-    aiSummary: '에이전트가 문서를 편집하고 사람에게 변경 사항 검토를 요청할 수 있도록 Office CLI를 구축하세요.',
-    collaboration: '실시간 협업',
-    exchange: '파일 가져오기 및 내보내기',
-    history: '버전 기록',
-    deployment: '배포 가이드',
-    operations: '문서 읽기 및 쓰기',
-    review: '에이전트 편집 검토',
-    inspection: '시각적 검사',
-    examples: '코드 예제',
-    formula: '합계 계산',
-    formulaHint: 'C2에 합계 200이 표시되며 A2 또는 B2를 변경하면 자동으로 다시 계산됩니다.',
-    paragraph: '단락 서식',
-    paragraphHint: '현재 문서 끝에 18포인트 크기의 제목을 추가합니다.',
-    snapshot: '스냅샷 내보내기',
-    snapshotHint: '현재 통합 문서를 앱에 저장할 수 있도록 JSON으로 변환합니다.',
-    theme: '다크 모드',
-    themeHint: '인스턴스를 다시 만들지 않고 편집기의 테마를 전환합니다.',
-    projects: '오픈 소스 예제',
-    allProjects: '모든 예제',
-    openworkspace:
-      '7종의 Office 에디터와 Drive, Chat, Meet, Mail, Projects, Flows를 하나로 통합한 자체 호스팅 에이전트 워크스페이스입니다.',
-    officelab: 'GitHub 스타일 저장소에서 Office 파일을 관리하고 AI 에이전트의 Worktree PR을 검토해 병합하세요.',
-    copilot: 'React 편집기에 모델을 연결해 사용자가 채팅으로 질문하고 파일을 편집할 수 있게 하세요.',
-    cli: '에이전트가 로컬 Office 파일을 편집하면 브라우저에서 변경 내용을 검토할 수 있습니다.',
-    mcpSummary: '코딩 에이전트가 문서와 API를 검색하고 편집기 초기화 코드를 생성할 수 있습니다.',
-    connect: '연결 가이드',
-    showcase: {
-      all: '모든 데모',
-      embed: '콘텐츠 삽입',
-      baseInDoc: '문서에 다차원 표 삽입',
-      boardInSheet: '시트 탭에 보드 추가',
-      docInBoard: '보드에 문서 배치',
-      charts: '차트',
-      pie: '원형 및 도넛형 차트',
-      dateAxis: '범주 축과 날짜 축',
-      trend: '추세선 모델',
-      mobile: '모바일',
-      budget: '예산과 실적 비교',
-      notes: '회의록',
-      inventory: '재고 보충 계획',
-      'customization-integration': '사용자 지정',
-      menu: '맞춤 메뉴',
-      formula: '맞춤 수식',
-      instances: '독립적인 편집기 인스턴스',
+    features: {
+      conbination: {
+        title: '다양한 제품을 위한 풍부한 플러그인',
+      },
+      integration: {
+        title: '어디서나 통합',
+      },
+      performance: {
+        title: '탁월한 성능',
+      },
+      customizability: {
+        title: '모든 것을 사용자 지정',
+      },
     },
-    copyMcp: 'MCP 주소 복사',
   },
   blog: {
     title: '블로그',

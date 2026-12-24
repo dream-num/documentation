@@ -287,86 +287,234 @@ const jaJPMessages = {
   home: {
     slogan: '高性能で自由にカスタマイズできる Office SDK',
     description:
-      'Univer Office SDK なら、人と AI エージェントがアプリ内で共同作業できます。組み込める機能は次のとおりです。',
-    products:
-      '<sheets>スプレッドシート</sheets>、<docs>ドキュメント</docs>、<slides>プレゼンテーション</slides>、<bases>Bases</bases>、<boards>Boards</boards>と<pdfs>PDF</pdfs>。',
-    release: 'Univer Office SDK v{version} を公開',
-    customers: '業界を問わず、チームと企業に信頼されています',
+      'Univer Office SDK は統一された Office ランタイムをプロダクトに組み込み、人と AI エージェントの共同作業を支えます。自由に組み合わせて埋め込めるツール：',
+    'description-split': '、',
+    'description-period': '。',
+    'description-and': 'と',
+    'description-sheets': 'スプレッドシート',
+    'description-docs': 'ドキュメント',
+    'description-slides': 'プレゼンテーション',
+    'banner-release': 'がリリースされました',
+    examples: {
+      eyebrow: 'インタラクティブな例',
+      title: 'ひとつのローンチを、すべてのワークスペースで',
+      description:
+        '計画、ストーリーテリング、ビジュアルコラボレーション、PDF まで、6 つの編集可能な Univer Office SDK 体験で一連の製品ローンチをお試しください。',
+    },
+    customer: {
+      title: '業界を問わず、チームと企業に信頼されています',
+    },
+    logocloud: {
+      title: '業界を問わず、チームと企業に信頼されています',
+    },
+    scenes: {
+      title: 'あらゆるワークフローを強化',
+      subtitle: 'スプレッドシート、ドキュメント、プレゼンテーションなど',
+      sheets: {
+        title: 'スプレッドシート',
+        desc: 'Excel 風のインターフェース。500+ の数式、シート間参照、並べ替えとフィルタリング、ウィンドウ枠の固定、リッチテキストセル編集をサポート。',
+      },
+      docs: {
+        'reference-language-notice':
+          'この API ページの本文は現在英語です。コードのシグネチャと識別子は表示言語によって変わりません。',
+        title: 'ドキュメント',
+        desc: 'ドキュメント統計、リッチテキスト内のリンク、段落スタイル、表、リスト、ヘッダー、フッター、コメントに対応した Word 風エディタ。',
+      },
+      slides: {
+        title: 'プレゼンテーション',
+        desc: '編集可能な SmartArt、チャート、表デザイン、クロスプラットフォームで一貫した Canvas2D 描画に対応した PowerPoint 風エディタ。',
+      },
+      bases: {
+        title: 'Bases',
+        desc: 'フィールド設計、複数ビュー、レコード管理、ローコードなデータワークフローに対応した業務データアプリ。',
+      },
+      boards: {
+        title: 'Boards',
+        desc: '画像背景、コンテナ、図形、印刷、PNG/JPEG 書き出しに対応したビジュアル共同編集用の無限キャンバス。',
+      },
+      pdf: {
+        title: 'PDF',
+        desc: 'テキスト、画像、表、リスト、注釈を含む PDF ページの作成、編集、連続表示、印刷。',
+      },
+    },
+    devexp: {
+      title: '開発者のために構築',
+      subtitle: 'マイクロカーネル + プラグインアーキテクチャのフルスタックフレームワーク。数分で開始。',
+      step1: {
+        title: 'インストール',
+        desc: 'npm、yarn、pnpm で Web SDK コアパッケージをインストール。',
+      },
+      step2: {
+        title: 'モード選択',
+        desc: 'Preset モードはプリセットパッケージで迅速に統合。Plugin モードはプラグインを手動登録し、細かな制御を実現。',
+      },
+      step3: {
+        title: '設定',
+        desc: 'Web SDK インスタンスを初期化し、必要なプラグインとロケールリソースを読み込む。',
+      },
+      step4: {
+        title: 'レンダリング',
+        desc: 'DOM 要素にマウントし、データを読み込んで編集界面を描画。',
+      },
+      preset: {
+        label: 'Preset',
+      },
+      plugin: {
+        label: 'Plugin',
+      },
+      copy: 'コピー',
+      copied: 'コピー完了',
+    },
+    enterprise: {
+      title: 'エンタープライズ対応のパフォーマンス',
+      subtitle: '本番ワークロードの検証済みベンチマーク',
+      metric1: {
+        label: '100万セル読み込み',
+        suffix: '秒',
+      },
+      metric2: {
+        label: '600万セルスクロール',
+        suffix: ' FPS',
+      },
+      metric3: {
+        label: '2万数式計算',
+        suffix: '秒',
+      },
+      metric4: {
+        label: '同時接続ユーザー',
+        suffix: '+',
+      },
+      feature1: {
+        title: '高パフォーマンス',
+        desc: 'Canvas2D レンダリングエンジン、600万セルスクロール時も 50–60 FPS を維持。',
+      },
+      feature2: {
+        title: '数式エンジン',
+        desc: '500+ の組み込み関数、カスタム関数、配列数式、名前付き範囲をサポート。',
+      },
+      feature3: {
+        title: '共同編集',
+        desc: 'OT アルゴリズムによるリアルタイム共同編集、競合解決をサポート。',
+      },
+      feature4: {
+        title: 'インポート・エクスポート',
+        desc: 'xlsx、csv、tsv、docx、pptx、pdf など、一般的な形式のインポート・エクスポートに対応。',
+      },
+      feature5: {
+        title: '印刷と PDF',
+        desc: '印刷と PDF 出力に対応し、チャートなどのコンテンツを画像として書き出せます。',
+      },
+      feature6: {
+        title: 'デプロイ',
+        desc: 'Server SDK の必要なバックエンド機能を組み合わせ、自分のアプリとしてデプロイできます。',
+      },
+      feature7: {
+        title: 'ダークモード',
+        desc: '複数のテーマを内蔵し、ダークモードにも対応。',
+      },
+      feature8: {
+        title: 'プラグイン拡張',
+        desc: '100+ の公式プラグインで、スプレッドシート、ドキュメント、プレゼンテーションを簡単に拡張。',
+      },
+      feature9: {
+        title: '国際化',
+        desc: '多言語・ロケール対応で、グローバルユーザーに対応。',
+      },
+      feature10: {
+        title: 'クロスプラットフォーム',
+        desc: 'Web、Node.js、モバイルに対応。1 つのコードベースで複数端末をカバー。',
+      },
+      feature11: {
+        title: '編集履歴',
+        desc: 'すべての変更を記録し、元に戻す、やり直し、バージョン復元に対応。',
+      },
+      feature12: {
+        title: 'データ可視化',
+        desc: 'ピボットテーブル、チャート、条件付き書式でデータを直感的に可視化。',
+      },
+    },
+    headless: {
+      title: 'Headless Univer',
+      subtitle: 'サーバー側でドキュメントを処理し、AI と自動化にネイティブ対応',
+      feature1: {
+        title: 'Node.js 対応',
+        desc: 'Node.js 環境でブラウザなしに headless Univer を直接実行。',
+      },
+      feature2: {
+        title: 'UI なしレンダリング',
+        desc: 'UI プラグインを除外し、データと計算に集中。',
+      },
+      feature3: {
+        title: '同型アーキテクチャ',
+        desc: '同じコードベースをブラウザとサーバーで再利用。',
+      },
+      feature4: {
+        title: 'AI と自動化',
+        desc: 'LLM や Agent が Facade API を直接呼び出し、ドキュメントの自動読み書きと分析を実現。',
+      },
+    },
+    server: {
+      title: 'サーバー側も、必要に応じて組み合わせる',
+      description:
+        'Server SDK のリアルタイム共同編集、ファイル変換、拡張モジュールを必要に応じて組み合わせ、既存の業務システムに追加できます。',
+      collaboration: {
+        title: 'リアルタイム共同編集',
+        description: 'ドキュメントの同期と競合解決を組み込み、チームで同じコンテンツを編集できます。',
+      },
+      conversion: {
+        title: 'ファイル変換',
+        description:
+          'Office ファイルとドキュメントデータを相互変換。単独でも、共同編集サービスと組み合わせても利用できます。',
+      },
+      extensions: {
+        title: '共同編集の拡張',
+        description: '履歴、コメント、Worktree を必要に応じて追加し、共同作業の流れを拡張できます。',
+      },
+      application: {
+        title: '既存の業務サービス',
+        description: '既存の認証、権限管理、データストレージと連携し、自社環境でデプロイ・管理できます。',
+      },
+      cta: 'Server SDK ドキュメントを読む',
+    },
+    ecosystem: {
+      title: 'プラグインと統合で拡張',
+      subtitle: '豊かなエコシステムの上に構築',
+      plugins: {
+        title: 'プラグイン',
+        desc: 'スプレッドシート、ドキュメント、プレゼンテーション、共同編集などをカバーする 100+ の公式プラグイン。',
+        cta: 'プラグインを見る',
+      },
+      integrations: {
+        title: '統合',
+        desc: 'React、Vue、Angular、Next.js、Astro、Web Components、プレーン JS。',
+        cta: '統合を見る',
+      },
+      community: {
+        title: 'コミュニティ',
+        desc: 'GitHub で導入の経験を共有し、問題や提案を報告して、コミュニティの議論に参加できます。',
+        cta: 'GitHub で参加',
+      },
+    },
     cta: {
       title: '次の Office 体験を、\nあなたの手で。',
       description:
         'Univer Office SDK でスプレッドシート、ドキュメントなどの機能を自由に組み合わせ、\n人と AI Agent がともに創造する製品をつくりましょう。',
       start: '開発を始める',
     },
-    title: 'Univer 開発者ドキュメント',
-    search: 'ドキュメントを検索',
-    start: 'クイックスタート',
-    install: '導入',
-    tryDemo: '試す',
-    close: 'デモを閉じる',
-    enterFullscreen: '全画面表示にする',
-    exitFullscreen: '全画面表示を終了',
-    layout: '文書レイアウト',
-    modern: 'モダン',
-    traditional: '従来版',
-    integrations: 'フレームワーク連携',
-    integrateIn: '{framework} に統合する',
-    sheets: '表計算と数式',
-    docs: 'リッチテキストと組版',
-    slides: 'スライドとプレゼンテーション',
-    bases: '多次元テーブルとビュー',
-    boards: 'ホワイトボードとマインドマップ',
-    pdfs: 'PDF の閲覧と注釈',
-    browseIcons: '全 {count} 個のアイコンを見る',
-    copyIconImport: 'アイコンをクリックして React のインポート文をコピー',
-    serverSummary: '既存の Node.js サーバーにリアルタイム共同編集と Office ファイル変換を組み込めます。',
-    aiSummary: 'Office CLI を構築し、エージェントが文書を編集して人にレビューを依頼できるようにします。',
-    collaboration: 'リアルタイム共同編集',
-    exchange: 'ファイルの入出力',
-    history: '変更履歴',
-    deployment: 'デプロイガイド',
-    operations: '文書の読み書き',
-    review: 'エージェントの編集を確認',
-    inspection: '視覚的な検証',
-    examples: 'コード例',
-    formula: '合計を計算',
-    formulaHint: 'C2 に合計の 200 が表示され、A2 または B2 の変更時に再計算されます。',
-    paragraph: '段落の書式',
-    paragraphHint: '現在のドキュメントの末尾に 18 ポイントの見出しを追加します。',
-    snapshot: 'スナップショット',
-    snapshotHint: '現在のブックをアプリで保存できるように JSON に変換します。',
-    theme: 'ダークモード',
-    themeHint: 'インスタンスを作り直さずに、エディターの配色を切り替えます。',
-    projects: 'オープンソースの実装例',
-    allProjects: 'すべての実装例',
-    openworkspace:
-      '7 つの Office エディタと Drive、Chat、Meet、Mail、Projects、Flows を統合したセルフホスト型ワークスペース。',
-    officelab:
-      'GitHub 風のリポジトリで Office ファイルを管理し、AI エージェントの Worktree PR をレビューしてマージできます。',
-    copilot: 'React エディターにモデルを接続し、チャットでの質問やファイル編集に対応します。',
-    cli: 'エージェントがローカルの Office ファイルを編集し、ユーザーがブラウザーで変更を確認します。',
-    mcpSummary: 'コーディングエージェントがドキュメントや API を検索し、エディターの初期化コードを生成できます。',
-    connect: '接続ガイド',
-    showcase: {
-      all: 'すべてのデモ',
-      embed: '埋め込み',
-      baseInDoc: '文書に多次元表を挿入',
-      boardInSheet: 'シートタブにボードを追加',
-      docInBoard: 'ボードに文書を配置',
-      charts: 'グラフ',
-      pie: '円とドーナツのグラフ',
-      dateAxis: '項目軸と日付軸',
-      trend: '近似曲線',
-      mobile: 'モバイル',
-      budget: '予算と実績の比較',
-      notes: '会議の議事録',
-      inventory: '在庫補充の計画',
-      'customization-integration': 'カスタマイズ',
-      menu: '独自のメニュー',
-      formula: '独自の関数',
-      instances: '独立した複数のエディタ',
+    features: {
+      conbination: {
+        title: '多様な製品のための豊富なプラグイン',
+      },
+      integration: {
+        title: 'どこでも統合',
+      },
+      performance: {
+        title: '比類のないパフォーマンス',
+      },
+      customizability: {
+        title: 'すべてをカスタマイズ',
+      },
     },
-    copyMcp: 'MCP の URL をコピー',
   },
   blog: {
     title: 'ブログ',

@@ -283,86 +283,236 @@ const enUSMessages = {
   },
   home: {
     slogan: 'High-performance, fully customizable Office SDK',
-    description: 'Univer Office SDK lets people and AI agents work together in your app. Embed any combination of',
-    products:
-      '<sheets>spreadsheets</sheets>, <docs>documents</docs>, <slides>presentations</slides>, <bases>Bases</bases>, <boards>Boards</boards> and <pdfs>PDFs</pdfs>.',
-    release: 'Univer Office SDK v{version} released',
-    customers: 'Trusted by teams and companies across industries',
+    description:
+      'Univer Office SDK brings a unified Office runtime into your product, enabling humans and AI agents to work together with freely composable and embeddable ',
+    'description-split': ', ',
+    'description-period': '.',
+    'description-and': ' and ',
+    'description-sheets': 'spreadsheets',
+    'description-docs': 'documents',
+    'description-slides': 'presentations',
+    'banner-release': 'has been released',
+    examples: {
+      eyebrow: 'Interactive examples',
+      title: 'One launch, every workspace',
+      description:
+        'Explore a connected product launch across six fully editable Univer Office SDK experiences — from planning and storytelling to visual collaboration and PDFs.',
+    },
+    customer: {
+      title: 'Trusted by teams and companies across industries',
+    },
+    logocloud: {
+      title: 'Trusted by teams and companies across industries',
+    },
+    scenes: {
+      title: 'Power every workflow',
+      subtitle: 'Spreadsheets, documents, presentations, and more',
+      sheets: {
+        title: 'Spreadsheets',
+        desc: 'Familiar Excel-like interface. Supports 500+ functions, cross-sheet references, sorting & filtering, freeze panes, and rich text cell editing.',
+      },
+      docs: {
+        'reference-language-notice':
+          'This API page is currently available in English. Code signatures and identifiers are the same across languages.',
+        title: 'Documents',
+        desc: 'Word-like rich text editor with document statistics, rich-text links, paragraph styles, tables, lists, headers, footers, and comments.',
+      },
+      slides: {
+        title: 'Presentations',
+        desc: 'PowerPoint-like slide editor with editable SmartArt, charts, table design, and consistent Canvas2D rendering across platforms.',
+      },
+      bases: {
+        title: 'Bases',
+        desc: 'Table-driven business apps with field modeling, multiple views, record management, and low-code data workflows.',
+      },
+      boards: {
+        title: 'Boards',
+        desc: 'Infinite canvas for visual collaboration with image backgrounds, containers, shapes, printing, and PNG/JPEG export.',
+      },
+      pdf: {
+        title: 'PDFs',
+        desc: 'Create and edit PDFs with continuous page scrolling, printing, text, images, tables, lists, and annotations.',
+      },
+    },
+    devexp: {
+      title: 'Built for developers',
+      subtitle: 'A full-stack framework with microkernel + plugin architecture. Get started in minutes.',
+      step1: {
+        title: 'Install',
+        desc: 'Install the core Web SDK packages via npm, yarn, or pnpm.',
+      },
+      step2: {
+        title: 'Choose Mode',
+        desc: 'Preset mode for quick integration via preset packages; Plugin mode for fine-grained control by manually registering plugins.',
+      },
+      step3: {
+        title: 'Configure',
+        desc: 'Initialize the Web SDK instance and load the required plugins and locale resources.',
+      },
+      step4: {
+        title: 'Render',
+        desc: 'Mount to a DOM element, load data, and render the editing interface.',
+      },
+      preset: {
+        label: 'Preset',
+      },
+      plugin: {
+        label: 'Plugin',
+      },
+      copy: 'Copy',
+      copied: 'Copied',
+    },
+    enterprise: {
+      title: 'Enterprise-ready performance',
+      subtitle: 'Verified benchmarks for production workloads',
+      metric1: {
+        label: 'Load 1M cells',
+        suffix: 's',
+      },
+      metric2: {
+        label: 'Scroll 6M cells',
+        suffix: ' FPS',
+      },
+      metric3: {
+        label: '20k formulas',
+        suffix: 's',
+      },
+      metric4: {
+        label: 'Concurrent users',
+        suffix: '+',
+      },
+      feature1: {
+        title: 'High Performance',
+        desc: 'Canvas2D rendering engine with 50–60 FPS scrolling up to 6M cells.',
+      },
+      feature2: {
+        title: 'Formula Engine',
+        desc: '500+ built-in functions, custom functions, array formulas, and named ranges.',
+      },
+      feature3: {
+        title: 'Collaboration',
+        desc: 'Real-time collaboration with OT algorithm and conflict resolution.',
+      },
+      feature4: {
+        title: 'Import & Export',
+        desc: 'Import and export common formats including xlsx, csv, tsv, docx, pptx, and pdf.',
+      },
+      feature5: {
+        title: 'Print & PDF',
+        desc: 'Print content, generate PDFs, and export charts and other visual content as images.',
+      },
+      feature6: {
+        title: 'Deployment',
+        desc: 'Compose backend capabilities with Server SDK and deploy them in your own application.',
+      },
+      feature7: {
+        title: 'Dark Mode',
+        desc: 'Multiple built-in themes with dark mode support.',
+      },
+      feature8: {
+        title: 'Plugin Extensibility',
+        desc: '100+ official plugins to easily extend sheets, docs, and slides.',
+      },
+      feature9: {
+        title: 'Internationalization',
+        desc: 'Multi-language and locale support for global users.',
+      },
+      feature10: {
+        title: 'Cross-Platform',
+        desc: 'Web, Node.js, and mobile support with one codebase.',
+      },
+      feature11: {
+        title: 'Edit History',
+        desc: 'Track every change with undo, redo, and version restore.',
+      },
+      feature12: {
+        title: 'Data Visualization',
+        desc: 'Pivot tables, charts, and conditional formatting for clear insights.',
+      },
+    },
+    headless: {
+      title: 'Headless Univer',
+      subtitle: 'Process documents on the server with native support for AI and automation',
+      feature1: {
+        title: 'Node.js Support',
+        desc: 'Run headless Univer directly in Node.js without a browser.',
+      },
+      feature2: {
+        title: 'No UI Rendering',
+        desc: 'Exclude UI plugins and focus on data and computation.',
+      },
+      feature3: {
+        title: 'Isomorphic Architecture',
+        desc: 'Reuse the same codebase in browser and server.',
+      },
+      feature4: {
+        title: 'AI & Automation',
+        desc: 'LLMs and agents can directly call the Facade API for automated document read/write and analysis.',
+      },
+    },
+    server: {
+      title: 'Compose your server, your way',
+      description:
+        'Combine real-time collaboration, file conversion, and extensions from Server SDK to add the capabilities your application needs.',
+      collaboration: {
+        title: 'Real-time collaboration',
+        description:
+          'Keep teams on the same page with document synchronization and conflict resolution for multiplayer editing.',
+      },
+      conversion: {
+        title: 'File conversion',
+        description: 'Convert between Office files and document data, on its own or alongside collaboration services.',
+      },
+      extensions: {
+        title: 'Collaboration extensions',
+        description: 'Add history, comments, and Worktree as your collaboration workflow needs them.',
+      },
+      application: {
+        title: 'Your application services',
+        description:
+          'Connect your existing authentication, permissions, and data storage. Deploy and manage on your own terms.',
+      },
+      cta: 'Read the Server SDK docs',
+    },
+    ecosystem: {
+      title: 'Extend with plugins & integrations',
+      subtitle: 'Build on a rich ecosystem',
+      plugins: {
+        title: 'Plugins',
+        desc: '100+ official plugins covering sheets, docs, slides, collaboration, and more.',
+        cta: 'View plugins',
+      },
+      integrations: {
+        title: 'Integrations',
+        desc: 'React, Vue, Angular, Next.js, Astro, Web Components, and plain JS.',
+        cta: 'View integrations',
+      },
+      community: {
+        title: 'Community',
+        desc: 'Share integration experience, report issues, and join community discussions on GitHub.',
+        cta: 'Join on GitHub',
+      },
+    },
     cta: {
       title: 'The next Office experience.\nYours to create.',
       description:
         'Compose spreadsheets, documents, and more with Univer Office SDK.\nBuild a product where people and AI agents create together.',
       start: 'Start building',
     },
-    title: 'Univer Documentation',
-    search: 'Search docs and APIs',
-    start: 'Quick start',
-    install: 'Install',
-    tryDemo: 'Try it',
-    close: 'Close demo',
-    enterFullscreen: 'Enter fullscreen',
-    exitFullscreen: 'Exit fullscreen',
-    layout: 'Document layout',
-    modern: 'Modern',
-    traditional: 'Traditional',
-    integrations: 'Integrations',
-    integrateIn: 'Integrate in {framework}',
-    sheets: 'Spreadsheets and formulas',
-    docs: 'Rich text and page layout',
-    slides: 'Slide decks and presentations',
-    bases: 'Relational tables and views',
-    boards: 'Whiteboards and mind maps',
-    pdfs: 'PDF viewing and annotation',
-    browseIcons: 'Browse all {count} icons',
-    copyIconImport: 'Click an icon to copy its React import.',
-    serverSummary: 'Add real-time collaboration and Office file conversion to your Node.js backend.',
-    aiSummary: 'Build an Office CLI so agents can edit documents and submit changes for human review.',
-    collaboration: 'Real-time collaboration',
-    exchange: 'File import and export',
-    history: 'Version history',
-    deployment: 'Deployment',
-    operations: 'Read and write documents',
-    review: 'Review agent edits',
-    inspection: 'Visual inspection',
-    examples: 'Code examples',
-    formula: 'Calculate a total',
-    formulaHint: 'C2 shows 200 and recalculates when you change A2 or B2.',
-    paragraph: 'Style a paragraph',
-    paragraphHint: 'Append an 18 pt heading to the active document.',
-    snapshot: 'Export a snapshot',
-    snapshotHint: 'Serialize the current workbook as JSON to store it in your app.',
-    theme: 'Dark mode',
-    themeHint: 'Switch between light and dark mode without recreating the editor.',
-    projects: 'Open-source examples',
-    allProjects: 'All examples',
-    openworkspace:
-      'Self-host an agentic workplace combining seven Office editors with Drive, Chat, Meet, Mail, Projects, and Flows.',
-    officelab:
-      'Organize Office files as GitHub-style repositories where AI agents open Worktree pull requests for human review.',
-    copilot: 'Connect a model to a React editor so users can ask questions and edit files in chat.',
-    cli: 'Let agents edit local Office files and review their changes in the browser.',
-    mcpSummary: 'Let your coding agent search the docs, look up APIs and generate editor setup code.',
-    connect: 'Setup guide',
-    showcase: {
-      all: 'All demos',
-      embed: 'Compose & embed',
-      baseInDoc: 'Base in a document',
-      boardInSheet: 'Board as a sheet tab',
-      docInBoard: 'Document on a board',
-      charts: 'Charts',
-      pie: 'Pie and doughnut charts',
-      dateAxis: 'Category and date axes',
-      trend: 'Trend lines',
-      mobile: 'Mobile',
-      budget: 'Budget vs. actual',
-      notes: 'Meeting notes',
-      inventory: 'Inventory replenishment',
-      'customization-integration': 'Customization',
-      menu: 'Custom menus',
-      formula: 'Custom formulas',
-      instances: 'Isolated editor instances',
+    features: {
+      conbination: {
+        title: 'Rich plugins for diverse products',
+      },
+      integration: {
+        title: 'Integration Anywhere',
+      },
+      performance: {
+        title: 'Unrivaled Performance',
+      },
+      customizability: {
+        title: 'Customize Everything',
+      },
     },
-    copyMcp: 'Copy MCP URL',
   },
   blog: {
     title: 'Blog',
