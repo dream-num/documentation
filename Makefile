@@ -36,7 +36,7 @@ endif
 # Environment variables
 NEXT_POSTHOG_APIKEY =
 NEXT_PUBLIC_DOCS_SOURCE_REF ?= $(shell git branch --show-current)
-export CLIENT_LICENSE_TEXT
+export UNIVER_LICENSE
 
 OSARCH = linux/amd64
 image_exists=$(shell docker manifest inspect $(CR)/$(NS)/$(REPOSITORY):$(IMAGE_TAG) > /dev/null 2>&1 && echo true || echo false)
@@ -50,7 +50,7 @@ create_builder:
 
 .PHONY: check_license
 check_license:
-	@test -n "$$CLIENT_LICENSE_TEXT" || { echo "CLIENT_LICENSE_TEXT is required to build the documentation image." >&2; exit 1; }
+	@test -n "$$UNIVER_LICENSE" || { echo "UNIVER_LICENSE is required to build the documentation image." >&2; exit 1; }
 
 .PHONY: prepare_build
 prepare_build: check_license create_builder
@@ -74,7 +74,7 @@ endif
 	--build-arg NEXT_POSTHOG_APIKEY=$(NEXT_POSTHOG_APIKEY) \
 	--build-arg NEXT_PUBLIC_DOCS_SOURCE_REF=$(NEXT_PUBLIC_DOCS_SOURCE_REF) \
 	--build-arg NODE_MAX_OLD_SPACE_SIZE=$(NODE_MAX_OLD_SPACE_SIZE) \
-	--secret id=CLIENT_LICENSE_TEXT,env=CLIENT_LICENSE_TEXT \
+	--secret id=CLIENT_LICENSE_TEXT,env=UNIVER_LICENSE \
 	--no-cache-filter build \
 	--builder $(BUILDER) \
 	--platform $(OSARCH) \
@@ -97,7 +97,7 @@ build_image: prepare_build
 	--build-arg PROXY_SSL=$(PROXY_SSL) \
 	--build-arg NEXT_PUBLIC_DOCS_SOURCE_REF=$(NEXT_PUBLIC_DOCS_SOURCE_REF) \
 	--build-arg NODE_MAX_OLD_SPACE_SIZE=$(NODE_MAX_OLD_SPACE_SIZE) \
-	--secret id=CLIENT_LICENSE_TEXT,env=CLIENT_LICENSE_TEXT \
+	--secret id=CLIENT_LICENSE_TEXT,env=UNIVER_LICENSE \
 	--no-cache-filter build \
 	--builder $(BUILDER) \
 	--platform $(OSARCH) \

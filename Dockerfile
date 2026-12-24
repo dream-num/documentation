@@ -38,11 +38,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 # Rebuild this stage when the client license changes, retaining the dependency cache.
 FROM builder AS build
+# The shared documentation runner mounts the client license as CLIENT_LICENSE_TEXT.
 RUN --mount=type=secret,id=CLIENT_LICENSE_TEXT,required=true \
   --mount=type=cache,id=univer-docs-next,target=/app/.next/cache,sharing=locked \
   --mount=type=cache,id=univer-docs-mdx,target=/app/.amamo-mdx/cache,sharing=locked \
   test -s /run/secrets/CLIENT_LICENSE_TEXT \
-  && CLIENT_LICENSE_TEXT="$(cat /run/secrets/CLIENT_LICENSE_TEXT)" \
+  && UNIVER_LICENSE="$(cat /run/secrets/CLIENT_LICENSE_TEXT)" \
   NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}" pnpm build
 
 # Production image, copy all the files and run next

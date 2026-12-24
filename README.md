@@ -21,7 +21,7 @@ Start the development server:
 pnpm dev
 ```
 
-The site will be available at `http://localhost:3030`. For embedded editor demos that require a client license locally, copy `.env.example` to `.env.local` and set `CLIENT_LICENSE_TEXT`.
+The site will be available at `http://localhost:3030`. For embedded editor demos that require a client license locally, copy `.env.example` to `.env.local` and set `UNIVER_LICENSE`. Use a browser license because this value is included in the client bundle.
 
 Build for production:
 

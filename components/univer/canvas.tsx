@@ -146,7 +146,7 @@ export function UniverCanvas({ initialize, locales, pdf = false }: IUniverCanvas
         univer.registerPlugin(mobile ? UniverDocsMobileUIPlugin : UniverDocsUIPlugin)
         univer.registerPlugin(UniverDrawingPlugin)
         univer.registerPlugin(mobile ? UniverDrawingMobileUIPlugin : UniverDrawingUIPlugin)
-        univer.registerPlugin(UniverLicensePlugin, { license: process.env.NEXT_PUBLIC_CLIENT_LICENSE_TEXT })
+        univer.registerPlugin(UniverLicensePlugin, { license: process.env.NEXT_PUBLIC_UNIVER_LICENSE })
         const { api, onRendered } = initialize(univer, { container, mobile })
         apiRef.current = api
         api.addEvent(api.Event.LifeCycleChanged, async (event) => {
