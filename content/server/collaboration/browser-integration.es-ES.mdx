@@ -23,17 +23,29 @@ Los usuarios de ejemplo fijo y los permisos predeterminados están destinados a 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | Muestra los avisos de recuperación de conflictos incorporados. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Sobrescribe el color del cursor de un colaborador remoto; usa la paleta integrada cuando devuelve `undefined`. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Sobrescribe la etiqueta del cursor de Sheets/Docs de un colaborador remoto (síncrona o asíncrona); usa el nombre predeterminado del miembro cuando devuelve `undefined`. |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverSheetsCollaborationPreset } from '@univerjs/preset-sheets-collaboration'
 
-const collaborationPreset = UniverSheetsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverSheetsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
 
-const collaborationPreset = UniverDocsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverDocsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 Por defecto, la interfaz de usuario muestra un aviso de conflicto que indica la razón. La notificación ofrece una recarga después de que la limpieza de caché tenga éxito, y una reiniciación si la limpieza falla. Para ejecutar el flujo de recuperación en la aplicación, establecer `enableDefaultConflictUI: false` en la inicialización existente y manejar el evento directamente.
@@ -74,18 +86,25 @@ univer.registerPlugin(UniverCollaborationClientPlugin, {
 
 Agregue estas opciones al registro de clientes existente y mantenga su configuración de socket y endpoint. Los presets de colaboración de Sheets y Docs utilizan un retraso de bateo de 200 ms y no expongan las opciones de timeout de reconocimiento, por lo que la personalización de estos timeouts requiere modo plugin.
 
-### Avisos de recuperación de conflictos [#client-conflict-notices]
+### Avisos de recuperación de conflictos y cursores remotos [#client-conflict-notices]
 
 `UniverCollaborationClientUIPlugin`
 
 | <span data-config-options="">Opción</span> | Tipo | Valor predeterminado | Efecto |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | Muestra los avisos de recuperación de conflictos incorporados. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Sobrescribe el color del cursor de un colaborador remoto; usa la paleta integrada cuando devuelve `undefined`. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Sobrescribe la etiqueta del cursor de Sheets/Docs de un colaborador remoto (síncrona o asíncrona); usa el nombre predeterminado del miembro cuando devuelve `undefined`. |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverCollaborationClientUIPlugin } from '@univerjs-pro/collaboration-client-ui'
 
-univer.registerPlugin(UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false })
+univer.registerPlugin(UniverCollaborationClientUIPlugin, {
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ## Crear y abrir el mismo documento
@@ -126,6 +145,33 @@ Si el documento se abre pero los cambios no se sincronizan, comprueba la conexi�
 Para editar de forma colaborativa un archivo importado, crea un documento colaborativo a partir de sus datos convertidos; consulta [Importación y exportación de Office](/server/collaboration/extensions/exchange). Los comentarios y el historial requieren sus propios plugins, servicios y permisos; sigue [Módulos de extensión de colaboración](/server/collaboration/extensions).
 
 Para la configuración del panel de historia, vea las guías [Hojas](/guides/sheets/features/edit-history), [Docs](/guides/docs/features/edit-history), [Diapositivas](/guides/slides/features/edit-history), [Juntas](/guides/boards/features/edit-history), y [Bases](/guides/bases/features/edit-history). Véase [Historia de PDF](/guides/pdfs/features/edit-history) para lo que cubre hoy.
+
+### Historial de versiones programático [#web-history]
+
+Importa `@univerjs-pro/edit-history/facade` para listar páginas del historial con `univerAPI.getUnitHistory(unitId, query?)` y restaurar una unidad colaborativa cargada a una revisión anterior con `univerAPI.restoreUnitRevision(unitId, revision)`. La restauración crea una nueva revisión en el servidor, bloquea las ediciones locales hasta que se sincroniza la unidad reemplazada y no se puede deshacer ni rehacer; vuelve a obtener las fachadas de la unidad después. Si el servidor confirmó la restauración pero falla la recarga de la unidad local, `restoreUnitRevision()` lanza `RevisionRestoreReloadError` con `committedRevision` para que la aplicación anfitriona pueda recargar la unidad antes de continuar.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const page = await univerAPI.getUnitHistory(unitId)
+if (page.hasMore) {
+  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+}
+
+try {
+  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+} catch (error) {
+  if (error instanceof RevisionRestoreReloadError) {
+    // Recarga la unidad para sincronizarte con error.committedRevision antes de continuar
+    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
+  } else {
+    throw error
+  }
+}
+```
+
+Consulta [FUniver.getUnitHistory](/reference/facade/univer#getunithistory), [FUniver.restoreUnitRevision](/reference/facade/univer#restoreunitrevision) y [Historial de versiones](/server/collaboration/extensions/history#web-history).
 
 ## Estado de sincronización y reenvíos [#sync-status]
 

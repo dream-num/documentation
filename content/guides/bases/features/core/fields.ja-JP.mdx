@@ -14,6 +14,9 @@ title: フィールド
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | 添付ファイルピッカーが提供するファイルを制限します。 |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | 最大添付ファイルサイズ、バイト単位。 |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | 添付ファイルをアップロードしてメタデータを返します。 |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | ページネーション対応のユーザーおよびグループ検索と ID 解決を行うリモートディレクトリプロバイダー。省略時は静的な `personOptions` と `groupOptions` を使用します。 |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | `kind`、`query`、`offset`、`limit`、任意の `signal` に一致する表示可能なユーザーまたはグループを 1 ページ分検索します。 |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | 関係のないディレクトリエントリを列挙せずに、`kind` に対して保存されたメンバーの `ids` を解決します。 |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | 「人」ピッカーが提供してくれる人。 |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | このオプションを識別する安定したID。 |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | ピッカーに表示されている名前。 |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### ユーザーとグループ
 
-Bases UI プラグインの `personOptions` と `groupOptions` のオプションを使用して、ピッカー候補を渡す。各項目に `id`、`name`、およびオプション `avatar` があります。これらのオプションは、ピッカーの表示のみを制御します。ログインとアクセス許可は、アプリケーションに対する責任を保ちます。
+小規模な静的リストの場合は、`UniverBasesUIPlugin` の `personOptions` および `groupOptions` オプションを通じてピッカー候補を渡します。各項目には `id`、`name`、および任意の `avatar` を指定します。
+
+大規模または権限制御されたディレクトリの場合は、すべてのユーザーやグループを事前読み込みする代わりに `peopleProvider`（`IBasePeopleProvider`）を指定します。ピッカーは必要に応じて `{ kind, query, offset, limit, signal }` で `searchPeople()` を呼び出し、ディレクトリ全体を列挙せずに `{ kind, ids, signal }` で `resolvePeople()` を呼び出して保存済み ID の表示名とアバターを取得します。
+
+`peopleProvider` は `UniverBasesUIPlugin` の登録時に渡すことも、実行時に `univerAPI.getBaseUI().setPeopleProvider(provider)` で更新することもできます（たとえばログイン中のユーザーが切り替わった場合など）。`undefined` を渡すと静的な `personOptions` と `groupOptions` に戻ります。
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// プラグイン登録時に設定
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// または実行時に切り替え（undefined を渡すと静的オプションにフォールバック）
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+これらのオプションはピッカーの表示と解決のみを制御します。認証およびアクセス権限はホストアプリケーション側の責任となります。
 
 ## フィールドの種類
 

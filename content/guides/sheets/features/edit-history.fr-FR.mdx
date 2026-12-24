@@ -79,6 +79,8 @@ const collaborationPreset = UniverSheetsCollaborationPreset({
 | --- | --- | --- | --- |
 | `universerEndpoint` | `string` | `window.location.origin` | URL de base du serveur de collaboration. |
 | `univerContainerId` | `string` | `'app'` | ID DOM du conteneur de l’éditeur. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Personnalise la couleur du curseur des collaborateurs distants. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Résout de façon synchrone ou asynchrone le nom affiché du curseur. |
 
 Ajouter `collaborationPreset` au tableau `presets` de l'appel `createUniver()` existant, et fusionner `CollaborationLocale` dans l'entrée locale correspondante. Définissez `universerEndpoint` à l'URL de base du serveur et `univerContainerId` vers l'ID du conteneur de l'éditeur. Le préréglage compose l'URL d'historique comme `{universerEndpoint}/universer-api/history`, donc utilisez le mode Plugin lorsqu'un `historyServerUrl` ou `viewerPlugins` personnalisé est requis.
 
@@ -147,6 +149,48 @@ Ouvrez le panneau d'historique dans le menu de l'éditeur et sélectionnez une v
 Pour vérifier l'intégration, modifier une valeur de cellule, une formule ou un formatage, attendre que la collaboration confirme le changement, puis inspecter la liste d'historique et le contenu de la version. Réouvrir l'application et redémarrer le service pour confirmer que toutes les données persistaient. Restaurer une version antérieure et confirmer qu'une autre session du navigateur reçoit l'état restauré.
 
 Si la liste est vide, vérifiez d'abord si l'historique a été enregistré pour ce document, puis vérifiez l'ID du document et l'URL du service. Si la visualisation fonctionne mais que la restauration échoue, vérifiez les permissions de restauration et la connexion de collaboration.
+
+### Lister et restaurer via Facade [#list-and-restore-facade]
+
+Interrogez l'historique paginé avec `univerAPI.getUnitHistory(unitId, query?)` et restaurez une unité collaborative vers une révision antérieure avec `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. En mode Plugin, importez `@univerjs-pro/edit-history/facade` (`UniverSheetsCollaborationPreset` l'inclut déjà).
+
+- **Pagination** : passez `lastLabel: page.lastLabel` lorsque `page.hasMore` vaut `true`. Vous pouvez aussi filtrer avec `userIds` ou `origin` dans `query`.
+- **Restauration non annulable** : l'opération doit démarrer en ligne, crée une nouvelle révision serveur et **ne peut pas être annulée ni rétablie** ; les modifications locales restent bloquées pendant la synchronisation de l'unité de remplacement.
+- **Réacquérir les Facades** : une restauration réussie remplace l'instance d'unité chargée ; récupérez de nouvelles références Facade après l'opération.
+- **Gestion d'erreur de rechargement** : interceptez `RevisionRestoreReloadError` depuis `@univerjs-pro/collaboration`. Cette erreur indique que le serveur a déjà validé `error.committedRevision` : rechargez l'unité au lieu de soumettre à nouveau la restauration.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const workbook = univerAPI.getActiveWorkbook()
+if (!workbook) throw new Error('No active unit')
+const unitId = workbook.getId()
+
+// Récupérer la première page et paginer avec lastLabel tant que hasMore vaut true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Réacquérir la Facade de l'unité après restauration
+    const restored = univerAPI.getActiveWorkbook()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Rechargement requis pour la révision validée :', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## Comparer des snapshots [#compare-snapshots]
 

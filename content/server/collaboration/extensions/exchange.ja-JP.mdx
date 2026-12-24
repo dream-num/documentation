@@ -20,7 +20,7 @@ Exchange は共同編集コアおよびファイルストレージと同一の�
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>アップロード · タスク · DL\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>exchange-node を呼出\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集\"| CE\n        Transport -->|\"タスク作成 · ポーリング\"| EE\n        Transport -->|\"アップロード · DL\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Unit の作成 / 読取\"| CS\n        ES -.->|\"元ファイルと出力の読み書き\"| FS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>正式ドキュメントと変更セット\")]\n        FDB[(\"Metadata + Blob<br/>ファイルメタデータと本体\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
 1. **非同期タスクモデルとメモリ内状態**：インポートまたはエクスポートタスクを作成する際、サーバーはリクエスト段階でパラメーター検証、帰属元チェック、Middleware を実行して直ちに `taskID` を返し、形式変換をバックグラウンドで実行します。クライアントはポーリングで進捗と結果を取得します（検証に失敗した場合はタスクが作成されません）。既定の `UniverExchangeService` はタスク状態を単一プロセスのメモリ内に保持します（完了済みタスクは 1 時間保持）。複数レプリカで独立デプロイする場合は同一タスクに対するルーティングのスティッキー性を維持するか、オープンソースコードをベースに共有タスクストアへ差し替えてください。
-2. **File およびコア Service に依存、エクスポートは保存済みバージョンを読み取り**：インポート時は File Service からアップロード済みの元ファイルを読み取り、変換後にコア Service 経由で新しい Unit を作成します（ドキュメントに埋め込まれた画像や添付ファイルは自動的に切り出されて File Service へ保存されます）。エクスポート時はコア Service から保存済みバージョンを読み取り、変換結果を File Service へ書き込んでクライアントが署名付きリンクでダウンロードできるようにします。タスクが終端状態に達すると一時的な入力ファイルは自動的に削除されます。
+2. **File およびコア Service に依存、エクスポートは保存済みバージョンを読み取り**：インポート時は File Service からアップロード済みの元ファイルを読み取り、変換後にコア Service 経由で新しい Unit を作成します（ドキュメントに埋め込まれた画像や添付ファイルは自動的に切り出されて File Service へ保存されます）。エクスポート時はコア Service から保存済みバージョンを読み取り、変換結果を File Service へ書き込んでクライアントが署名付きリンクでダウンロードできるようにします。Sheets の XLSX、CSV、TSV エクスポートでは `@univerjs-pro/exchange-node` を通じて数式が再計算されるため、動的配列・スピル結果を含む完全な計算結果がエクスポートファイルに反映されます。タスクが終端状態に達すると一時的な入力ファイルは自動的に削除されます。
 3. **一元的なライセンス検証と高負荷時の分離**：エクスポートの商用ライセンスと月間利用枠は `@univerjs-pro/exchange-node` が一元的に検証します（HTTP API では `@univerjs/protocol` の `ErrorCode` へマッピングされます）。形式変換は CPU 集約型の処理であるため、高負荷環境ではインポート・エクスポートを独立ノードへ分離できます（[エクスポートのライセンスと利用枠](/server/import-export/license)および[デプロイガイド](/server/deployment)を参照）。
 
 ## ルートと Middleware [#middleware]
@@ -71,6 +71,7 @@ transport.register(exchangeEndpoint);
 ```
 
 - **PDF 対応とアップロード制限**：PDF を変換する場合は `@univerjs-pro/exchange-pdf-node-binding` を追加インストールし、サーバー側のエントリーポイントで `import "@univerjs-pro/exchange-node/pdf"` を実行します。アップロードサイズ上限（`maxUploadBytes`）、タイムアウト（`uploadTimeoutMs`）、および PostgreSQL / S3 の本番ストレージ設定は、すべて[ファイルストレージ](/server/collaboration/extensions/file-storage#integration)の `UniverFileEndpoint` と `UniverFileService` で一元設定します。
+- **WebP 画像**：ドキュメントに WebP 画像が含まれる場合は、カスタムのストレージまたはプロキシの MIME 許可リストで `image/webp` を許可してください。
 - **終了時の解放順序**：終了時は組み立てと逆の順序で解放します。まず `transport` を排出してから `exchangeService` を解放し、最後に依存先の `fileService` とコアサービスを解放します。
 
 ```ts

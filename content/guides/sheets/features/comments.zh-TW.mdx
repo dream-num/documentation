@@ -182,7 +182,7 @@ const result = await cell.addCommentAsync(commentBuilder)
 這些方法都會返回 `FThreadComment`，隨後可以更新、刪除或解決該評論。
 
 - `FWorkbook.getComments()`: 取得工作簿的所有評論
-- `FfWorksheet.getComments()`: 取得工作表的所有評論
+- `FWorksheet.getComments()`: 取得工作表的所有評論
 - `FRange.getComment()`: 取得範圍左上角單元格的評論
 - `FRange.getComments()`: 取得範圍內的所有評論
 
@@ -419,25 +419,60 @@ const disposable = univerAPI.addEvent(univerAPI.Event.BeforeCommentResolve, (par
 
 ## 通用評論操作 [#shared-comment-api]
 
-呼叫這些方法之前，需要先匯入通用評論 Facade 和品類 Facade。品類包中的方法負責建立穩定的錨點，回覆、修改、解決和刪除由通用 API 處理。`getComments()` 只讀取本地狀態；`listCommentsAsync()` 會透過已配置的資料來源同步它已經知道的執行緒，但無法發現伺服器端上的全部執行緒。
+呼叫這些方法之前，需要先匯入通用評論 Facade 和品類 Facade。品類包中的方法負責建立穩定的錨點，回覆、修改、解決、刪除、附件與表情符號回應由通用 API 處理。`getComments()` 只讀取本地狀態；`listCommentsAsync()` 會透過已配置的資料來源同步它已經知道的執行緒，但無法發現伺服器端上的全部執行緒。
+
+- **附件**：建立、回覆或更新評論時傳入 `attachments`（附件資源 ID 陣列）。只要搭配非空的 `attachments` 陣列並傳入 `content: ''`，即可建立純附件評論。
+- **定向回覆**：在 `replyCommentAsync()` 中傳入 `replyToCommentId`，即可針對討論串中的特定主評論或回覆進行回應。
+- **表情符號回應**：透過 `getCommentReactionsAsync()` 讀取目前檢視者的回應摘要，透過 `setCommentReactionAsync()` 切換或設定回應，並透過 `univerAPI.Event.CommentReactionsChanged` 監聽本地或遠端的回應變更。
 
 ```ts
 import '@univerjs/thread-comment/facade'
 
 const [thread] = univerAPI.getComments({ resolved: false })
 if (thread) {
+  // 僅含附件內容的定向回覆
   await univerAPI.replyCommentAsync({
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
-    content: 'Reviewed.',
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: '',
+    attachments: ['attachment-id-1'],
   })
+
+  // 在主評論上設定並檢查表情符號回應
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({
+    ...target,
+    emoji: '👍',
+    active: true,
+  })
+
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
 }
+
+const reactionSub = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
+})
 ```
+
+若要自訂內建評論介面中的標題列、頁尾、選單、連結、附件或編輯器工具列，請在 [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots) 說明的宿主擴充插槽中註冊自訂元件。
 
 ## 共享討論 [#shared-discussions]
 
-共享討論需要透過 [Server SDK](/server/collaboration/extensions) 整合 Comment Service 和 Endpoint，然後在協同和許可證配置完成後，註冊 `@univerjs-pro/thread-comment-datasource` 中的 `UniverThreadCommentDataSourcePlugin`。內建資料來源會訪問 `/universer-api/comment/unit/{unitId}/...` 和 `/universer-api/user/list`，這兩個路由需要由應用提供。
+共享討論需要透過 [Server SDK](/server/collaboration/extensions) 整合 Comment Service 和 Endpoint，然後在協同和許可證配置完成後，註冊 `@univerjs-pro/thread-comment-datasource` 中的 `UniverThreadCommentDataSourcePlugin`。內建資料來源會請求 `/universer-api/comment/unit/{unitId}/...`（包含用於表情符號回應的 `/universer-api/comment/unit/{unitId}/reaction`）與 `/universer-api/user/list`，這些路由需要由應用對外提供。附件與回應的可用性會依據伺服器能力（`supportsCommentAttachments` 與 `supportsCommentReactions`）協商決定；當伺服器未宣告支援回應時，`getCommentReactionsAsync()` 與 `setCommentReactionAsync()` 會回傳 `{ supported: false }`。
 
 ## 圖片與圖表評論 [#object-comments]
 

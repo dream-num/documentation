@@ -182,7 +182,7 @@ const result = await cell.addCommentAsync(commentBuilder)
 これらのメソッドは、更新、削除、または解決できる `FThreadComment` を返します。
 
 - `FWorkbook.getComments()`:ワークブックですべてのコメントを取得します
-- `FfWorksheet.getComments()`:ワークシートのすべてのコメントを取得します
+- `FWorksheet.getComments()`:ワークシートのすべてのコメントを取得します
 - `FRange.getComment()`: 範囲の左上セルのコメントを取得します。
 - `FRange.getComments()`:範囲内のすべてのコメントを取得します
 
@@ -419,25 +419,60 @@ const disposable = univerAPI.addEvent(univerAPI.Event.BeforeCommentResolve, (par
 
 ## 共通のコメント操作 [#shared-comment-api]
 
-これらのメソッドを呼び出す前に、共有コメントファサードと製品ファサードの両方をインポートします。 製品のヘルパーは安定したアンカーを作成し、共有された API は、応答、更新、解像度、削除を処理します。 `getComments()` はローカルの状態のみを読みます。 `listCommentsAsync()`は、構成されたデータソースを通して既に知っているスレッドを同期させます。 サーバーのすべてのスレッドは検出されません。
+これらのメソッドを呼び出す前に、共有コメントファサードと製品ファサードの両方をインポートします。製品ヘルパーは安定したアンカーを作成し、共有 API は返信、更新、解決、削除、添付ファイル、絵文字リアクションを処理します。`getComments()` はローカルの状態のみを読み取ります。`listCommentsAsync()` は構成されたデータソースを通して既に知っているスレッドを同期させます（サーバー上のすべてのスレッドを発見するものではありません）。
+
+- **添付ファイル**: コメントの作成・返信・更新時に `attachments`（添付ファイルのリソース ID 配列）を渡せます。空でない `attachments` 配列とともに `content: ''` を渡すことで、添付ファイルのみのコメントも作成できます。
+- **対象指定の返信**: `replyCommentAsync()` に `replyToCommentId` を渡して、スレッド内の特定のルートコメントまたは返信に対して返信できます。
+- **絵文字リアクション**: `getCommentReactionsAsync()` で現在の閲覧者のリアクション概要を取得し、`setCommentReactionAsync()` でリアクションの切り替えや設定を行い、`univerAPI.Event.CommentReactionsChanged` でローカルまたはリモートのリアクション変更を購読できます。
 
 ```ts
 import '@univerjs/thread-comment/facade'
 
 const [thread] = univerAPI.getComments({ resolved: false })
 if (thread) {
+  // 添付ファイルのみの本文による対象指定の返信
   await univerAPI.replyCommentAsync({
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
-    content: 'Reviewed.',
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: '',
+    attachments: ['attachment-id-1'],
   })
+
+  // ルートコメントの絵文字リアクションを設定・取得
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({
+    ...target,
+    emoji: '👍',
+    active: true,
+  })
+
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
 }
+
+const reactionSub = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
+})
 ```
+
+組み込みのコメント UI でヘッダー、フッター、メニュー、リンク、添付ファイル、またはエディターツールをカスタマイズするには、[`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots) に記載されているホスト拡張スロットにカスタムコンポーネントを登録してください。
 
 ## 共有ディスカッション [#shared-discussions]
 
-共有された議論では、コメントサービスとエンドポイントが[Server SDK](/server/collaboration/extensions)によって統合されます。 コラボレーションとライセンスが構成されると、`UniverThreadCommentDataSourcePlugin`から`@univerjs-pro/thread-comment-datasource`を登録します。 提供されたデータソースは`/universer-api/comment/unit/{unitId}/...`と`/universer-api/user/list`を使用します。 そのため、アプリケーションはこれらのルートを明示する必要があります。
+共有された議論では、コメントサービスとエンドポイントが [Server SDK](/server/collaboration/extensions) によって統合されます。コラボレーションとライセンスが構成されると、`@univerjs-pro/thread-comment-datasource` から `UniverThreadCommentDataSourcePlugin` を登録します。提供されたデータソースは `/universer-api/comment/unit/{unitId}/...`（絵文字リアクション用の `/universer-api/comment/unit/{unitId}/reaction` を含む）と `/universer-api/user/list` を使用するため、アプリケーションはこれらのルートを公開する必要があります。添付ファイルとリアクションの利用可否はサーバーのケイパビリティ（`supportsCommentAttachments` および `supportsCommentReactions`）からネゴシエートされます。サーバーがリアクション対応を通知しない場合、`getCommentReactionsAsync()` と `setCommentReactionAsync()` は `{ supported: false }` を返します。
 
 ## 画像とチャートへのコメント [#object-comments]
 

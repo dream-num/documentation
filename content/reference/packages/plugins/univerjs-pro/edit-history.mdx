@@ -16,7 +16,7 @@ univer.registerPlugin(UniverEditHistoryPlugin, {
 })
 ```
 
-Import the Facade entry to call `univerAPI.compareUnitData(input)`. Register one of the product adapters—Sheets, Docs, Slides, Bases, or Boards history—so the comparison service can interpret that unit type.
+Import the Facade entry to call `univerAPI.getUnitHistory()`, `univerAPI.restoreUnitRevision()`, `univerAPI.compareUnitData()`, and `univerAPI.prepareUnitComparison()`. Register one of the product adapters—Sheets, Docs, Slides, Bases, or Boards history—so the history and comparison services can interpret that unit type.
 
 ## Entry Points
 
@@ -28,6 +28,38 @@ Import the Facade entry to call `univerAPI.compareUnitData(input)`. Register one
 | --- | --- | --- | --- |
 | `historyServerUrl` | `string` | `/universer-api/history` | Base URL shared by history endpoints |
 | `pageSize` | `number` | `20` | Versions requested per page |
+
+## Programmatic history listing and restoration
+
+Use `univerAPI.getUnitHistory(unitId, query?)` to fetch version pages for a loaded unit when the user has view-history permission. The optional `IHistoryListQuery` accepts `userIds?: string[]`, `lastLabel?: string`, and `origin?: HistoryOrigin`. Each call resolves to an `IHistoryPage` containing `versions`, `members`, `hasMore`, and `lastLabel`. When `page.hasMore` is `true`, pass `{ lastLabel: page.lastLabel }` to request the next page.
+
+Use `univerAPI.restoreUnitRevision(unitId, revision)` to restore a loaded collaborative unit to an earlier revision. Restoration creates a new server revision and cannot be undone or redone. Start the restore while online; if the connection drops after submission, the call waits for collaboration to reconnect, acknowledge the restore, and synchronize the replacement unit while blocking local edits. Reacquire any unit Facades (such as workbook or document handles) after restoration completes.
+
+If the server commits the restore but the client fails to reload the replacement unit, `restoreUnitRevision()` rejects with `RevisionRestoreReloadError` (exported by `@univerjs-pro/collaboration`), which exposes `committedRevision`. Reload the unit before continuing rather than resubmitting the restore.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+
+const page = await univerAPI.getUnitHistory(unitId)
+const target = page.versions[0]
+
+if (page.hasMore) {
+  const nextPage = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  console.log('Loaded older versions:', nextPage.versions.length)
+}
+
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Reacquire unit Facades after the replacement unit is loaded.
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Server committed revision', error.committedRevision, '— reload the unit before continuing.')
+    }
+    throw error
+  }
+}
+```
 
 ## Prepared comparisons
 

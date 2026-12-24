@@ -67,6 +67,10 @@ const record = univerAPI.getActiveBase()?.getTables()[0]?.getRecords()[0]
 if (!record) throw new Error('Create a record first')
 
 await record.createCommentAsync('Please confirm the delivery date.')
+
+await record.createCommentAsync('', {
+  attachments: ['file-delivery-schedule'],
+})
 const comments = record.getComments()
 console.log(comments.map(({ root }) => root.id))
 ```
@@ -83,6 +87,8 @@ console.log(comments.map(({ root }) => root.id))
 
 これらのメソッドを呼び出す前に、共有コメントファサードと製品ファサードの両方をインポートします。 製品のヘルパーは安定したアンカーを作成し、共有された API は、応答、更新、解像度、削除を処理します。 `getComments()` はローカルの状態を読み込み、 `listCommentsAsync()`は、設定されたデータソースを介して既に知っているスレッドを同期させます。 サーバーのすべてのスレッドは検出されません。
 
+`replyCommentAsync()` に `replyToCommentId` を渡すとスレッド内の特定のコメントや返信へ対象指定で返信できます。作成・返信・更新時には `attachments`（リソース ID 文字列の配列）を指定でき、`attachments` が空でない場合は `content` を空文字（`''`）にした添付ファイルのみのコメントも有効です。
+
 ```ts
 import '@univerjs/thread-comment/facade'
 
@@ -92,10 +98,45 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### 絵文字リアクション [#reactions]
+
+`getCommentReactionsAsync()` と `setCommentReactionAsync()` で読み込み済みコメントの絵文字リアクションを取得・切り替えし、`univerAPI.Event.CommentReactionsChanged` でローカル／リモートの変更を購読できます。
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+構成されたデータソースがリアクションに対応していない場合、両メソッドは `{ supported: false }` を返します。現在の閲覧者のリアクションを取り消すには `active: false` を渡してください。
+
+コメントのヘッダー、返信添付、リンク、項目メニュー、エディターツールバーをカスタマイズするには、[`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots) が公開するホスト UI 拡張スロットを登録してください。
 
 ## 共有ディスカッション [#shared-discussions]
 

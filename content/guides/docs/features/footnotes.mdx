@@ -1,5 +1,5 @@
 ---
-title: Footnotes and endnotes
+title: References, footnotes, and endnotes
 icon: 'BookOpen'
 ---
 
@@ -17,6 +17,8 @@ icon: 'BookOpen'
       {
         client: '@univerjs-pro/docs-reference',
         facade: '@univerjs-pro/docs-reference/facade',
+        locale: '@univerjs-pro/docs-reference/locale/en-US',
+        worker: '@univerjs-pro/docs-reference/worker',
       },
       {
         client: '@univerjs-pro/docs-reference-ui',
@@ -29,7 +31,18 @@ icon: 'BookOpen'
   }}
 />
 
-Footnotes and endnotes apply to traditional, paginated documents. A footnote is laid out on the page that references it; an endnote is placed according to the document's endnote settings. This API does not support modern documents.
+The **References** ribbon tab provides academic and long-document authoring tools for traditional, paginated documents. It covers:
+
+- **Tables of contents**: insert, update, and configure heading-level entries directly from the References tab.
+- **Footnotes and endnotes**: lay out footnotes on the referencing page, place endnotes at the end of a section or document, navigate between notes, and convert notes between types.
+- **Captions and tables of figures**: label figures, tables, equations, or custom labels with optional chapter numbering, and generate or refresh a table of figures.
+- **Cross-references**: insert `REF`, `PAGEREF`, and `NOTEREF` fields pointing to headings, numbered items, bookmarks, captions, footnotes, or endnotes, with direct navigation to the target.
+- **Citations and bibliographies**: manage document-local and master source libraries and format citations and bibliographies across 12 built-in styles (APA, IEEE, Harvard, Chicago, MLA, GB, GOST Name, GOST Title, ISO 690, ISO 690 Numerical, SIST02, and Turabian).
+- **Keyword indexes and tables of authorities**: mark index entries (`XE`) and legal citations (`TA`), then build and update keyword indexes (`INDEX`) and categorized tables of authorities (`TOA`).
+
+Focused reference fields display inline hints, missing-target or missing-source warnings, and a drag grip to relocate the field. For documents imported from external citation managers such as Zotero or Mendeley, Univer preserves cached field results instead of overwriting them during updates.
+
+This feature set applies to traditional, paginated documents and is not supported in modern documents.
 
 ## Preset mode [#preset-mode]
 
@@ -41,7 +54,7 @@ npm install @univerjs/presets @univerjs/preset-docs-core @univerjs/preset-docs-d
 
 ### Usage
 
-`UniverDocsAdvancedPreset` already includes both plugins. When you use this preset, keep its registration and do not add the plugins again.
+`UniverDocsAdvancedPreset` already includes both reference plugins and their table-of-contents dependencies. When you use this preset, keep its registration and do not add the plugins again.
 
 Combine the core, drawing, and advanced presets, and merge their locale resources. The client license is configured as described in [using a license](/server/license#in-preset-mode).
 
@@ -83,22 +96,28 @@ const { univerAPI } = createUniver({
 ### Installation
 
 ```package-install
-npm install @univerjs-pro/docs-reference @univerjs-pro/docs-reference-ui
+npm install @univerjs-pro/docs-reference @univerjs-pro/docs-reference-ui @univerjs/docs-toc @univerjs/docs-toc-ui
 ```
 
 ### Usage
 
-Add these plugins to a Docs editor with a configured license, and load the UI styles and the locale that matches the editor.
+Add these plugins to a Docs editor with a configured license. Load the locales from `@univerjs-pro/docs-reference` (for evaluated field messages) and `@univerjs-pro/docs-reference-ui` (for ribbon and dialog UI). Because `UniverDocsReferenceUIPlugin` depends on `UniverDocsTocUIPlugin`, also load `@univerjs/docs-toc-ui`'s locale and stylesheet so the table-of-contents controls in the References tab render properly.
 
 ```ts
 import { UniverDocsReferencePlugin } from '@univerjs-pro/docs-reference'
+import ReferenceCoreLocale from '@univerjs-pro/docs-reference/locale/en-US'
 import { UniverDocsReferenceUIPlugin } from '@univerjs-pro/docs-reference-ui'
-import ReferenceLocale from '@univerjs-pro/docs-reference-ui/locale/en-US'
-import { LocaleType } from '@univerjs/core'
+import ReferenceUILocale from '@univerjs-pro/docs-reference-ui/locale/en-US'
+import { LocaleType, mergeLocales } from '@univerjs/core'
+import DocsTocUILocale from '@univerjs/docs-toc-ui/locale/en-US'
 import '@univerjs-pro/docs-reference/facade'
+import '@univerjs/docs-toc-ui/lib/index.css'
 import '@univerjs-pro/docs-reference-ui/lib/index.css'
 
-univerAPI.loadLocales(LocaleType.EN_US, ReferenceLocale)
+univerAPI.loadLocales(
+  LocaleType.EN_US,
+  mergeLocales(ReferenceCoreLocale, ReferenceUILocale, DocsTocUILocale),
+)
 univer.registerPlugin(UniverDocsReferencePlugin)
 univer.registerPlugin(UniverDocsReferenceUIPlugin)
 ```
@@ -117,3 +136,68 @@ if (document) {
 The offset is a UTF-16 position in the main body and counts structural tokens. Insertion returns `null` when the position is invalid, the note content is invalid, the caller lacks permission, or the document is modern. Otherwise it returns a stable note ID. The reference and the note content belong to the same undo step and the same collaboration mutation.
 
 Read notes with `getFootnotes()` / `getEndnotes()` and remove them with `deleteFootnote(noteId)` / `deleteEndnote(noteId)`. `setFootnoteSettings()` and `setEndnoteSettings()` control numbering and placement, and passing `null` clears any explicit settings. Keep the returned note ID for addressing content, because the displayed numbers can change after pagination.
+
+## Reference fields, bookmarks, and bibliographies
+
+Import `@univerjs-pro/docs-reference/facade` in plugin mode (already included in `UniverDocsAdvancedPreset`) to create bookmarks, insert Word-compatible reference fields, manage document-local bibliography sources and styles, refresh field results, and convert notes between footnotes and endnotes on `FDocument`.
+
+```ts
+const document = univerAPI.getActiveDocument()
+if (document) {
+  // Create or move a named bookmark over a half-open UTF-16 range in the main body
+  document.setBookmark('overview', 0, 8)
+
+  // Insert a cross-reference field pointing to the bookmark
+  const refFieldId = document.insertReferenceField(12, {
+    instruction: 'REF overview \\h',
+  })
+
+  // Register a bibliography source, select a citation style, and insert a citation
+  document.setBibliographySource({
+    tag: 'Doe2025',
+    type: 'Book',
+    fields: {
+      Title: 'Structured Document Systems',
+      Year: '2025',
+      Publisher: 'Example Press',
+    },
+    contributors: {
+      Author: [{ last: 'Doe', first: 'Jane' }],
+    },
+  })
+  document.setBibliographyStyle('APA')
+  document.insertReferenceField(20, {
+    instruction: 'CITATION Doe2025 \\l 1033',
+  })
+
+  // Recalculate reference fields and inspect any diagnostics
+  const result = document.updateReferences()
+  if (result) {
+    console.log(refFieldId, result.updated, result.diagnostics)
+  }
+
+  // Convert an existing footnote to an endnote (or vice versa) while preserving its ID and content
+  const footnote = document.getFootnotes()[0]
+  if (footnote) {
+    document.convertNote(footnote.noteId, 'endnote')
+  }
+}
+```
+
+`updateReferences()` also accepts optional filters such as `{ fieldIds, pageNumbersOnly, formatLocale, timeZone }` and commits all refreshed field results as a single undoable change. Use `getBibliographySources()` and `deleteBibliographySource(tag)` to inspect or remove document-local sources.
+
+## Web Worker layout
+
+When offloading document layout to a Web Worker, register `UniverDocsReferenceWorkerPlugin` alongside `UniverDocsWorkerPlugin` in the Worker entry so footnotes, endnotes, and paginated reference fields lay out consistently:
+
+```ts title="worker.ts"
+import { UniverDocsReferenceWorkerPlugin } from '@univerjs-pro/docs-reference/worker'
+import { Univer } from '@univerjs/core'
+import { UniverDocsWorkerPlugin } from '@univerjs/docs/worker'
+
+const univer = new Univer()
+univer.registerPlugin(UniverDocsWorkerPlugin)
+univer.registerPlugin(UniverDocsReferenceWorkerPlugin)
+```
+
+See [Web Workers](/guides/docs/getting-started/worker) for the full main-thread and Worker setup.

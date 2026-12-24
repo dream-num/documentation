@@ -99,6 +99,48 @@ univer.registerPlugin(UniverBasesHistoryUIPlugin, {
 
 列表为空时，先检查历史服务是否记录了这份文档，再检查文档 ID 和服务地址。如果能够查看版本但恢复失败，应检查恢复权限和协同连接。旧版本中可能仍保留后来被删除的数据，因此读取历史同样需要权限。
 
+### 通过 Facade 查询与恢复 [#list-and-restore-facade]
+
+使用 `univerAPI.getUnitHistory(unitId, query?)` 分页查询版本历史，使用 `univerAPI.restoreUnitRevision(unitId, target.endRevision)` 以编程方式将协同文档恢复到指定历史版本。调用前请先导入 `@univerjs-pro/edit-history/facade`。
+
+- **分页查询**：当 `page.hasMore` 为 `true` 时，传入 `lastLabel: page.lastLabel` 获取下一页；还可在 `query` 中按 `userIds` 或 `origin` 筛选。
+- **恢复不可撤销**：恢复操作需在在线状态下发起，会在服务端生成新的修订版本，且**无法撤销或重做**；同步替换期间会阻止本地编辑。
+- **重新获取 Facade**：恢复成功后当前单元实例会被替换，需重新获取单元及其子对象的 Facade 引用，不要继续复用恢复前的句柄。
+- **重载失败处理**：捕获 `@univerjs-pro/collaboration` 导出的 `RevisionRestoreReloadError`。出现该错误时，服务端已提交 `error.committedRevision`，请重新加载该文档后再继续操作，切勿重复提交恢复请求。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const base = univerAPI.getActiveBase()
+if (!base) throw new Error('No active unit')
+const unitId = base.getId()
+
+// 获取第一页，并在 hasMore 为 true 时通过 lastLabel 分页
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 恢复成功后重新获取单元 Facade
+    const restored = univerAPI.getActiveBase()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('服务端已提交修订版本，请重新加载文档：', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
 ## 比较快照 [#compare-snapshots]
 
 如需构建审阅界面，或将变更交给 AI Agent，可以调用 `compareUnitData()`，也可以先用 `prepareUnitComparison()` 计算一次，再反复查询。先注册本品类的 History 插件并导入 Facade 入口，再将同一文档的两份完整快照分别作为 `beforeSnapshot` 和 `afterSnapshot` 传入。该比较是只读的，不需要历史服务，也不会恢复或合并内容。

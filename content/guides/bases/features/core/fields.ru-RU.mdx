@@ -14,6 +14,9 @@ title: Поля
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | Ограничьте файлы, которые предлагает сборщик вложений. |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | Максимальный размер крепления, в байтах. |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | Загружает вложение и возвращает его метаданные. |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | Удалённый поставщик каталога для постраничного поиска пользователей и групп и разрешения идентификаторов. Не указывайте, чтобы использовать статические `personOptions` и `groupOptions`. |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | Ищет одну страницу видимых пользователей или групп, соответствующих `kind`, `query`, `offset`, `limit` и необязательному `signal`. |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | Разрешает сохранённые идентификаторы участников `ids` для `kind` без перечисления остальных записей каталога. |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | Люди, которых предлагает человек. |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | Стабильный идентификатор, который идентифицирует эту опцию. |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | Имя отображается в пикаре. |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### Пользователи и группы
 
-Передайте кандидатам на выбор опции `personOptions` и `groupOptions` плагина пользовательского интерфейса Bases. Каждый элемент имеет `id`, `name` или `avatar`. Эти опции контролируют только то, что отображает выборщик; вход и разрешения доступа остаются ответственностью приложения.
+Для небольших статических списков передайте кандидатов в выборщики через параметры `personOptions` и `groupOptions` плагина `UniverBasesUIPlugin`. Каждый элемент содержит `id`, `name` и необязательный `avatar`.
+
+Для крупных каталогов или каталогов с ограничением прав доступа передайте `peopleProvider` (`IBasePeopleProvider`) вместо предзагрузки всех пользователей или групп. Средство выбора вызывает `searchPeople()` по запросу с `{ kind, query, offset, limit, signal }` и вызывает `resolvePeople()` с `{ kind, ids, signal }` для получения отображаемых имён и аватаров по сохранённым ID без перечисления всего каталога.
+
+Вы можете передать `peopleProvider` при регистрации `UniverBasesUIPlugin` или обновить его во время выполнения через `univerAPI.getBaseUI().setPeopleProvider(provider)` (например, при смене авторизованного пользователя). Передайте `undefined`, чтобы вернуться к статическим `personOptions` и `groupOptions`:
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// Настройка при регистрации плагина
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// Или переключение во время выполнения (передайте undefined для возврата к статическим параметрам)
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+Эти параметры управляют только тем, что отображают и разрешают средства выбора; аутентификация и права доступа остаются ответственностью ведущего приложения.
 
 ## Типы полей
 

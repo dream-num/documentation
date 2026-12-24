@@ -97,6 +97,48 @@ Pour vérifier l'intégration, modifier le texte, les formes ou l'ordre des diap
 
 Si la liste est vide, vérifiez si l'historique a été enregistré pour ce document, puis vérifiez l'ID du document et l'URL du service. Si les versions sont visibles mais que la restauration échoue, vérifiez les autorisations de restauration et la connexion de collaboration.
 
+### Lister et restaurer via Facade [#list-and-restore-facade]
+
+Interrogez l'historique paginé avec `univerAPI.getUnitHistory(unitId, query?)` et restaurez une unité collaborative vers une révision antérieure avec `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. Importez `@univerjs-pro/edit-history/facade` avant d'appeler ces méthodes.
+
+- **Pagination** : passez `lastLabel: page.lastLabel` lorsque `page.hasMore` vaut `true`. Vous pouvez aussi filtrer avec `userIds` ou `origin` dans `query`.
+- **Restauration non annulable** : l'opération doit démarrer en ligne, crée une nouvelle révision serveur et **ne peut pas être annulée ni rétablie** ; les modifications locales restent bloquées pendant la synchronisation de l'unité de remplacement.
+- **Réacquérir les Facades** : une restauration réussie remplace l'instance d'unité chargée ; récupérez de nouvelles références Facade après l'opération.
+- **Gestion d'erreur de rechargement** : interceptez `RevisionRestoreReloadError` depuis `@univerjs-pro/collaboration`. Cette erreur indique que le serveur a déjà validé `error.committedRevision` : rechargez l'unité au lieu de soumettre à nouveau la restauration.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const presentation = univerAPI.getActivePresentation()
+if (!presentation) throw new Error('No active unit')
+const unitId = presentation.getId()
+
+// Récupérer la première page et paginer avec lastLabel tant que hasMore vaut true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Réacquérir la Facade de l'unité après restauration
+    const restored = univerAPI.getActivePresentation()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Rechargement requis pour la révision validée :', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
 ## Comparer des snapshots [#compare-snapshots]
 
 Pour créer un écran d'examen ou pour passer des modifications à un agent AI, appelez `compareUnitData()`, ou préparez la comparaison une fois avec `prepareUnitComparison()`. Enregistrez le plugin History pour le produit et importez l'entrée Facade. `beforeSnapshot` et `afterSnapshot` doivent tous les deux être des instantanés entièrement matérialisés de la même unité. La comparaison est en lecture seule, ne nécessite aucun service d'historique, et ne restaure ni ne fusionne de contenu.

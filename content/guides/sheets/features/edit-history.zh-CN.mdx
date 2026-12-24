@@ -79,6 +79,8 @@ const collaborationPreset = UniverSheetsCollaborationPreset({
 | --- | --- | --- | --- |
 | `universerEndpoint` | `string` | `window.location.origin` | 协同服务的基础地址。 |
 | `univerContainerId` | `string` | `'app'` | 编辑器容器的 DOM ID。 |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | 自定义远程协作者光标颜色。 |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | 同步或异步解析协作者光标显示名称。 |
 
 将 `collaborationPreset` 加入现有 `createUniver()` 调用的 `presets` 数组，并将 `CollaborationLocale` 合并到对应语言的资源中。`universerEndpoint` 填写服务端的基础 URL，`univerContainerId` 填写编辑器容器 ID。预设按 `{universerEndpoint}/universer-api/history` 拼接历史地址；如需自定义 `historyServerUrl` 或 `viewerPlugins`，应使用插件模式。上文所述的后端服务仍然必需。
 
@@ -147,6 +149,48 @@ Sheets 历史面板还依赖协同 UI 插件 `UniverCollaborationClientUIPlugin`
 接入后，修改一个单元格内容、公式或样式，等待协同确认，然后查看历史列表和版本内容。重新打开应用并重启服务，确认数据仍然存在。再恢复一个旧版本，确认另一个浏览器会话也能收到恢复后的状态。
 
 面板为空时，先确认该文档是否已被记录到历史中，再检查文档 ID 和服务地址。如果版本可以查看但恢复失败，请检查恢复权限和协同连接。旧版本中可能包含后来被删除的数据，因此读取历史同样需要权限校验。
+
+### 通过 Facade 查询与恢复 [#list-and-restore-facade]
+
+使用 `univerAPI.getUnitHistory(unitId, query?)` 分页查询版本历史，使用 `univerAPI.restoreUnitRevision(unitId, target.endRevision)` 以编程方式将协同文档恢复到指定历史版本。插件模式下请导入 `@univerjs-pro/edit-history/facade`；`UniverSheetsCollaborationPreset` 已默认包含该入口。
+
+- **分页查询**：当 `page.hasMore` 为 `true` 时，传入 `lastLabel: page.lastLabel` 获取下一页；还可在 `query` 中按 `userIds` 或 `origin` 筛选。
+- **恢复不可撤销**：恢复操作需在在线状态下发起，会在服务端生成新的修订版本，且**无法撤销或重做**；同步替换期间会阻止本地编辑。
+- **重新获取 Facade**：恢复成功后当前单元实例会被替换，需重新获取单元及其子对象的 Facade 引用，不要继续复用恢复前的句柄。
+- **重载失败处理**：捕获 `@univerjs-pro/collaboration` 导出的 `RevisionRestoreReloadError`。出现该错误时，服务端已提交 `error.committedRevision`，请重新加载该文档后再继续操作，切勿重复提交恢复请求。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const workbook = univerAPI.getActiveWorkbook()
+if (!workbook) throw new Error('No active unit')
+const unitId = workbook.getId()
+
+// 获取第一页，并在 hasMore 为 true 时通过 lastLabel 分页
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 恢复成功后重新获取单元 Facade
+    const restored = univerAPI.getActiveWorkbook()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('服务端已提交修订版本，请重新加载文档：', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## 比较快照 [#compare-snapshots]
 

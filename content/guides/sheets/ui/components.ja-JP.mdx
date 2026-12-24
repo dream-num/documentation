@@ -66,6 +66,37 @@ univerAPI.registerComponent('MyVue3Component', Vue3Component, {
 })
 ```
 
+登録された Vue 3 コンポーネントが外側の Vue アプリケーションコンテキスト（`provide`/`inject`、Pinia、Vue Router、グローバルコンポーネント、ディレクティブなど）を継承し、React の再レンダリング間でマウント済みコンポーネントの状態を保持できるようにするには、`createVueHost()` で Vue ホストを作成し、`host` を `UniverVue3AdapterPlugin` に渡したうえで、アプリツリー内に `<VueHost />` をレンダリングします。
+
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+const containerRef = ref<HTMLDivElement | null>(null)
+let univerInstance: { dispose: () => void } | null = null
+
+onMounted(() => {
+  // Univer インスタンスを作成した後、UniverVue3AdapterPlugin に `host` を渡す
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+  univerInstance = univer
+})
+
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
+</script>
+
+<template>
+  <div ref="containerRef" style="height: 600px" />
+  <VueHost />
+</template>
+```
+
+アウトレットは `<VueHost />` がマウントされる前に登録することもできます。Vue コンポーネントツリーごとに 1 つのホストを作成し、カスタムコンポーネントからアクセスさせたいプロバイダーの配下に `<VueHost />` をレンダリングしてください。
+
 #### Vue 2.x
 
 Vue 2.xは終生に達し、維持されなくなりました、従ってUniverは今それのためのUIのアダプターのプラグインを提供していません。アダプターは習慣のプラグインとして導入することができます。下のコードは開始ポイントとして役立つことができるVue 2.xのアダプターのプラグです:
@@ -195,6 +226,12 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
 })
 ```
 
+Web コンポーネントを登録する際は、アダプターの次の動作に留意してください。
+
+- **ハイフンを含む有効なタグ名**: `componentKey`（`name`）は必須であり（空文字列を渡すとエラーがスローされます）、ハイフンを含む有効なカスタム要素タグ名（例: `my-web-component`）である必要があります。
+- **プロパティの割り当てと更新**: Univer は `connectedCallback` が実行される前にコンポーネントの props をカスタム要素の DOM プロパティとして直接割り当て、要素を切断・再接続せずに props の更新をその場で差分適用します。
+- **タグ衝突の分離**: 指定されたタグ名がすでに別のコンストラクター用に `customElements` に定義されている場合、アダプターは重複定義エラーをスローする代わりに、一意の接尾辞付きタグ名で登録を分離します。
+
 ### Angular [#angular]
 
 `@angular/elements`の`createCustomElement`は、Angularコンポーネントをカスタム要素に変換します。 要素がUniverのウェブサイトコンポーネントアダプタに登録されると、Angular成分はUniverサイドバーまたはダイアログに表示されます。
@@ -237,7 +274,7 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-登録ハンドルとサイドバーのハンドルを保持し、不要になったときにそれぞれに`dispose()`を呼び出します。 一度、アプリケーションごとに要素を登録します。 その名前にはハイフンが含まれており、Angularコンポーネントセレクターとは異なる必要があります。
+登録ハンドルとサイドバーのハンドルを保持し、不要になった時点でそれぞれに対して `dispose()` を呼び出してください。名前にはハイフンを含める必要があり、Angular コンポーネントのセレクターとは異なる名前にする必要があります。同じタグ名がすでに別の要素コンストラクター用に定義されている場合、アダプターは接尾辞付きのタグ名で登録を分離します。
 
 Angular Elements は、要素のプロパティと出力を DOM `CustomEvent` イベントにマップします。 Univerのアダプターはプロパティを設定しますが、Angular出力を自分で購読していません。そのため、必要なときにアプリケーションはこれらのイベントをブリッジする必要があります。
 

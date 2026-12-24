@@ -99,6 +99,48 @@ univer.registerPlugin(UniverBoardsHistoryUIPlugin, {
 
 リストが空の場合、このドキュメントの履歴が記録されたかどうかを確認し、ドキュメント ID とサービス URL を確認してください。 閲覧作品が失敗した場合は、復元権限とコラボレーション接続を確認します。 読み上げ履歴には、古いバージョンが削除されたデータを含む可能性があるため、許可が必要です。
 
+### Facade による一覧取得と復元 [#list-and-restore-facade]
+
+`univerAPI.getUnitHistory(unitId, query?)` でバージョン履歴をページネーション取得し、`univerAPI.restoreUnitRevision(unitId, target.endRevision)` で共同編集ユニットをプログラムから指定リビジョンへ復元できます。呼び出す前に `@univerjs-pro/edit-history/facade` をインポートしてください。
+
+- **ページネーション**：`page.hasMore` が `true` の場合は `lastLabel: page.lastLabel` を渡して次ページを取得します。`query` で `userIds` や `origin` による絞り込みも可能です。
+- **元に戻せない復元**：復元はオンライン状態で開始する必要があり、サーバー上に新しいリビジョンを作成します。**元に戻す（Undo）／やり直す（Redo）はできません**。置換同期中はローカル編集がブロックされます。
+- **Facade の再取得**：復元が完了すると読み込まれていたユニットインスタンスが置き換わるため、復元後にユニットの Facade 参照を再取得してください。
+- **再読み込み失敗時の処理**：`@univerjs-pro/collaboration` の `RevisionRestoreReloadError` を捕捉します。このエラーが発生した場合、サーバー側では `error.committedRevision` の復元が確定しているため、復元を再送信せずユニットを再読み込みしてください。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const board = univerAPI.getActiveBoard()
+if (!board) throw new Error('No active unit')
+const unitId = board.getId()
+
+// 1 ページ目を取得し、hasMore が true の場合は lastLabel で次ページを取得
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 復元成功後にユニットの Facade を再取得
+    const restored = univerAPI.getActiveBoard()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('リビジョンは確定済みのため再読み込みが必要です:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
 ## スナップショットの比較 [#compare-snapshots]
 
 レビュー画面を作成するか、AIエージェントに変更を加えるには、`compareUnitData()` を使用するか、`prepareUnitComparison()`と一度比較を計算します。製品履歴プラグインを登録し、ファサードエントリーをインポートし、`beforeSnapshot`および`afterSnapshot`と同じユニットの2つの完全に材料化されたスナップショットを渡します。比較は読み取り専用です:それは履歴サービスを必要としず、コンテンツを復元するか、またはマージしません。

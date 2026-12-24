@@ -23,17 +23,29 @@ The fixed example users and default permissions are intended for demonstration. 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | Shows the built-in conflict recovery notices. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Overrides a remote collaborator's cursor color; falls back to the built-in palette when `undefined`. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Overrides a remote collaborator's Sheets/Docs cursor label (sync or async); falls back to the member's default name when `undefined`. |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverSheetsCollaborationPreset } from '@univerjs/preset-sheets-collaboration'
 
-const collaborationPreset = UniverSheetsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverSheetsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
 
-const collaborationPreset = UniverDocsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverDocsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 By default, the UI shows a conflict notice that names the reason. The notice offers a reload after cache cleanup succeeds, and a retry if cleanup fails. To run the recovery flow in the application, set `enableDefaultConflictUI: false` in the existing initialization and handle the event directly.
@@ -74,18 +86,25 @@ univer.registerPlugin(UniverCollaborationClientPlugin, {
 
 Add these options to the existing client registration and keep its socket and endpoint configuration. The Sheets and Docs collaboration presets use a 200 ms batching delay and do not expose the acknowledgement timeout options, so customizing these timeouts requires plugin mode.
 
-### Conflict recovery notices [#client-conflict-notices]
+### Conflict recovery notices and remote cursors [#client-conflict-notices]
 
 `UniverCollaborationClientUIPlugin`
 
 | <span data-config-options="">Option</span> | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | Shows the built-in conflict recovery notices. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Overrides a remote collaborator's cursor color; falls back to the built-in palette when `undefined`. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Overrides a remote collaborator's Sheets/Docs cursor label (sync or async); falls back to the member's default name when `undefined`. |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverCollaborationClientUIPlugin } from '@univerjs-pro/collaboration-client-ui'
 
-univer.registerPlugin(UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false })
+univer.registerPlugin(UniverCollaborationClientUIPlugin, {
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ## Create and open the same document
@@ -126,6 +145,33 @@ If documents open but edits do not synchronize, check the WebSocket connection a
 To edit an imported file jointly, create a collaborative document from its converted data; see [Office import and export](/server/collaboration/extensions/exchange). Comments and history each require their own plugins, services, and permissions; follow [Collaboration extension modules](/server/collaboration/extensions).
 
 For history panel configuration, see the [Sheets](/guides/sheets/features/edit-history), [Docs](/guides/docs/features/edit-history), [Slides](/guides/slides/features/edit-history), [Boards](/guides/boards/features/edit-history), and [Bases](/guides/bases/features/edit-history) guides. See [PDFs history](/guides/pdfs/features/edit-history) for what it covers today.
+
+### Programmatic version history [#web-history]
+
+Import `@univerjs-pro/edit-history/facade` to list history pages with `univerAPI.getUnitHistory(unitId, query?)` and restore a loaded collaborative unit to an earlier revision with `univerAPI.restoreUnitRevision(unitId, revision)`. Restoration creates a new server revision, blocks local edits until the replacement unit synchronizes, and cannot be undone or redone; reacquire any unit Facades afterwards. If the server committed the restore but reloading the local unit fails, `restoreUnitRevision()` throws `RevisionRestoreReloadError` carrying `committedRevision` so the host can reload the unit before continuing.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const page = await univerAPI.getUnitHistory(unitId)
+if (page.hasMore) {
+  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+}
+
+try {
+  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+} catch (error) {
+  if (error instanceof RevisionRestoreReloadError) {
+    // Reload the unit to synchronize with error.committedRevision before continuing
+    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
+  } else {
+    throw error
+  }
+}
+```
+
+See [FUniver.getUnitHistory](/reference/facade/univer#getunithistory), [FUniver.restoreUnitRevision](/reference/facade/univer#restoreunitrevision), and [Version history](/server/collaboration/extensions/history#web-history).
 
 ## Synchronization status and retries [#sync-status]
 

@@ -99,6 +99,48 @@ univer.registerPlugin(UniverBoardsHistoryUIPlugin, {
 
 Если список пуст, проверьте, была ли история записана для этого документа, затем проверьте идентификатор документа и URL-адрес службы. Если просмотр работает, но восстановление не удается, проверяйте разрешения на восстановление и соединение для совместной работы. Чтение истории также требует авторизации, потому что более старые версии могут содержать данные, которые с тех пор были удалены.
 
+### Просмотр и восстановление через Facade [#list-and-restore-facade]
+
+Запрашивайте постраничную историю версий с помощью `univerAPI.getUnitHistory(unitId, query?)` и восстанавливайте совместный документ до записанной ревизии через `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. Перед вызовом импортируйте `@univerjs-pro/edit-history/facade`.
+
+- **Пагинация**: передавайте `lastLabel: page.lastLabel`, пока `page.hasMore` равно `true`. В `query` также доступны фильтры `userIds` и `origin`.
+- **Восстановление без отмены**: вызов должен выполняться при активном подключении, создаёт новую ревизию на сервере и **не поддерживает отмену или повтор**; локальное редактирование блокируется на время синхронизации заменяемого документа.
+- **Повторное получение Facade**: успешное восстановление заменяет загруженный экземпляр документа, поэтому после него необходимо заново получить ссылки Facade.
+- **Обработка ошибки перезагрузки**: перехватывайте `RevisionRestoreReloadError` из `@univerjs-pro/collaboration`. При этой ошибке сервер уже зафиксировал `error.committedRevision` — перезагрузите документ вместо повторного вызова восстановления.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const board = univerAPI.getActiveBoard()
+if (!board) throw new Error('No active unit')
+const unitId = board.getId()
+
+// Загрузите первую страницу и листайте через lastLabel, пока hasMore === true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Заново получите Facade после замены экземпляра
+    const restored = univerAPI.getActiveBoard()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Требуется перезагрузка для зафиксированной ревизии:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
 ## Сравнение снимков [#compare-snapshots]
 
 Чтобы построить экран обзора или предоставить изменения в AI Agent, используйте `compareUnitData()` или вычислите сравнение один раз с `prepareUnitComparison()`. Зарегистрируйте плагин истории продукта и импортируйте запись Facade, затем передайте два полностью материализованных снимка того же устройства, что и `beforeSnapshot` и `afterSnapshot`: сравнение только для чтения: оно не требует службы истории и не восстанавливает или объединяет контент.

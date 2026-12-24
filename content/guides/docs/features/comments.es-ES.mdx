@@ -133,7 +133,7 @@ Configure el [editor móvil](/guides/docs/getting-started/installation#mobile-su
 
 ## Facade de comentarios [#comment-facade]
 
-Importar el comentario compartido Facade y el producto Facade antes de llamar estos métodos. Los ayudantes del producto crean anclas estables, y la API compartida maneja respuestas, actualizaciones, resolución y eliminación. `getComments()` lee el estado local. `listCommentsAsync()` sincroniza los hilos que ya se conocen a través de la fuente de datos configurada; no descubre cada hilo en el servidor.
+Importa el Facade de comentarios compartido y el Facade del producto antes de llamar a estos métodos. Los auxiliares del producto crean anclas estables, y la API compartida gestiona respuestas, actualizaciones, resolución, eliminación, archivos adjuntos y reacciones con emoji. `getComments()` lee el estado local. `listCommentsAsync()` sincroniza los hilos que ya se conocen a través de la fuente de datos configurada; no descubre todos los hilos en el servidor.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // Los comentarios solo con adjuntos son válidos cuando se proporciona al menos un ID de adjunto
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+Pasa `replyToCommentId` en `replyCommentAsync()` para responder a un comentario raíz o a una respuesta específica dentro del hilo, y pasa `attachments` (cadenas de ID de recursos) al crear, responder o actualizar un comentario. Dejar `content` vacío (`''`) está permitido siempre que `attachments` no esté vacío.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,14 +163,60 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
 
+### Reacciones con emoji [#reactions]
+
+Consulta y alterna las reacciones con emoji en los comentarios cargados mediante `getCommentReactionsAsync()` y `setCommentReactionAsync()`, y escucha los cambios de reacciones locales o remotos mediante `univerAPI.Event.CommentReactionsChanged`:
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+Ambos métodos de reacción devuelven `{ supported: false }` cuando la fuente de datos configurada no admite reacciones. Pasa `active: false` para eliminar la reacción del usuario actual.
+
+Para personalizar las cabeceras de comentarios, los archivos adjuntos de respuestas, los enlaces, los menús de elementos o las barras de herramientas del editor en la interfaz de usuario, registra espacios de interfaz anfitriones exportados por [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui).
+
+## Permisos exclusivos para comentar [#commenter-permissions]
+
+Las acciones de comentarios se rigen por `UnitAction.Comment` de forma independiente de la edición de texto del documento (`UnitAction.Edit`):
+
+- Conceder `UnitAction.Comment` sin `UnitAction.Edit` autoriza las actualizaciones puras de decoraciones de comentarios tanto en el controlador de permisos de Docs como en `@univerjs-pro/collaboration-service`, lo que permite a los comentaristas anclar y eliminar resaltados de comentarios en documentos de solo lectura.
+- Revocar `UnitAction.Comment` bloquea la creación o eliminación de comentarios del documento incluso cuando `UnitAction.Edit` está concedido.
+
+## Discusiones desvinculadas [#detached-discussions]
+
+Si el rango de texto al que está anclado un comentario se elimina del documento, el hilo no se descarta: permanece visible en la barra lateral de comentarios con el marcador de cita `"Original text unavailable"` hasta que un usuario elimine explícitamente el hilo. Deshacer la eliminación del texto vuelve a vincular la decoración del comentario y restaura automáticamente la cita original.
+
 ## Conversaciones compartidas [#shared-discussions]
 
-Los debates compartidos requieren que el servicio de comentarios y el punto final estén conectados a través de [Server SDK](/server/collaboration/extensions). Después de la configuración de la colaboración y la licencia, regístrese `UniverThreadCommentDataSourcePlugin` de `@univerjs-pro/thread-comment-datasource`. La fuente de datos suministrada llama `/universer-api/comment/unit/{unitId}/...` y `/universer-api/user/list`, por lo que la aplicación debe exponer esas rutas.
+Los debates compartidos requieren que el servicio de comentarios y el punto final estén conectados a través de [Server SDK](/server/collaboration/extensions). Después de la configuración de la colaboración y la licencia, regístrese `UniverThreadCommentDataSourcePlugin` de `@univerjs-pro/thread-comment-datasource`. La fuente de datos suministrada llama `/universer-api/comment/unit/{unitId}/...` y `/universer-api/user/list`, por lo que la aplicación debe exponer esas rutas. Las lecturas y escrituras de comentarios requieren permisos de servidor independientes; el permiso de edición de documentos no los cubre.
 
 ## Comentarios en imágenes y gráficos [#object-comments]
 

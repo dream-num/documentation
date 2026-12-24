@@ -45,11 +45,31 @@ Los componentes Vue requieren un adaptador. Instalar y registrar `UniverVue3Adap
 npm install @univerjs/ui-adapter-vue3
 ```
 
-```typescript
-import { UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+Para permitir que los componentes de Vue montados dentro de Univer hereden el contexto de tu aplicación Vue (como Pinia, Vue Router, i18n y `provide`/`inject`), crea un host con `createVueHost()`, pasa `host` a `UniverVue3AdapterPlugin` y renderiza `<VueHost />` dentro del árbol de proveedores de Vue deseado:
 
-univer.registerPlugin(UniverVue3AdapterPlugin)
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+
+onMounted(() => {
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+})
+
+onBeforeUnmount(() => {
+  univer.dispose()
+})
+</script>
+
+<template>
+  <div id="app" style="height: 600px" />
+  <VueHost />
+</template>
 ```
+
+Si omites `host` (`univer.registerPlugin(UniverVue3AdapterPlugin)`), el adaptador renderiza cada componente directamente en su punto de salida de Univer con la función independiente `render()` de Vue, sin heredar los proveedores de la aplicación anfitriona.
 
 Establecer la opción `framework` a `'vue3'` cuando se registra un componente Vue:
 
@@ -176,7 +196,7 @@ import { UniverWebComponentAdapterPlugin } from '@univerjs/ui-adapter-web-compon
 univer.registerPlugin(UniverWebComponentAdapterPlugin)
 ```
 
-Establecer la opción `framework` a `'web-component'` cuando se registra un componente web:
+Establece la opción `framework` en `'web-component'` al registrar un Web Component. `componentKey` es obligatorio y debe ser un nombre de etiqueta de elemento personalizado válido con guion (omitir el nombre lanza un error):
 
 ```tsx
 class WebComponent extends HTMLElement {
@@ -194,6 +214,11 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
   framework: 'web-component',
 })
 ```
+
+El adaptador de Web Components gestiona automáticamente el ciclo de vida y el aislamiento del DOM:
+
+- **Aislamiento de etiquetas**: Se conservan las definiciones existentes en `window.customElements`. Si ya hay otro constructor registrado con el mismo nombre de etiqueta, el adaptador define el nuevo constructor bajo una etiqueta aislada con sufijo (`<name>-univer-<n>`) para que múltiples instancias de Univer o elementos anfitriones no colisionen.
+- **Diferenciación de propiedades DOM**: Las props iniciales se asignan como propiedades del elemento antes de añadir el elemento al DOM (para que el primer `connectedCallback` las reciba). Los renderizados posteriores escriben únicamente las propiedades cuyo valor cambió, restablecen las propiedades eliminadas a `undefined` y eliminan los elementos montados al desechar el complemento.
 
 ### Angular [#angular]
 
@@ -237,7 +262,7 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-Retener el registro devuelto y las manijas laterales y llamar a `dispose()` en cada uno cuando ya no sea necesario. Registre el elemento una vez por aplicación. Su nombre debe contener un hifeno y debe diferir del selector de componentes Angular.
+Retén el identificador de registro y el identificador de la barra lateral devueltos y llama a `dispose()` en cada uno cuando ya no sea necesario. La clave del componente debe contener un guion y debe diferir del selector del componente Angular. Debido a que el adaptador de Web Components aísla automáticamente los nombres de etiquetas en conflicto, varias instancias de Univer pueden registrar elementos personalizados de Angular sin colisionar en `window.customElements`.
 
 Angular Elements mapas entradas a propiedades de elementos y salidas a eventos DOM `CustomEvent`. El adaptador Univer establece propiedades pero no se suscribe a las salidas Angular . La aplicación se suscribe en aquellos eventos cuando son necesarios.
 

@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### 使用
 
-`UniverDocsCollaborationPreset` 已經包含歷史介面及其依賴的外掛。保留現有的編輯器和許可證配置。如果該預設已經註冊，請更新原有註冊，不要重複註冊預設或歷史外掛。
+`UniverDocsCollaborationPreset` 已經包含歷史介面及其依賴的外掛。保留現有的編輯器和許可證配置。如果該預設已經註冊，請更新原有註冊，不要重複註冊預設或歷史外掛。 此預設同樣內建 `@univerjs-pro/edit-history/facade`，並支援將 `getCollabCursorColor` 與 `getCollabCursorName` 傳遞給 `UniverCollaborationClientUIPlugin` 以自訂協作者游標。
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -139,6 +139,48 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 驗證整合時，請修改段落、樣式或表格，等待協同確認改動，然後檢視歷史列表和版本內容。重新開啟應用並重啟服務，確認資料仍然存在。最後恢復一個較早的版本，確認另一個瀏覽器中的會話收到恢復後的狀態。
 
 如果列表為空，先確認這份文件是否記錄了歷史，再檢查文件 ID 和服務地址。如果版本可以檢視但恢復失敗，請檢查恢復權限和協同連線。讀取歷史同樣需要授權，因為舊版本可能仍包含後來被刪除的資料。
+
+### 透過 Facade 查詢與還原 [#list-and-restore-facade]
+
+使用 `univerAPI.getUnitHistory(unitId, query?)` 分頁查詢版本歷史，並透過 `univerAPI.restoreUnitRevision(unitId, target.endRevision)` 以程式碼將協同文件還原至指定歷史修訂版本。外掛模式下請匯入 `@univerjs-pro/edit-history/facade`；`UniverDocsCollaborationPreset` 已內建此入口。
+
+- **分頁查詢**：當 `page.hasMore` 為 `true` 時，傳入 `lastLabel: page.lastLabel` 取得下一頁；也可在 `query` 中依 `userIds` 或 `origin` 篩選。
+- **還原不可復原**：還原操作必須在線上狀態下呼叫，會在伺服器建立新的修訂版本，且**無法復原或重做**；同步替換期間會暫停本地編輯。
+- **重新取得 Facade**：還原成功後會替換已載入的單元執行個體，請重新取得單元 Facade 參考，切勿重複使用還原前的控制代碼。
+- **重新載入失敗處理**：請擷取 `@univerjs-pro/collaboration` 匯出的 `RevisionRestoreReloadError`。拋出此錯誤時，伺服器已提交 `error.committedRevision`，請重新載入該單元後再繼續，勿重複提交還原。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// 取得第一頁，並在 hasMore 為 true 時透過 lastLabel 繼續分頁
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 還原成功後重新取得單元 Facade
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('伺服器已提交修訂版本，請重新載入單元：', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## 比較快照 [#compare-snapshots]
 

@@ -14,6 +14,9 @@ title: 字段
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | 限制附件选择器可选的文件范围。 |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | 附件大小上限，单位为字节。 |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | 上传附件并返回附件信息。 |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | 用于分页搜索人员和分组以及解析 ID 的远程目录提供方。省略时使用静态的 `personOptions` 和 `groupOptions`。 |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | 搜索符合 `kind`、`query`、`offset`、`limit` 和可选 `signal` 条件的单页可见人员或分组。 |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | 按 `kind` 解析已保存的成员 `ids`，无需枚举无关的目录条目。 |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | 人员选择器提供的候选用户。 |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | 标识该选项的稳定 ID。 |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | 选择器中显示的名称。 |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### 人员和分组
 
-候选项通过 `UniverBasesUIPlugin` 的 `personOptions` 和 `groupOptions` 传入，每项包含 `id`、`name` 和可选的 `avatar`。这些配置只控制选择器的显示内容，登录和访问权限仍由业务应用负责。
+对于规模较小的静态列表，可通过 `UniverBasesUIPlugin` 的 `personOptions` 和 `groupOptions` 传入候选项。每项包含 `id`、`name` 和可选的 `avatar`。
+
+对于大规模或受权限范围约束的目录，可以提供 `peopleProvider`（`IBasePeopleProvider`），而不必预加载所有用户或分组。选择器会按需携带 `{ kind, query, offset, limit, signal }` 调用 `searchPeople()`，并携带 `{ kind, ids, signal }` 调用 `resolvePeople()`，在不枚举完整目录的情况下填充已保存 ID 的显示名称和头像。
+
+你可以在注册 `UniverBasesUIPlugin` 时传入 `peopleProvider`，也可以在运行时通过 `univerAPI.getBaseUI().setPeopleProvider(provider)` 更新（例如当前登录用户发生变化时）。传入 `undefined` 即可恢复使用静态的 `personOptions` 和 `groupOptions`：
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// 在注册插件时配置
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// 或在运行时动态切换（传入 undefined 可回退到静态选项）
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+这些配置只控制选择器展示和解析的内容，登录认证与访问权限仍由宿主应用负责。
 
 ## 字段类型
 

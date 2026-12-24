@@ -1,0 +1,261 @@
+---
+title: Filter Views
+icon: FunnelPlus
+---
+
+<MetaData
+  lang="en-US"
+  meta={{
+    mobile: true,
+    plugins: [{
+      client: '@univerjs-pro/sheets-filter-view',
+      facade: '@univerjs-pro/sheets-filter-view/facade',
+    }, {
+      client: '@univerjs-pro/sheets-filter-view-ui',
+      facade: '@univerjs-pro/sheets-filter-view-ui/facade',
+      locale: '@univerjs-pro/sheets-filter-view-ui/locale/en-US',
+      style: '@univerjs-pro/sheets-filter-view-ui/lib/index.css',
+    }],
+    license: true,
+    server: false,
+  }}
+/>
+
+Filter views let each viewer apply independent filter criteria to a worksheet without changing what other collaborators see.
+
+- **Named filter views**: Saved in the workbook snapshot and shared across collaborators, so team members can switch between reusable filter definitions without altering the default worksheet filter.
+- **Session-local filter views**: Temporary per-viewer filter drafts applied only in the current session without modifying saved views or broadcasting row visibility changes to others.
+- **Isolated visibility-aware formula evaluation**: Visibility-sensitive formulas (`SUBTOTAL`, `AGGREGATE`, and indirect `LET`/`LAMBDA` ranges) recalculate against the active filter view's hidden rows without mutating public worksheet results.
+- **Side-by-side panes**: Mount additional independent panes of the same workbook to inspect different filter views simultaneously.
+- **Excel Named Sheet View compatibility checks**: Validate saved filter views before exporting to XLSX through a configurable compatibility checker.
+
+<Callout type="info">
+  Sorting is unavailable inside a filter view. Filter views control row visibility only; use worksheet [Sort](/guides/sheets/features/sort) outside a filter view when you need to reorder rows.
+</Callout>
+
+## Plugin mode [#plugin-mode]
+
+### Installation
+
+Install the filter view packages together with the base filter and license plugins:
+
+```package-install
+npm install @univerjs-pro/license @univerjs/sheets-filter @univerjs/sheets-filter-ui @univerjs-pro/sheets-filter-view @univerjs-pro/sheets-filter-view-ui
+```
+
+### Usage
+
+Register the license, base filter, and filter view plugins on top of your [Sheets setup](/guides/sheets/getting-started/installation):
+
+```typescript
+import { UniverLicensePlugin } from '@univerjs-pro/license' // [!code ++]
+import { UniverSheetsFilterViewPlugin } from '@univerjs-pro/sheets-filter-view' // [!code ++]
+import { UniverSheetsFilterViewUIPlugin } from '@univerjs-pro/sheets-filter-view-ui' // [!code ++]
+import SheetsFilterViewUIEnUS from '@univerjs-pro/sheets-filter-view-ui/locale/en-US' // [!code ++]
+import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
+import { UniverSheetsFilterPlugin } from '@univerjs/sheets-filter' // [!code ++]
+import { UniverSheetsFilterUIPlugin } from '@univerjs/sheets-filter-ui' // [!code ++]
+import SheetsFilterUIEnUS from '@univerjs/sheets-filter-ui/locale/en-US' // [!code ++]
+
+import '@univerjs/sheets-filter-ui/lib/index.css' // [!code ++]
+import '@univerjs-pro/sheets-filter-view-ui/lib/index.css' // [!code ++]
+import '@univerjs-pro/sheets-filter-view/facade' // [!code ++]
+import '@univerjs-pro/sheets-filter-view-ui/facade' // [!code ++]
+
+const univer = new Univer({
+  locale: LocaleType.EN_US,
+  locales: {
+    [LocaleType.EN_US]: mergeLocales(
+      SheetsFilterUIEnUS, // [!code ++]
+      SheetsFilterViewUIEnUS, // [!code ++]
+    ),
+  },
+})
+
+univer.registerPlugin(UniverLicensePlugin, { // [!code ++]
+  license: 'your-license', // [!code ++]
+}) // [!code ++]
+univer.registerPlugin(UniverSheetsFilterPlugin) // [!code ++]
+univer.registerPlugin(UniverSheetsFilterUIPlugin) // [!code ++]
+univer.registerPlugin(UniverSheetsFilterViewPlugin) // [!code ++]
+univer.registerPlugin(UniverSheetsFilterViewUIPlugin) // [!code ++]
+```
+
+If you have a commercial license for Univer, see [Using License in Client](/server/license#in-plugin-mode) for full client license configuration.
+
+### Plugin configuration [#plugin-configuration]
+
+`UniverSheetsFilterViewPlugin` (`IUniverSheetsFilterViewConfig`)
+
+| <span data-config-options="">Option</span> | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `calculateFormula` | `boolean` | `true` | Recalculates visibility-aware formulas (`SUBTOTAL`, `AGGREGATE`, and indirect `LET`/`LAMBDA` ranges) for the active filter view. |
+| `checkXlsx` | `SheetFilterViewExportChecker` |  | Optional callback invoked by `workbook.checkFilterViewExport()` to check Excel Named Sheet View compatibility against a workbook snapshot. |
+
+`UniverSheetsFilterViewUIPlugin` (`IUniverSheetsFilterViewUIConfig`)
+
+| <span data-config-options="">Option</span> | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `showToolbar` | `boolean` | `true` | Shows the filter view toolbar banner and menu entry. |
+
+## Mobile support [#mobile-support]
+
+Configure the [mobile editor](/guides/sheets/getting-started/installation#mobile-support) first. In the plugin-mode setup on this page, replace the desktop registrations below with the mobile exports from the same packages, **before opening a document**. Keep the model plugins, styles, locales, and Facade imports, and do not register both variants.
+
+| Package | Desktop registration | Mobile registration |
+| --- | --- | --- |
+| `@univerjs/sheets-filter-ui` | `UniverSheetsFilterUIPlugin` | `UniverSheetsFilterMobileUIPlugin` |
+| `@univerjs-pro/sheets-filter-view-ui` | `UniverSheetsFilterViewUIPlugin` | `UniverSheetsFilterViewMobileUIPlugin` |
+
+## Facade API [#facade-api]
+
+The full Facade API type definitions are in [FWorksheet](/reference/facade/worksheet#univerjs-prosheets-filter-view-members), [FWorkbook](/reference/facade/workbook#univerjs-prosheets-filter-view-members), and [FFilterViewContext](/reference/facade/filter-view-context).
+
+### Importing
+
+```typescript
+import '@univerjs-pro/sheets-filter-view/facade'
+import '@univerjs-pro/sheets-filter-view-ui/facade'
+```
+
+### Named filter views [#named-filter-views]
+
+Create a filter view draft with `createFilterViewDraft(name, binding)` and save it to the worksheet with `saveFilterView(view, expectedView?)`. Pass `expectedView` when updating an existing saved view to guard against concurrent edits.
+
+```typescript
+const workbook = univerAPI.getActiveWorkbook()
+const worksheet = workbook?.getActiveSheet()
+if (!workbook || !worksheet) throw new Error('No active worksheet')
+
+const draft = worksheet.createFilterViewDraft('Q1 High Priority', {
+  source: { kind: 'range' },
+  range: worksheet.getRange('A1:D20').getRange(),
+  columns: [
+    {
+      colId: 0,
+      filters: { filters: ['High'] },
+    },
+  ],
+  sort: { rules: [] },
+})
+
+await worksheet.saveFilterView(draft)
+
+const views = worksheet.getFilterViews()
+const saved = views.find((view) => view.id === draft.id)
+
+if (saved) {
+  // Resize the filter view range; pass true as the third argument to drop criteria outside the new range
+  await worksheet.resizeFilterView(saved, worksheet.getRange('A1:E25').getRange(), false)
+
+  // Update the saved view with an optimistic concurrency check
+  const renamed = { ...saved, name: 'Q1 Priority Orders' }
+  await worksheet.saveFilterView(renamed, saved)
+
+  // Remove the saved view
+  await worksheet.removeFilterView(saved.id)
+}
+```
+
+### Session-local filter views [#session-local-filter-views]
+
+Use `worksheet.createFilterViewContext()` to manage a session-local filter view without modifying the shared worksheet state. Apply a temporary draft with `setDraft()`, switch to a saved view with `activate()`, save the draft as a named view with `save()`, or leave the view with `exit()`. Dispose both the change subscription and the context when finished.
+
+```typescript
+const workbook = univerAPI.getActiveWorkbook()
+const worksheet = workbook?.getActiveSheet()
+if (!workbook || !worksheet) throw new Error('No active worksheet')
+
+const context = worksheet.createFilterViewContext()
+const subscription = context.onChange((state) => {
+  console.log(state.pending, state.result?.filteredOutRows, state.error)
+})
+
+const draft = worksheet.createFilterViewDraft('Temporary Review', {
+  source: { kind: 'range' },
+  range: worksheet.getRange('A1:D20').getRange(),
+  columns: [
+    {
+      colId: 1,
+      filters: { filters: ['Open'] },
+    },
+  ],
+  sort: { rules: [] },
+})
+
+await context.setDraft(draft)
+
+// Persist the temporary draft as a named filter view
+await context.save({ name: 'Open Items' })
+
+// Or activate an existing saved view by ID
+const [firstView] = worksheet.getFilterViews()
+if (firstView) {
+  await context.activate(firstView.id)
+}
+
+// Exit the active filter view and discard any unsaved draft changes
+await context.exit({ draft: 'discard' })
+
+subscription.dispose()
+context.dispose()
+```
+
+### Headless evaluation and row paging [#headless-evaluation]
+
+Evaluate a saved view ID or draft without activating it in the UI. Pass `true` as the second argument to `evaluateFilterView()` to calculate isolated visibility-aware formula results alongside filtered-out row indexes. Use `evaluateFilterViewRows()` to page through visible rows, and compare `dataVersion` across calls to confirm the underlying worksheet data did not change between pages.
+
+```typescript
+const evaluation = await worksheet.evaluateFilterView(draft, true)
+console.log(evaluation.filteredOutRows, evaluation.formula)
+
+const page = await worksheet.evaluateFilterViewRows(draft, { offset: 0, limit: 25 })
+if (page.dataVersion !== evaluation.dataVersion) {
+  // Worksheet data changed between requests; re-evaluate before combining results
+}
+console.log(page.rows, page.total)
+```
+
+### Side-by-side panes [#side-by-side-panes]
+
+Mount an independent view of the same workbook into a separate container after the primary renderer is ready. Each pane can display its own filter view independently. Dispose the returned handle to unmount the pane.
+
+```typescript
+import '@univerjs-pro/sheets-filter-view-ui/facade'
+
+const workbook = univerAPI.getActiveWorkbook()
+const container = document.getElementById('filter-view-pane')
+if (!workbook || !container) throw new Error('Workbook or container is not available')
+
+const pane = workbook.mountFilterViewPane(container)
+
+// Unmount the pane when no longer needed
+pane.dispose()
+```
+
+### Excel Named Sheet View compatibility checks [#excel-compatibility]
+
+Validate saved filter views against Excel Named Sheet View rules before exporting a workbook. Supply `checkXlsx` either in `UniverSheetsFilterViewPlugin` options or per call to `workbook.checkFilterViewExport()`.
+
+```typescript
+const reports = await workbook.checkFilterViewExport({
+  checkXlsx: async (snapshot) => {
+    // Run your export compatibility validator against the workbook snapshot
+    return []
+  },
+})
+
+for (const report of reports) {
+  if (report.issues.length > 0) {
+    console.warn(report.sheetId, report.viewId, report.issues)
+  }
+}
+```
+
+## Reference
+
+- [`@univerjs-pro/sheets-filter-view`](/reference/packages/plugins/univerjs-pro/sheets-filter-view)
+- [`@univerjs-pro/sheets-filter-view-ui`](/reference/packages/plugins/univerjs-pro/sheets-filter-view-ui)
+- [`FFilterViewContext`](/reference/facade/filter-view-context)
+- [`FWorksheet` filter view methods](/reference/facade/worksheet#univerjs-prosheets-filter-view-members)
+- [`FWorkbook` filter view methods](/reference/facade/workbook#univerjs-prosheets-filter-view-members)

@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### Использование
 
-`UniverDocsCollaborationPreset` уже включает в себя пользовательский интерфейс истории и плагины, от которых он зависит. Сохраняйте существующий редактор и настройку лицензии. Если предустановка уже зарегистрирована, обновите эту регистрацию вместо регистрации предустанавливаемых или плагинов истории во второй раз.
+`UniverDocsCollaborationPreset` уже включает в себя пользовательский интерфейс истории и плагины, от которых он зависит. Сохраняйте существующий редактор и настройку лицензии. Если предустановка уже зарегистрирована, обновите эту регистрацию вместо регистрации предустанавливаемых или плагинов истории во второй раз. Этот пресет также включает `@univerjs-pro/edit-history/facade` и поддерживает параметры `getCollabCursorColor` и `getCollabCursorName` для `UniverCollaborationClientUIPlugin`.
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -139,6 +139,48 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 Чтобы проверить интеграцию, отредактировать абзацы, форматирование или таблицы, дождаться совместной работы, чтобы подтвердить изменения, затем проверить список истории и содержание версии. Откройте приложение и перезапустите сервис, чтобы подтвердить, что данные сохраняются. Восстановите более раннюю версию и подтвердите, что сеанс в другом браузере получает восстановленное состояние.
 
 Если список пуст, сначала проверьте, была ли записана история для этого документа, затем проверьте идентификатор документа и URL-адрес службы. Если версии можно просматривать, но восстановление не удается, проверьте разрешения на восстановление и соединение для совместной работы. Чтение истории также требует авторизации, потому что более старые версии все еще могут содержать данные, которые с тех пор были удалены.
+
+### Просмотр и восстановление через Facade [#list-and-restore-facade]
+
+Запрашивайте постраничную историю версий с помощью `univerAPI.getUnitHistory(unitId, query?)` и восстанавливайте совместный документ до записанной ревизии через `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. В режиме плагинов импортируйте `@univerjs-pro/edit-history/facade` (`UniverDocsCollaborationPreset` уже включает этот вход).
+
+- **Пагинация**: передавайте `lastLabel: page.lastLabel`, пока `page.hasMore` равно `true`. В `query` также доступны фильтры `userIds` и `origin`.
+- **Восстановление без отмены**: вызов должен выполняться при активном подключении, создаёт новую ревизию на сервере и **не поддерживает отмену или повтор**; локальное редактирование блокируется на время синхронизации заменяемого документа.
+- **Повторное получение Facade**: успешное восстановление заменяет загруженный экземпляр документа, поэтому после него необходимо заново получить ссылки Facade.
+- **Обработка ошибки перезагрузки**: перехватывайте `RevisionRestoreReloadError` из `@univerjs-pro/collaboration`. При этой ошибке сервер уже зафиксировал `error.committedRevision` — перезагрузите документ вместо повторного вызова восстановления.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// Загрузите первую страницу и листайте через lastLabel, пока hasMore === true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Заново получите Facade после замены экземпляра
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Требуется перезагрузка для зафиксированной ревизии:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## Сравнение снимков [#compare-snapshots]
 

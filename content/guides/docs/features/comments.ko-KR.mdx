@@ -133,7 +133,7 @@ univer.registerPlugin(UniverThreadCommentDataSourcePlugin) // [!code ++]
 
 ## 댓글 Facade [#comment-facade]
 
-이 방법을 호출하기 전에 공유 코멘트 Facade 및 제품 Facade를 가져옵니다. 제품 도우미는 안정적인 앵커를 만들고 공유 API는 응답, 업데이트, 해결 및 삭제를 처리합니다. `getComments()`는 로컬 상태를 읽습니다. `listCommentsAsync()`은 구성 된 데이터 소스를 통해 이미 알려진 스레드를 동기화합니다. 서버에서 모든 스레드를 발견하지 않습니다.
+이 메서드들을 호출하기 전에 공유 댓글 Facade와 제품 Facade를 함께 가져오세요. 제품 도우미는 안정적인 앵커를 생성하고, 공유 API는 답글, 수정, 해결, 삭제, 첨부 파일 및 이모지 반응을 처리합니다. `getComments()`는 로컬 상태만 읽습니다. `listCommentsAsync()`는 구성된 데이터 소스를 통해 이미 알려진 스레드를 동기화하며, 서버의 모든 스레드를 탐색하지는 않습니다.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // Attachment-only comments are valid when at least one attachment ID is provided
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+`replyCommentAsync()`에 `replyToCommentId`를 전달하면 스레드 내 특정 루트 댓글이나 답글을 지정해 답글을 작성할 수 있으며, 댓글 작성·답글·수정 시 `attachments`(리소스 ID 문자열 배열)를 전달할 수 있습니다. `attachments`가 비어 있지 않으면 `content`를 빈 문자열(`''`)로 두는 것도 허용됩니다.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,10 +163,56 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### 이모지 반응 [#reactions]
+
+`getCommentReactionsAsync()`와 `setCommentReactionAsync()`로 로드된 댓글의 이모지 반응을 조회하거나 토글하고, `univerAPI.Event.CommentReactionsChanged`로 로컬 및 원격 반응 변경 사항을 구독할 수 있습니다.
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+구성된 데이터 소스가 반응을 지원하지 않으면 두 메서드 모두 `{ supported: false }`를 반환합니다. 현재 사용자의 반응을 제거하려면 `active: false`를 전달하세요.
+
+UI에서 댓글 헤더, 답글 첨부 파일, 링크, 항목 메뉴 또는 편집기 도구 모음을 사용자 지정하려면 [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui)에서 내보내는 호스트 UI 슬롯을 등록하세요.
+
+## 댓글 전용 권한 [#commenter-permissions]
+
+댓글 작업은 문서 텍스트 편집(`UnitAction.Edit`)과 독립적으로 `UnitAction.Comment`에 의해 제어됩니다:
+
+- `UnitAction.Edit` 없이 `UnitAction.Comment`를 부여하면 Docs 권한 컨트롤러와 `@univerjs-pro/collaboration-service` 모두에서 순수 댓글 데코레이션 업데이트가 인가되어, 댓글 작성자가 읽기 전용 문서에서도 댓글 강조 표시를 추가하고 제거할 수 있습니다.
+- `UnitAction.Comment`를 취소하면 `UnitAction.Edit`이 부여되어 있더라도 문서 댓글을 생성하거나 제거할 수 없습니다.
+
+## 분리된 토론 [#detached-discussions]
+
+댓글이 고정된 텍스트 범위가 문서에서 삭제되더라도 스레드는 버려지지 않습니다. 사용자가 명시적으로 삭제할 때까지 인용 자리 표시자 `"Original text unavailable"`과 함께 댓글 사이드바에 계속 표시됩니다. 텍스트 삭제를 실행 취소하면 댓글 데코레이션이 다시 연결되고 원래 인용 텍스트가 자동으로 복원됩니다.
 
 ## 공유 토론 [#shared-discussions]
 

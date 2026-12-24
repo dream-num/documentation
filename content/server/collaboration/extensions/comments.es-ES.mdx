@@ -4,7 +4,7 @@ title: Comentarios y anotaciones
 description: Conoce la arquitectura de almacenamiento separado, las notificaciones en tiempo real y los límites de Middleware de comentarios para integrar cliente y servidor.
 ---
 
-El módulo Thread Comment añade comentarios y discusiones colaborativas a los documentos ya integrados con el [núcleo colaborativo](/server/collaboration/quick-start): permite iniciar hilos sobre el contenido del documento, responder, editar, marcar como resueltos y eliminar comentarios, enviando actualizaciones en tiempo real a los colaboradores en línea.
+El módulo Thread Comment añade comentarios y discusiones colaborativas a los documentos ya integrados con el [núcleo colaborativo](/server/collaboration/quick-start): permite iniciar hilos sobre el contenido del documento, publicar respuestas directas o dirigidas (`replyToCommentID`), adjuntar archivos (`attachments`), alternar reacciones con emoji (`setCommentReaction`), editar, marcar como resueltos y eliminar comentarios, enviando actualizaciones en tiempo real a los colaboradores en línea.
 
 <Callout title="Acceso rápido">
 
@@ -17,24 +17,25 @@ El módulo Thread Comment añade comentarios y discusiones colaborativas a los d
 
 Thread Comment y el núcleo colaborativo se ejecutan en el mismo proceso de servidor: comparten el mismo Node Transport, mantienen Endpoint, Service y Database Adapter independientes, y en la capa Endpoint reutilizan las salas en línea de la colaboración principal mediante `roomHost` para difundir actualizaciones de comentarios.
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navegador<br/>Edición · Comentarios\"]\n\n    subgraph Server[\"Servidor de aplicación (mismo proceso)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Autenticación · Rutas\"]\n\n        subgraph Endpoints[\"Capa Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Capa Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"Colaboración · Anclas\"| CE\n        Transport -->|\"Lectura / escritura comentarios\"| CME\n        CME -.->|\"Difusión roomHost\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"Capa de persistencia\"]\n        CDB[(\"Core Adapter<br/>Documentos y anclas\")]\n        CMDB[(\"Comment Adapter<br/>Cuerpo y estado\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navegador<br/>Edición · Comentarios\"]\n\n    subgraph Server[\"Servidor de aplicación (mismo proceso)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Autenticación · Rutas\"]\n\n        subgraph Endpoints[\"Capa Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Capa Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"Colaboración · Anclas\"| CE\n        Transport -->|\"Lectura / escritura comentarios\"| CME\n        CME -.->|\"Difusión roomHost\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"Capa de persistencia\"]\n        CDB[(\"Core Adapter<br/>Documentos y anclas\")]\n        CMDB[(\"Comment Adapter<br/>Cuerpo · Reacciones · Estado\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
 
-1. **Separación entre cuerpo y ancla**: el texto del comentario, las respuestas y el estado de resolución se guardan en el Comment Adapter; las anclas vinculadas a celdas o fragmentos de texto se almacenan junto con el contenido del documento en el Core Adapter, de modo que se desplazan automáticamente al insertar filas/columnas o editar texto.
+1. **Separación entre cuerpo y ancla**: el texto del comentario, las respuestas (incluido `replyToCommentID`), los archivos adjuntos, las reacciones con emoji y el estado de resolución se guardan en el Comment Adapter; las anclas vinculadas a celdas o fragmentos de texto se almacenan junto con el contenido del documento en el Core Adapter, de modo que se desplazan automáticamente al insertar filas/columnas o editar texto.
 2. **Difusión mediante la Room principal, recuperable tras desconexión**: tras guardar un comentario con éxito, Comment Endpoint difunde `comment_update` a los miembros conectados a través de `roomHost` (el Collaboration Endpoint principal). La entrega en tiempo real es de mejor esfuerzo (best-effort): un fallo en la difusión nunca revierte un comentario ya confirmado y el cliente recupera el estado más reciente volviendo a consultar la lista.
-3. **Lectura y escritura por rutas HTTP dedicadas; cambios de ancla por el núcleo colaborativo**: listar, responder, editar y resolver comentarios se resuelven mediante endpoints HTTP dedicados sin pasar por la tubería OT principal; solo la creación o eliminación de anclas de comentario envía un changeset de documento por el núcleo colaborativo.
+3. **Lectura y escritura por rutas HTTP dedicadas; cambios de ancla por el núcleo colaborativo**: listar, responder, editar, reaccionar y resolver comentarios se resuelven mediante endpoints HTTP dedicados sin pasar por la tubería OT principal; solo la creación o eliminación de anclas de comentario envía un changeset de documento por el núcleo colaborativo.
 
 ## Rutas y Middleware [#middleware]
 
-`UniverCommentEndpoint` asigna 6 rutas HTTP a sus respectivas cadenas independientes de Middleware en `UniverCommentService` (si no se registra Middleware, la operación se ejecuta directamente):
+`UniverCommentEndpoint` asigna 7 rutas HTTP a sus respectivas cadenas independientes de Middleware en `UniverCommentService` (si no se registra Middleware, la operación se ejecuta directamente):
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
 | Ruta HTTP | Middleware Action | Propósito y reglas clave |
 | --- | --- | --- |
 | `GET/POST /universer-api/comment/unit/:unitID/list` | `listComments` | Listar comentarios; comprobar permiso de lectura sobre la Unit |
-| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | Crear un comentario; comprobar permiso de comentar sobre la Unit |
-| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | Responder a un comentario; comprobar permiso de comentar sobre la Unit |
-| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | Editar un comentario; el Service restringe la edición al autor y el Middleware añade la comprobación de permiso de comentar |
+| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | Crear un comentario (con `attachments` opcionales); comprobar permiso de comentar sobre la Unit |
+| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | Responder a un comentario (opcionalmente dirigido a `replyToCommentID` e incluyendo `attachments`); comprobar permiso de comentar sobre la Unit |
+| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | Editar un comentario (y opcionalmente actualizar `attachments`); el Service restringe la edición al autor y el Middleware añade la comprobación de permiso de comentar |
+| `POST /universer-api/comment/unit/:unitID/reaction` | `setCommentReaction` | Alternar una reacción con emoji en un comentario o respuesta (`emoji` no vacío de hasta 64 unidades de código UTF-16, `active: boolean`); comprobar permiso de comentar sobre la Unit, lista de reacciones permitidas o rechazar para deshabilitar reacciones |
 | `POST /universer-api/comment/unit/:unitID/solved` | `setThreadSolved` | Marcar como resuelto o reabrir; comprobar permiso de resolución/reapertura |
 | `POST /universer-api/comment/unit/:unitID/delete` | `deleteComment` | Eliminar un comentario; `context.target` ya resuelve `authorUserID` para validar autor, propietario o administrador según tu política |
 
@@ -69,6 +70,8 @@ const commentDatabase = new SQLiteCommentDatabaseAdapter({
 
 const commentService = new UniverCommentService({
   database: commentDatabase,
+  // Opcional: máximo de ID de archivos adjuntos por comentario o respuesta (valor predeterminado: 20)
+  maxAttachmentsPerComment: 20,
   // Opcional: mapea userID al perfil visible IUser de @univerjs/protocol; omitirlo o que falle no impide guardar comentarios
   userProvider: {
     async getUsers(userIDs) {
@@ -88,6 +91,7 @@ transport.register(commentEndpoint);
 ```
 
 - **Almacenamiento multinodo y de pruebas**: en despliegues multinodo sustituye el Adapter por `@univerjs-pro/collaboration-comment-database-postgres` (inicializado con `PostgresCommentDatabaseAdapter.create()`). `database` es obligatorio; en entornos de prueba pasa explícitamente `MemoryCommentDatabaseAdapter` de `@univerjs-pro/collaboration-comment-database-memory`.
+- **Límites de archivos adjuntos**: los comentarios y las respuestas aceptan `attachments` opcionales (ID de archivos almacenados mediante [Almacenamiento de archivos](/server/collaboration/extensions/file-storage)). Configura `UniverCommentServiceOptions.maxAttachmentsPerComment` (el valor predeterminado es `20`) para controlar el número máximo de archivos adjuntos permitidos por comentario o respuesta.
 - **Orden de registro y apagado**: registra siempre `collabEndpoint` antes que `commentEndpoint` para que `transport.dispose()`, al liberar en orden inverso, cierre primero Comment Endpoint y después su `roomHost`. Al apagar, libera los recursos en orden inverso al ensamblaje:
 
 ```ts
@@ -98,7 +102,7 @@ await commentDatabase.dispose();
 
 ### 2. Configurar Middleware de permisos [#authorization]
 
-Los 6 Actions de Comment mantienen cadenas independientes de Middleware (consulta la tabla completa en [Rutas y Middleware](#middleware)). Reutiliza la ACL de tu aplicación para proteger lectura, escritura y eliminación:
+Los 7 Actions de Comment mantienen cadenas independientes de Middleware (consulta la tabla completa en [Rutas y Middleware](#middleware)). Reutiliza la ACL de tu aplicación para proteger lectura, escritura, reacciones y eliminación:
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -124,6 +128,7 @@ const requireCommentWrite = async (
 commentService.use("addComment", requireCommentWrite);
 commentService.use("replyComment", requireCommentWrite);
 commentService.use("editComment", requireCommentWrite);
+commentService.use("setCommentReaction", requireCommentWrite);
 commentService.use("setThreadSolved", requireCommentWrite);
 
 commentService.use("deleteComment", async (context, next) => {
@@ -137,7 +142,7 @@ commentService.use("deleteComment", async (context, next) => {
 });
 ```
 
-Si deseas permitir que usuarios de solo lectura publiquen comentarios, utiliza `isCommentOnlyChangeset()` exportado por `@univerjs-pro/collaboration-service` dentro de `collabService.use("submitChangeset", ...)` para autorizar con permiso de comentario los changesets que solo modifiquen anclas de comentario. Consulta los patrones completos de ACL en [Identidad y autorización](/server/collaboration/identity-and-authorization) y el funcionamiento de Middleware en [Middleware y Events](/server/collaboration/middleware-and-events).
+Si deseas permitir que usuarios de solo lectura publiquen comentarios, utiliza `isCommentOnlyChangeset(context.request.changeset)` exportado por `@univerjs-pro/collaboration-service` dentro de `collabService.use("submitChangeset", ...)` para autorizar con permiso de comentario los changesets que solo modifiquen anclas de comentario. Su tipo de parámetro es `Readonly<IChangeset>`, así que pasa el `context.request.changeset` completo en lugar de solo `{ mutations }`; reconoce tanto las mutaciones integradas de comentarios en hilo como las mutaciones de decoración exclusivas de comentarios en Docs (`RichTextEditingMutation` que solo añade o elimina `CustomDecorationType.COMMENT`). Consulta los patrones completos de ACL en [Identidad y autorización](/server/collaboration/identity-and-authorization) y el funcionamiento de Middleware en [Middleware y Events](/server/collaboration/middleware-and-events).
 
 ### 3. Integración en el navegador [#web-comments]
 
@@ -146,3 +151,52 @@ Tras registrar el plugin de interfaz de comentarios correspondiente al tipo de d
 - **Establecer el usuario actual antes de cargar el documento**: llama a `UserManagerService.setCurrentUser()` con el mismo `userID`, nombre y avatar que en el servidor para mostrar los autores y habilitar el filtro «Relacionados conmigo» (consulta [Identidad y autorización](/server/collaboration/identity-and-authorization)).
 - **Visibilidad de controles en el frontend**: la disponibilidad de los controles de comentarios en el editor se controla mediante el endpoint configurado en `authzUrl` (consulta [Integración en el navegador](/server/collaboration/browser-integration#client-configuration)); esta comprobación solo afecta a la interfaz, mientras que la autorización real la garantiza el Middleware del servidor.
 - **Configuración por producto en el navegador**: para comandos de instalación, registro de presets/plugins, comentarios en imágenes o gráficos y Facade API de Sheets, Docs y otros tipos de documentos, consulta las guías correspondientes (como [Comentarios en Sheets](/guides/sheets/features/comments), [Comentarios en Docs](/guides/docs/features/comments) y [Comentarios y discusiones de revisión](/overview/features/shared/comments)) y el ejemplo completo [examples/comments/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts).
+
+## Migración de esquema v1 a v2 [#migration]
+
+`SQLiteCommentDatabaseAdapter` y `PostgresCommentDatabaseAdapter` requieren el esquema de comentarios v2. Las bases de datos vacías se inicializan directamente en el esquema v2 al arrancar; las bases de datos existentes con el esquema v1 se rechazan al arrancar en lugar de migrarse automáticamente.
+
+El esquema v2 añade:
+
+- Columnas anulables `reply_to_comment_id` y `attachments_json` (SQLite) o `attachments TEXT[]` (PostgreSQL).
+- La tabla `collaboration_comment_reactions` (SQLite) o `collaboration.comment_reactions` (PostgreSQL).
+
+Para actualizar una base de datos de comentarios existente con esquema v1:
+
+1. Detén todas las instancias del servidor que escriban en la base de datos de comentarios.
+2. Haz una copia de seguridad de la base de datos antes de ejecutar la migración.
+3. Ejecuta el asistente de migración explícito de tu adaptador antes de iniciar el servidor actualizado.
+
+En SQLite, `migrateSQLiteComment({ filename })` de `@univerjs-pro/collaboration-comment-database-sqlite` crea una copia de seguridad automática en `<filename>.comment-v<from>.backup` y nunca sobrescribe un archivo de copia de seguridad existente:
+
+```ts
+import { migrateSQLiteComment } from "@univerjs-pro/collaboration-comment-database-sqlite";
+
+await migrateSQLiteComment({
+  filename: "./data/collaboration.sqlite",
+});
+```
+
+En PostgreSQL, `migratePostgresComment({ pool })` de `@univerjs-pro/collaboration-comment-database-postgres` se ejecuta de forma transaccional; realiza primero una copia de seguridad de PostgreSQL:
+
+```ts
+import { migratePostgresComment } from "@univerjs-pro/collaboration-comment-database-postgres";
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await migratePostgresComment({ pool });
+} finally {
+  await pool.end();
+}
+```
+
+### Requisitos para ICommentDatabaseAdapter personalizado
+
+Si mantienes un `ICommentDatabaseAdapter` personalizado, asegúrate de que tu implementación cubra los siguientes requisitos de contrato:
+
+- **`setCommentReaction(input, context)`**: Método obligatorio para añadir o eliminar reacciones con emoji en comentarios y respuestas.
+- **`createReply`**: Acepta `replyToCommentID?: string` y `attachments?: readonly string[]` opcionales, y devuelve `{ status: "target-not-found" }` cuando falta el comentario de destino.
+- **`createRoot` y `editComment`**: Aceptan `attachments?: readonly string[]` opcional. En `editComment`, omitir `attachments` conserva los adjuntos existentes, mientras que pasar `[]` los borra.
+- **`listThreads(input, context)`**: Rellena `reactions` agregadas con alcance del lector (incluido `mine: boolean` derivado de `context.userID`), `replyToCommentID` y `attachments`.
+- **`deleteComment`**: Elimina las filas de reacciones de las respuestas eliminadas y de todas las respuestas de un hilo raíz eliminado.

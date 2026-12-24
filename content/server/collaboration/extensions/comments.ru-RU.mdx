@@ -4,7 +4,7 @@ title: Комментарии
 description: Изучите архитектуру раздельного хранения комментариев, рассылку в реальном времени и границы Middleware для полной интеграции.
 ---
 
-Модуль Thread Comment добавляет многопользовательские обсуждения и комментарии к документам, подключённым к [ядру совместной работы](/server/collaboration/quick-start): позволяет создавать ветки комментариев к содержимому документа, отвечать, редактировать, отмечать обсуждения решёнными и удалять их с доставкой обновлений онлайн-участникам в реальном времени.
+Модуль Thread Comment добавляет многопользовательские обсуждения и комментарии к документам, подключённым к [ядру совместной работы](/server/collaboration/quick-start): позволяет создавать ветки комментариев к содержимому документа, отправлять прямые или адресные ответы (`replyToCommentID`), прикреплять файлы (`attachments`), переключать реакции эмодзи (`setCommentReaction`), редактировать, отмечать обсуждения решёнными и удалять их с доставкой обновлений онлайн-участникам в реальном времени.
 
 <Callout title="Быстрый переход">
 
@@ -17,24 +17,25 @@ description: Изучите архитектуру раздельного хра
 
 Thread Comment работает в том же серверном процессе, что и ядро совместной работы: использует общий Node Transport, поддерживает собственные Endpoint, Service и Database Adapter и на уровне Endpoint переиспользует онлайн-комнаты основного сервиса через `roomHost` для рассылки обновлений комментариев.
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Браузер<br/>Правка · Комментарии\"]\n\n    subgraph Server[\"Бэкенд приложения (один процесс)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Аутентификация · Роутинг\"]\n\n        subgraph Endpoints[\"Уровень Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Уровень Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"Совместная работа · Якоря\"| CE\n        Transport -->|\"Чтение и запись комментариев\"| CME\n        CME -.->|\"Рассылка через roomHost\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"Слой хранения\"]\n        CDB[(\"Core Adapter<br/>Документы и якоря комментариев\")]\n        CMDB[(\"Comment Adapter<br/>Тексты и статусы комментариев\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Браузер<br/>Правка · Комментарии\"]\n\n    subgraph Server[\"Бэкенд приложения (один процесс)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Аутентификация · Роутинг\"]\n\n        subgraph Endpoints[\"Уровень Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Уровень Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"Совместная работа · Якоря\"| CE\n        Transport -->|\"Чтение и запись комментариев\"| CME\n        CME -.->|\"Рассылка через roomHost\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"Слой хранения\"]\n        CDB[(\"Core Adapter<br/>Документы и якоря комментариев\")]\n        CMDB[(\"Comment Adapter<br/>Тексты · Реакции · Статусы\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
 
-1. **Раздельное хранение текстов и якорей**: тексты комментариев, ответы и статус решения хранятся в Comment Adapter; якоря, привязанные к ячейкам или фрагментам текста, сохраняются вместе с содержимым документа в Core Adapter, благодаря чему автоматически смещаются при вставке строк/столбцов или редактировании текста.
+1. **Раздельное хранение текстов и якорей**: тексты комментариев, ответы (включая `replyToCommentID`), вложения, реакции эмодзи и статус решения хранятся в Comment Adapter; якоря, привязанные к ячейкам или фрагментам текста, сохраняются вместе с содержимым документа в Core Adapter, благодаря чему автоматически смещаются при вставке строк/столбцов или редактировании текста.
 2. **Повторное использование комнат ядра с восстановлением после обрыва**: после успешной записи комментария Comment Endpoint рассылает `comment_update` онлайн-участникам через `roomHost` (основной Collaboration Endpoint). Доставка в реальном времени работает по принципу best-effort: её сбой не откатывает сохранённый комментарий, а клиент всегда может восстановить актуальное состояние повторным запросом списка.
-3. **Чтение и запись через отдельные HTTP-маршруты, якоря через ядро**: чтение, ответы, редактирование и отметка о решении выполняются через собственные HTTP-маршруты в обход OT-конвейера ядра; только добавление и удаление якорей комментариев отправляются как changeset документа через ядро совместной работы.
+3. **Чтение и запись через отдельные HTTP-маршруты, якоря через ядро**: чтение, ответы, редактирование, реакции и отметка о решении выполняются через собственные HTTP-маршруты в обход OT-конвейера ядра; только добавление и удаление якорей комментариев отправляются как changeset документа через ядро совместной работы.
 
 ## Маршруты и Middleware [#middleware]
 
-`UniverCommentEndpoint` сопоставляет 6 HTTP-маршрутов с независимыми цепочками Middleware в `UniverCommentService` (без зарегистрированных Middleware выполняется напрямую):
+`UniverCommentEndpoint` сопоставляет 7 HTTP-маршрутов с независимыми цепочками Middleware в `UniverCommentService` (без зарегистрированных Middleware выполняется напрямую):
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
 | HTTP-маршрут | Middleware Action | Назначение и ключевые правила |
 | --- | --- | --- |
 | `GET/POST /universer-api/comment/unit/:unitID/list` | `listComments` | Получение списка комментариев; проверка прав на чтение Unit |
-| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | Создание комментария; проверка прав на комментирование Unit |
-| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | Ответ на комментарий; проверка прав на комментирование Unit |
-| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | Редактирование комментария; Service разрешает правку только автору, Middleware дополнительно проверяет права на комментирование Unit |
+| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | Создание комментария (с необязательными `attachments`); проверка прав на комментирование Unit |
+| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | Ответ на комментарий (опционально с указанием `replyToCommentID` и `attachments`); проверка прав на комментирование Unit |
+| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | Редактирование комментария (и опциональное обновление `attachments`); Service разрешает правку только автору, Middleware дополнительно проверяет права на комментирование Unit |
+| `POST /universer-api/comment/unit/:unitID/reaction` | `setCommentReaction` | Переключение реакции эмодзи на комментарий или ответ (`emoji` — непустая строка до 64 кодовых единиц UTF-16, `active: boolean`); проверка прав на комментирование Unit, списка разрешённых реакций или отклонение для отключения реакций |
 | `POST /universer-api/comment/unit/:unitID/solved` | `setThreadSolved` | Отметка о решении или повторное открытие ветки; проверка прав на решение/переоткрытие |
 | `POST /universer-api/comment/unit/:unitID/delete` | `deleteComment` | Удаление комментария; в `context.target` уже разрешён `authorUserID` — проверяйте автора, владельца или администратора по бизнес-политике |
 
@@ -69,6 +70,8 @@ const commentDatabase = new SQLiteCommentDatabaseAdapter({
 
 const commentService = new UniverCommentService({
   database: commentDatabase,
+  // Опционально: максимальное количество идентификаторов вложений на комментарий или ответ (по умолчанию: 20)
+  maxAttachmentsPerComment: 20,
   // Опционально: сопоставляет userID с профилем IUser из @univerjs/protocol; пропуск или сбой не мешает записи комментариев
   userProvider: {
     async getUsers(userIDs) {
@@ -88,6 +91,7 @@ transport.register(commentEndpoint);
 ```
 
 - **Несколько узлов и тестовое хранилище**: для многоузлового развёртывания замените адаптер на `@univerjs-pro/collaboration-comment-database-postgres` (инициализация через `PostgresCommentDatabaseAdapter.create()`); параметр `database` обязателен — для тестов явно передавайте `MemoryCommentDatabaseAdapter` из `@univerjs-pro/collaboration-comment-database-memory`.
+- **Ограничения вложений**: комментарии и ответы принимают необязательный параметр `attachments` (идентификаторы файлов, сохранённых через [Хранение файлов](/server/collaboration/extensions/file-storage)). Настройте `UniverCommentServiceOptions.maxAttachmentsPerComment` (по умолчанию `20`), чтобы ограничить максимальное количество вложений на комментарий или ответ.
 - **Порядок регистрации и остановки**: `collabEndpoint` должен регистрироваться раньше `commentEndpoint`, чтобы `transport.dispose()` при освобождении в обратном порядке сначала закрыл Comment Endpoint, а затем его `roomHost`. При остановке освобождайте компоненты в порядке, обратном сборке:
 
 ```ts
@@ -98,7 +102,7 @@ await commentDatabase.dispose();
 
 ### 2. Настройка Middleware прав доступа [#authorization]
 
-Все 6 Action модуля Comment поддерживают независимые цепочки Middleware (полную таблицу см. в разделе [Маршруты и Middleware](#middleware)). Переиспользуйте ACL приложения для защиты чтения, записи и удаления:
+Все 7 Action модуля Comment поддерживают независимые цепочки Middleware (полную таблицу см. в разделе [Маршруты и Middleware](#middleware)). Переиспользуйте ACL приложения для защиты чтения, записи, реакций и удаления:
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -124,6 +128,7 @@ const requireCommentWrite = async (
 commentService.use("addComment", requireCommentWrite);
 commentService.use("replyComment", requireCommentWrite);
 commentService.use("editComment", requireCommentWrite);
+commentService.use("setCommentReaction", requireCommentWrite);
 commentService.use("setThreadSolved", requireCommentWrite);
 
 commentService.use("deleteComment", async (context, next) => {
@@ -137,7 +142,7 @@ commentService.use("deleteComment", async (context, next) => {
 });
 ```
 
-Если пользователям с правами только на чтение разрешено оставлять комментарии, в основном `collabService.use("submitChangeset", ...)` используйте экспортируемую из `@univerjs-pro/collaboration-service` функцию `isCommentOnlyChangeset()`, чтобы пропускать changeset, содержащие только якоря комментариев, по правам комментирования; полные паттерны ACL см. в [Идентификация и авторизация](/server/collaboration/identity-and-authorization), а механизм Middleware — в [Middleware и Events](/server/collaboration/middleware-and-events).
+Если пользователям с правами только на чтение разрешено оставлять комментарии, в основном `collabService.use("submitChangeset", ...)` используйте экспортируемую из `@univerjs-pro/collaboration-service` функцию `isCommentOnlyChangeset(context.request.changeset)`, чтобы пропускать changeset, содержащие только якоря комментариев, по правам комментирования. Её параметр имеет тип `Readonly<IChangeset>`, поэтому передавайте весь `context.request.changeset`, а не только `{ mutations }`; она распознаёт как встроенные мутации потоковых комментариев, так и мутации оформления только комментариев в Docs (`RichTextEditingMutation`, добавляющие или удаляющие только `CustomDecorationType.COMMENT`). Полные паттерны ACL см. в [Идентификация и авторизация](/server/collaboration/identity-and-authorization), а механизм Middleware — в [Middleware и Events](/server/collaboration/middleware-and-events).
 
 ### 3. Подключение на стороне браузера [#web-comments]
 
@@ -146,3 +151,52 @@ commentService.use("deleteComment", async (context, next) => {
 - **Установка текущего пользователя до загрузки документа**: вызовите `UserManagerService.setCurrentUser()` с тем же `userID`, именем и аватаром, что и на сервере — они используются для отображения автора и фильтра «Связанные со мной» (подробнее см. в [Идентификация и авторизация](/server/collaboration/identity-and-authorization)).
 - **Видимость элементов управления на клиенте**: доступность функций комментирования в редакторе управляется эндпоинтом `authzUrl` из [интеграции на стороне браузера](/server/collaboration/browser-integration#client-configuration); это влияет только на UI, реальная авторизация всегда обеспечивается серверным Middleware.
 - **Настройка фронтенда по продуктам**: команды установки, регистрацию пресетов/плагинов, комментарии к изображениям и диаграммам, а также Facade API для Sheets, Docs и других продуктов см. в профильных руководствах (например, [Комментарии Sheets](/guides/sheets/features/comments), [Комментарии Docs](/guides/docs/features/comments), [Комментарии и обсуждения](/overview/features/shared/comments)) и в полном примере [examples/comments/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts).
+
+## Миграция со схемы v1 на v2 [#migration]
+
+`SQLiteCommentDatabaseAdapter` и `PostgresCommentDatabaseAdapter` требуют схему комментариев v2. Пустые базы данных при запуске сразу инициализируются до схемы v2; существующие базы данных со схемой v1 при запуске отклоняются, а не мигрируют автоматически.
+
+Схема v2 добавляет:
+
+- Допускающие `NULL` столбцы `reply_to_comment_id` и `attachments_json` (SQLite) или `attachments TEXT[]` (PostgreSQL).
+- Таблицу `collaboration_comment_reactions` (SQLite) или `collaboration.comment_reactions` (PostgreSQL).
+
+Чтобы обновить существующую базу комментариев со схемы v1:
+
+1. Остановите все экземпляры сервера, выполняющие запись в базу данных комментариев.
+2. Сделайте резервную копию базы данных перед запуском миграции.
+3. Выполните явный помощник миграции для вашего адаптера перед запуском обновлённого сервера.
+
+Для SQLite `migrateSQLiteComment({ filename })` из `@univerjs-pro/collaboration-comment-database-sqlite` автоматически создаёт резервную копию в `<filename>.comment-v<from>.backup` и никогда не перезаписывает уже существующий файл резервной копии:
+
+```ts
+import { migrateSQLiteComment } from "@univerjs-pro/collaboration-comment-database-sqlite";
+
+await migrateSQLiteComment({
+  filename: "./data/collaboration.sqlite",
+});
+```
+
+Для PostgreSQL `migratePostgresComment({ pool })` из `@univerjs-pro/collaboration-comment-database-postgres` выполняется в рамках транзакции — сначала создайте резервную копию PostgreSQL:
+
+```ts
+import { migratePostgresComment } from "@univerjs-pro/collaboration-comment-database-postgres";
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await migratePostgresComment({ pool });
+} finally {
+  await pool.end();
+}
+```
+
+### Требования к пользовательскому ICommentDatabaseAdapter
+
+Если вы поддерживаете собственный `ICommentDatabaseAdapter`, убедитесь, что ваша реализация покрывает следующие требования контракта:
+
+- **`setCommentReaction(input, context)`**: обязательный метод для добавления или удаления реакций эмодзи на комментариях и ответах.
+- **`createReply`**: принимает необязательные параметры `replyToCommentID?: string` и `attachments?: readonly string[]` и возвращает `{ status: "target-not-found" }`, если целевой комментарий отсутствует.
+- **`createRoot` и `editComment`**: принимают необязательный параметр `attachments?: readonly string[]`. В `editComment` пропуск `attachments` сохраняет существующие вложения, тогда как передача `[]` очищает их.
+- **`listThreads(input, context)`**: заполняет агрегированные для читателя `reactions` (включая `mine: boolean`, вычисляемый по `context.userID`), `replyToCommentID` и `attachments`.
+- **`deleteComment`**: удаляет строки реакций для удалённых ответов, а также для всех ответов в удалённой корневой ветке.

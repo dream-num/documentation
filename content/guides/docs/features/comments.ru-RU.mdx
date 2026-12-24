@@ -133,7 +133,7 @@ univer.registerPlugin(UniverThreadCommentDataSourcePlugin) // [!code ++]
 
 ## Facade комментариев [#comment-facade]
 
-Импортировать общий комментарий Facade и продукт Facade перед вызовом этих методов. Помощники продукта создают стабильные якоря, а общий API обрабатывает ответы, обновления, разрешение и удаление. `getComments()` читает локальное состояние. `listCommentsAsync()` синхронизирует потоки, которые уже известны через настроенный источник данных; он не обнаруживает каждый поток на сервере.
+Импортируйте общий фасад комментариев и фасад продукта перед вызовом этих методов. Помощники продукта создают стабильные якоря, а общий API обрабатывает ответы, обновления, разрешение, удаление, вложения и реакции эмодзи. `getComments()` читает локальное состояние. `listCommentsAsync()` синхронизирует потоки, которые уже известны через настроенный источник данных; он не обнаруживает каждый поток на сервере.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // Комментарии только с вложениями допустимы, если указан хотя бы один ID вложения
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+Передайте `replyToCommentId` в `replyCommentAsync()`, чтобы ответить на конкретный корневой комментарий или ответ в ветке, и передайте `attachments` (строки идентификаторов ресурсов) при создании, ответе или обновлении комментария. Оставлять `content` пустым (`''`) разрешается, когда массив `attachments` не пуст.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,10 +163,56 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### Реакции эмодзи [#reactions]
+
+Запрашивайте и переключайте реакции эмодзи на загруженных комментариях через `getCommentReactionsAsync()` и `setCommentReactionAsync()`, а также отслеживайте локальные или удалённые изменения реакций с помощью `univerAPI.Event.CommentReactionsChanged`:
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+Оба метода реакций возвращают `{ supported: false }`, если настроенный источник данных не поддерживает реакции. Передайте `active: false`, чтобы убрать реакцию текущего пользователя.
+
+Чтобы настроить заголовки комментариев, вложения ответов, ссылки, меню элементов или панели инструментов редактора в UI, зарегистрируйте слоты пользовательского интерфейса хоста, экспортируемые из [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui).
+
+## Права уровня комментатора [#commenter-permissions]
+
+Действия с комментариями управляются правом `UnitAction.Comment` независимо от редактирования текста документа (`UnitAction.Edit`):
+
+- Предоставление `UnitAction.Comment` без `UnitAction.Edit` разрешает чистое обновление оформлений комментариев как в контроллере разрешений Docs, так и в `@univerjs-pro/collaboration-service`, позволяя комментаторам привязывать и удалять выделения комментариев в документах только для чтения.
+- Отзыв `UnitAction.Comment` блокирует создание и удаление комментариев в документе, даже если предоставлено право `UnitAction.Edit`.
+
+## Отсоединённые обсуждения [#detached-discussions]
+
+Если текстовый диапазон, к которому привязан комментарий, удалён из документа, ветка не удаляется: она остаётся видимой на боковой панели комментариев с заполнителем цитаты `"Original text unavailable"` («Исходный текст недоступен») до тех пор, пока пользователь не удалит ветку явно. Отмена удаления текста автоматически восстанавливает оформление комментария и исходную цитату.
 
 ## Общие обсуждения [#shared-discussions]
 

@@ -14,6 +14,9 @@ title: 欄位
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | 限制附件選擇器可選的檔案範圍。 |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | 附件大小上限，單位為位元組。 |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | 上傳附件並回傳附件資訊。 |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | 用於分頁搜尋人員與群組及解析 ID 的遠端目錄提供者。省略時改用靜態 `personOptions` 與 `groupOptions`。 |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | 搜尋符合 `kind`、`query`、`offset`、`limit` 與選用 `signal` 的一頁可見人員或群組。 |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | 解析指定 `kind` 中已儲存成員的 `ids`，無需列舉無關的目錄項目。 |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | 人員選擇器提供的候選使用者。 |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | 標識該選項的穩定 ID。 |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | 選擇器中顯示的名稱。 |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### 人員與群組
 
-候選項透過 `UniverBasesUIPlugin` 的 `personOptions` 和 `groupOptions` 傳入，每項包含 `id`、`name` 和可選的 `avatar`。這些配置只控制選擇器的顯示內容，登入和訪問權限仍由業務應用負責。
+若為小型靜態清單，可透過 `UniverBasesUIPlugin` 的 `personOptions` 與 `groupOptions` 傳入候選項，每項包含 `id`、`name` 和可選的 `avatar`。
+
+若為大型或受權限範圍限制的目錄，請提供 `peopleProvider`（`IBasePeopleProvider`），無需預先載入所有使用者或群組。選擇器會依需求以 `{ kind, query, offset, limit, signal }` 呼叫 `searchPeople()`，並以 `{ kind, ids, signal }` 呼叫 `resolvePeople()` 來取得已儲存 ID 的顯示名稱與頭像，而不必列舉整個目錄。
+
+您可以在註冊 `UniverBasesUIPlugin` 時傳入 `peopleProvider`，或是在執行階段透過 `univerAPI.getBaseUI().setPeopleProvider(provider)` 更新（例如當登入的檢視者變更時）。傳入 `undefined` 可還原使用靜態 `personOptions` 與 `groupOptions`：
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// 註冊外掛時設定
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// 或在執行階段切換（傳入 undefined 以退回靜態選項）
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+這些選項僅控制選擇器顯示與解析的內容；身分驗證與存取權限仍由宿主應用程式負責。
 
 ## 欄位類型
 

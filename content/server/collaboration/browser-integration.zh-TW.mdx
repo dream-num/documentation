@@ -23,17 +23,29 @@ description: 將 Univer 編輯器連接到協同服務，讓多個使用者編�
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | 顯示內建的衝突復原提示。 |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | 覆寫遠端協作者的游標色彩；回傳 `undefined` 時退回內建調色盤。 |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | 覆寫遠端協作者的 Sheets／Docs 游標標籤（同步或非同步）；回傳 `undefined` 時退回成員的預設名稱。 |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverSheetsCollaborationPreset } from '@univerjs/preset-sheets-collaboration'
 
-const collaborationPreset = UniverSheetsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverSheetsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
 
-const collaborationPreset = UniverDocsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverDocsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 預設情況下，UI 會顯示一條註明衝突原因的提示：快取清理成功後提供重新整理，清理失敗時提供重試。如果恢復流程由應用自行實現，在現有初始化中設定 `enableDefaultConflictUI: false`，並直接處理事件。
@@ -74,18 +86,25 @@ univer.registerPlugin(UniverCollaborationClientPlugin, {
 
 將這些選項併入現有的客戶端註冊，socket 與介面地址的配置保持不變。Sheets 和 Docs 的協同預設使用 200 ms 的合併傳送延遲，並且未提供確認超時選項，因此自定義這些超時需要改用外掛模式。
 
-### 衝突復原提示 [#client-conflict-notices]
+### 衝突復原提示與遠端游標 [#client-conflict-notices]
 
 `UniverCollaborationClientUIPlugin`
 
 | <span data-config-options="">設定項目</span> | 類型 | 預設值 | 作用 |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | 顯示內建的衝突復原提示。 |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | 覆寫遠端協作者的游標色彩；回傳 `undefined` 時退回內建調色盤。 |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | 覆寫遠端協作者的 Sheets／Docs 游標標籤（同步或非同步）；回傳 `undefined` 時退回成員的預設名稱。 |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverCollaborationClientUIPlugin } from '@univerjs-pro/collaboration-client-ui'
 
-univer.registerPlugin(UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false })
+univer.registerPlugin(UniverCollaborationClientUIPlugin, {
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ## 建立並開啟同一份文件
@@ -126,6 +145,33 @@ if (!workbook) throw new Error('Document could not be loaded')
 要讓多人共同編輯匯入的檔案，需要使用轉換後的資料建立協同文件，見 [Office 匯入匯出](/server/collaboration/extensions/exchange)。評論和歷史記錄各自需要外掛、服務端和權限，按[協同擴充模組](/server/collaboration/extensions)接入。
 
 歷史面板的配置按產品區分：[Sheets](/guides/sheets/features/edit-history)、[Docs](/guides/docs/features/edit-history)、[Slides](/guides/slides/features/edit-history)、[Boards](/guides/boards/features/edit-history)、[Bases](/guides/bases/features/edit-history)。PDFs 目前支援到什麼程度見[歷史記錄說明](/guides/pdfs/features/edit-history)。
+
+### 程式化版本歷史 [#web-history]
+
+匯入 `@univerjs-pro/edit-history/facade`，即可使用 `univerAPI.getUnitHistory(unitId, query?)` 分頁列出歷史記錄，並透過 `univerAPI.restoreUnitRevision(unitId, revision)` 將已載入的協同 Unit 還原至較早的修訂版本。還原操作會建立一個新的伺服器修訂版本、在替換後的 Unit 完成同步前封鎖本機編輯，且無法復原（Undo）或重做（Redo）；請於還原後重新取得任何 Unit Facade。若伺服器已提交還原，但本機 Unit 重新載入失敗，`restoreUnitRevision()` 會拋出帶有 `committedRevision` 的 `RevisionRestoreReloadError`，讓宿主應用程式在繼續操作前重新載入該 Unit。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const page = await univerAPI.getUnitHistory(unitId)
+if (page.hasMore) {
+  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+}
+
+try {
+  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+} catch (error) {
+  if (error instanceof RevisionRestoreReloadError) {
+    // 在繼續操作前重新載入 Unit，以與 error.committedRevision 同步
+    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
+  } else {
+    throw error
+  }
+}
+```
+
+參閱 [FUniver.getUnitHistory](/reference/facade/univer#getunithistory)、[FUniver.restoreUnitRevision](/reference/facade/univer#restoreunitrevision) 與[版本歷史](/server/collaboration/extensions/history#web-history)。
 
 ## 同步狀態與重送 [#sync-status]
 

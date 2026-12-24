@@ -182,7 +182,7 @@ const result = await cell.addCommentAsync(commentBuilder)
 Estos métodos devuelven un `FThreadComment`, que puede ser actualizado, eliminado o resuelto.
 
 - `FWorkbook.getComments()`: consigue todos los comentarios en el libro de trabajo
-- `FfWorksheet.getComments()`: consigue todos los comentarios en la hoja de trabajo
+- `FWorksheet.getComments()`: consigue todos los comentarios en la hoja de trabajo
 - `FRange.getComment()`: consigue el comentario de la célula superior izquierda en el rango
 - `FRange.getComments()`: consigue todos los comentarios en el rango
 
@@ -419,25 +419,60 @@ Cada llamada de `Before` puede configurar `params.cancel = true` para detener la
 
 ## Operaciones comunes [#shared-comment-api]
 
-Importar tanto el comentario compartido Facade como el producto Facade antes de llamar estos métodos. Los ayudantes del producto crean anclas estables, y la API compartida maneja respuestas, actualizaciones, resolución y eliminación. `getComments()` lee el estado local solamente. `listCommentsAsync()` sincroniza los hilos que ya sabe a través de la fuente de datos configurada; no descubre cada hilo en el servidor.
+Importa tanto el Facade de comentarios compartido como el Facade del producto antes de llamar a estos métodos. Los auxiliares del producto crean anclas estables, y la API compartida gestiona respuestas, actualizaciones, resolución, eliminación, archivos adjuntos y reacciones con emoji. `getComments()` lee únicamente el estado local. `listCommentsAsync()` sincroniza los hilos que ya conoce a través de la fuente de datos configurada; no descubre todos los hilos en el servidor.
+
+- **Archivos adjuntos**: pasa `attachments` (un arreglo de ID de recursos de archivos adjuntos) al crear, responder o actualizar un comentario. Se permiten comentarios solo con adjuntos pasando `content: ''` junto con un arreglo `attachments` no vacío.
+- **Respuestas dirigidas**: pasa `replyToCommentId` en `replyCommentAsync()` para responder a un comentario raíz o a una respuesta específica dentro del hilo.
+- **Reacciones con emoji**: consulta el resumen de reacciones del usuario actual con `getCommentReactionsAsync()`, alterna o establece una reacción con `setCommentReactionAsync()` y escucha los cambios de reacciones locales o remotos mediante `univerAPI.Event.CommentReactionsChanged`.
 
 ```ts
 import '@univerjs/thread-comment/facade'
 
 const [thread] = univerAPI.getComments({ resolved: false })
 if (thread) {
+  // Respuesta dirigida con un cuerpo solo de adjunto
   await univerAPI.replyCommentAsync({
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
-    content: 'Reviewed.',
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: '',
+    attachments: ['attachment-id-1'],
   })
+
+  // Establecer e inspeccionar reacciones con emoji en el comentario raíz
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({
+    ...target,
+    emoji: '👍',
+    active: true,
+  })
+
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
 }
+
+const reactionSub = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
+})
 ```
+
+Para personalizar encabezados, pies, menús, enlaces, adjuntos o herramientas del editor en la interfaz de comentarios integrada, registra componentes personalizados en los espacios de extensión anfitriones documentados en [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots).
 
 ## Conversaciones compartidas [#shared-discussions]
 
-Los debates compartidos requieren el servicio de comentarios y el punto final, integrado a través de [Server SDK](/server/collaboration/extensions). Después de la colaboración y la licencia están configurados, regístrese `UniverThreadCommentDataSourcePlugin` desde `@univerjs-pro/thread-comment-datasource` . La fuente de datos suministrada utiliza `/universer-api/comment/unit/{unitId}/...` y `/universer-api/user/list`, por lo que la aplicación debe exponer esas rutas.
+Los debates compartidos requieren el servicio de comentarios y el punto final, integrados a través de [Server SDK](/server/collaboration/extensions). Después de configurar la colaboración y la licencia, registra `UniverThreadCommentDataSourcePlugin` de `@univerjs-pro/thread-comment-datasource`. La fuente de datos suministrada utiliza `/universer-api/comment/unit/{unitId}/...` (incluido `/universer-api/comment/unit/{unitId}/reaction` para reacciones con emoji) y `/universer-api/user/list`, por lo que la aplicación debe exponer esas rutas. La disponibilidad de archivos adjuntos y reacciones se negocia a partir de las capacidades del servidor (`supportsCommentAttachments` y `supportsCommentReactions`); cuando el servidor no anuncia compatibilidad con reacciones, `getCommentReactionsAsync()` y `setCommentReactionAsync()` devuelven `{ supported: false }`.
 
 ## Comentarios en imágenes y gráficos [#object-comments]
 

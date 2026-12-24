@@ -133,7 +133,7 @@ univer.registerPlugin(UniverThreadCommentDataSourcePlugin) // [!code ++]
 
 ## 评论 Facade [#comment-facade]
 
-调用这些方法前，需同时导入通用评论 Facade 和品类 Facade。品类方法负责创建稳定的锚点，通用 API 负责回复、修改、解决和删除。`getComments()` 读取本地状态；`listCommentsAsync()` 通过已配置的数据源同步已知线程，但不会发现服务端的全部线程。
+调用这些方法前，需同时导入通用评论 Facade 和品类 Facade。品类方法负责创建稳定的锚点，通用 API 负责回复、修改、解决、删除、附件和表情回应。`getComments()` 读取本地状态；`listCommentsAsync()` 通过已配置的数据源同步已知线程，但不会发现服务端的全部线程。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // 提供至少一个附件 ID 时，允许创建纯附件评论
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+在 `replyCommentAsync()` 中传入 `replyToCommentId` 可以定向回复线程中的特定根评论或回复；创建、回复或更新评论时可传入 `attachments`（资源 ID 字符串数组）。只要 `attachments` 非空，就允许将 `content` 留空（`''`）。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,10 +163,56 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### 表情回应 [#reactions]
+
+通过 `getCommentReactionsAsync()` 和 `setCommentReactionAsync()` 查询与切换已加载评论上的表情回应，并通过 `univerAPI.Event.CommentReactionsChanged` 监听本地或远端的回应变化：
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+当配置的数据源不支持表情回应时，这两个方法都会返回 `{ supported: false }`。传入 `active: false` 可移除当前查看者的表情回应。
+
+如需在界面中自定义评论头部、回复附件、链接、条目菜单或编辑器工具栏，请注册 [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui) 导出的宿主 UI 插槽。
+
+## 仅评论权限 [#commenter-permissions]
+
+评论操作由 `UnitAction.Comment` 独立控制，与文档正文编辑权限（`UnitAction.Edit`）相互隔离：
+
+- 仅授予 `UnitAction.Comment` 而不授予 `UnitAction.Edit` 时，Docs 权限控制器和 `@univerjs-pro/collaboration-service` 均会放行纯评论装饰更新，允许评论者在只读文档上锚定和移除评论高亮。
+- 撤销 `UnitAction.Comment` 后，即使拥有 `UnitAction.Edit`，也无法创建或移除文档评论。
+
+## 分离的讨论 [#detached-discussions]
+
+如果评论锚定的文本范围从文档中被删除，线程不会被丢弃：它会以引用占位文本 `"Original text unavailable"` 保留在评论侧边栏中，直到用户显式删除该线程。撤销文本删除操作时，评论装饰会自动重新挂载并恢复原有的引用文本。
 
 ## 共享讨论 [#shared-discussions]
 

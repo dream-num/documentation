@@ -79,8 +79,10 @@ const collaborationPreset = UniverSheetsCollaborationPreset({
 | --- | --- | --- | --- |
 | `universerEndpoint` | `string` | `window.location.origin` | Base URL of the collaboration server. |
 | `univerContainerId` | `string` | `'app'` | DOM ID of the editor container. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Customizes remote collaborator cursor colors. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Resolves displayed collaborator cursor names asynchronously or synchronously. |
 
-Add `collaborationPreset` to the `presets` array of the existing `createUniver()` call, and merge `CollaborationLocale` into the matching locale entry. Set `universerEndpoint` to the base URL of the server and `univerContainerId` to the editor container ID. The preset composes the history URL as `{universerEndpoint}/universer-api/history`, so use Plugin Mode when a custom `historyServerUrl` or `viewerPlugins` is required. The backend services described above remain required.
+Add `collaborationPreset` to the `presets` array of the existing `createUniver()` call, and merge `CollaborationLocale` into the matching locale entry. `UniverSheetsCollaborationPreset` bundles `@univerjs-pro/edit-history/facade` and forwards `getCollabCursorColor` and `getCollabCursorName` to the collaboration UI plugin. Set `universerEndpoint` to the base URL of the server and `univerContainerId` to the editor container ID. The preset composes the history URL as `{universerEndpoint}/universer-api/history`, so use Plugin Mode when a custom `historyServerUrl` or `viewerPlugins` is required. The backend services described above remain required.
 
 ## Plugin mode [#plugin-mode]
 
@@ -147,6 +149,48 @@ Open the history panel from the editor menu and select a version to inspect its 
 To verify the integration, edit a cell value, a formula, or some formatting, wait for collaboration to confirm the change, and then inspect the history list and the version content. Reopen the application and restart the service to confirm that all data persisted. Restore an earlier version and confirm that another browser session receives the restored state.
 
 If the list is empty, first check whether history was recorded for this document at all, then check the document ID and the service URL. If viewing works but restoration fails, check the restore permissions and the collaboration connection. Reading history also requires authorization, because older versions may contain data that has since been deleted.
+
+### List and restore via Facade [#list-and-restore-facade]
+
+Query paginated version history with `univerAPI.getUnitHistory(unitId, query?)` and restore a collaborative unit to a recorded revision with `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. In plugin mode, import `@univerjs-pro/edit-history/facade`; `UniverSheetsCollaborationPreset` already bundles it.
+
+- **Pagination**: Pass `lastLabel: page.lastLabel` to fetch the next page whenever `page.hasMore` is `true`. You can also filter by `userIds` or `origin` in `query`.
+- **Non-undoable restore**: Restoring creates a new server revision while the collaboration client is online and **cannot be undone or redone**.
+- **Reacquire Facades**: A successful restore replaces the loaded unit instance, so reacquire `FWorkbook`, `FWorksheet`, and `FRange` handles afterwards rather than reusing references obtained before the restore.
+- **Reload failure handling**: Catch `RevisionRestoreReloadError` from `@univerjs-pro/collaboration`. When this error is thrown, the server already committed the restore at `error.committedRevision`—reload the unit before continuing instead of resubmitting the restore.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const workbook = univerAPI.getActiveWorkbook()
+if (!workbook) throw new Error('No active workbook')
+const unitId = workbook.getId()
+
+// Fetch the first page and paginate with lastLabel when hasMore is true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent)
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Reacquire unit Facades after restore replaces the unit
+    const restoredWorkbook = univerAPI.getActiveWorkbook()
+    console.log('Restored workbook:', restoredWorkbook?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Restore committed at revision', error.committedRevision, '— reload the unit before editing')
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## Compare snapshots [#compare-snapshots]
 

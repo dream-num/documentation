@@ -67,6 +67,10 @@ const record = univerAPI.getActiveBase()?.getTables()[0]?.getRecords()[0]
 if (!record) throw new Error('Create a record first')
 
 await record.createCommentAsync('Please confirm the delivery date.')
+
+await record.createCommentAsync('', {
+  attachments: ['file-delivery-schedule'],
+})
 const comments = record.getComments()
 console.log(comments.map(({ root }) => root.id))
 ```
@@ -83,6 +87,8 @@ Les discussions partagées nécessitent également un service de commentaires, u
 
 Importez à la fois le commentaire partagé Facade et le produit Facade avant d'appeler ces méthodes. Les helpers du produit créent des ancres stables, et l'API partagée gère les réponses, les mises à jour, la résolution et la suppression. `getComments()` lit l'état local, tandis que `listCommentsAsync()` synchronise les threads qu'il connaît déjà à travers la source de données configurée; il ne découvre pas tous les thread sur le serveur.
 
+Passez `replyToCommentId` dans `replyCommentAsync()` pour répondre à un commentaire ou une réponse spécifique du fil, et passez `attachments` (tableau d'ID de ressources) lors de la création, de la réponse ou de la mise à jour. Laisser `content` vide (`''`) est autorisé dès lors que `attachments` n'est pas vide.
+
 ```ts
 import '@univerjs/thread-comment/facade'
 
@@ -92,10 +98,45 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### Réactions emoji [#reactions]
+
+Interrogez et basculez les réactions emoji sur les commentaires chargés via `getCommentReactionsAsync()` et `setCommentReactionAsync()`, et écoutez les mises à jour locales ou distantes avec `univerAPI.Event.CommentReactionsChanged` :
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+Les deux méthodes renvoient `{ supported: false }` lorsque la source de données configurée ne prend pas en charge les réactions. Passez `active: false` pour retirer la réaction de l'utilisateur courant.
+
+Pour personnaliser l'en-tête des commentaires, les pièces jointes, les liens, les menus ou la barre d'outils de l'éditeur, enregistrez les emplacements d'interface hôte exportés par [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots).
 
 ## Discussions partagées [#shared-discussions]
 

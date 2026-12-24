@@ -20,7 +20,7 @@ Exchange 與核心協同、檔案儲存執行在同一服務端程序中：共�
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>上傳 · 任務 · 下載\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>呼叫 exchange-node\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"協同編輯\"| CE\n        Transport -->|\"任務建立 · 輪詢\"| EE\n        Transport -->|\"檔案上傳 · 下載\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"建立 / 讀取 Unit\"| CS\n        ES -.->|\"讀寫原檔案與產物\"| FS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>權威文件與變更集\")]\n        FDB[(\"Metadata + Blob<br/>檔案中繼資料與內容\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
 1. **非同步任務模型與記憶體狀態**：建立匯入或匯出任務時，服務端在請求階段完成參數校驗、來源核驗與 Middleware 後立即回傳 `taskID`，格式轉換在背景執行，用戶端透過輪詢取得進度與結果（校驗失敗不會建立任務）。預設 `UniverExchangeService` 將任務狀態保存在單程序記憶體中（終態任務保留 1 小時），多副本獨立部署時需保持同一任務的路由黏性，或基於開源原始碼替換為共享任務儲存。
-2. **依賴 File 與核心 Service，匯出讀取已保存版本**：匯入時從 File Service 讀取上傳原檔案，轉換後透過核心 Service 建立新 Unit（文件內嵌圖片與附件會自動拆分存入 File Service）；匯出時從核心 Service 讀取已保存版本，轉換結果寫入 File Service 供用戶端簽發連結下載。任務進入終態後會自動清理暫存輸入檔案。
+2. **依賴 File 與核心 Service，匯出讀取已保存版本**：匯入時從 File Service 讀取上傳原檔案，轉換後透過核心 Service 建立新 Unit（文件內嵌圖片與附件會自動拆分存入 File Service）；匯出時從核心 Service 讀取已保存版本，轉換結果寫入 File Service 供用戶端簽發連結下載。對於 Sheets，匯出為 XLSX、CSV 與 TSV 時會透過 `@univerjs-pro/exchange-node` 重新計算公式，確保匯出檔案包含完整的計算結果（包含動態陣列／溢位結果）。任務進入終態後會自動清理暫存輸入檔案。
 3. **統一授權校驗與高負載拆分**：匯出商業授權與月度配額由 `@univerjs-pro/exchange-node` 統一校驗（HTTP 介面將其映射為 `@univerjs/protocol` 的 `ErrorCode`）。格式轉換屬於 CPU 密集型任務，高負載場景可將匯入匯出拆分為獨立節點（見[匯出授權與配額](/server/import-export/license)與[部署指引](/server/deployment)）。
 
 ## 路由與 Middleware [#middleware]
@@ -71,6 +71,7 @@ transport.register(exchangeEndpoint);
 ```
 
 - **PDF 支援與上傳限制**：需要轉換 PDF 時額外安裝 `@univerjs-pro/exchange-pdf-node-binding` 並在服務端入口執行 `import "@univerjs-pro/exchange-node/pdf"`；檔案上傳體積（`maxUploadBytes`）、逾時（`uploadTimeoutMs`）以及 PostgreSQL / S3 生產儲存設定均在[檔案儲存](/server/collaboration/extensions/file-storage#integration)的 `UniverFileEndpoint` 與 `UniverFileService` 中統一設定。
+- **WebP 圖片**：若文件包含 WebP 圖片，請確保任何自訂儲存或代理伺服器的 MIME 白名單皆允許 `image/webp`。
 - **停機釋放順序**：停機時按與組裝相反的順序釋放，先排空 `transport`，再釋放 `exchangeService`，最後釋放其依賴的 `fileService` 與核心服務：
 
 ```ts

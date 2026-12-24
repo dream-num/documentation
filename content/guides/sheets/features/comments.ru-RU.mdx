@@ -182,7 +182,7 @@ const result = await cell.addCommentAsync(commentBuilder)
 Эти методы возвращают `FThreadComment`, который затем может быть обновлен, удален или разрешен.
 
 - `FWorkbook.getComments()`: получает все комментарии в трудовой книжке
-- `FfWorksheet.getComments()`: все комментарии в таблице
+- `FWorksheet.getComments()`: все комментарии в таблице
 - `FRange.getComment()`: получает комментарий левой верхней ячейки в диапазоне
 - `FRange.getComments()`: получает все комментарии в ассортименте
 
@@ -419,25 +419,60 @@ const disposable = univerAPI.addEvent(univerAPI.Event.BeforeCommentResolve, (par
 
 ## Общие операции [#shared-comment-api]
 
-Импортируйте как общий комментарий Facade, так и продукт Facade, прежде чем вызывать эти методы. Помощники продукта создают стабильные якоря, а общий API обрабатывает ответы, обновления, разрешение и удаление. `getComments()` читает только локальное состояние. `listCommentsAsync()` синхронизирует потоки, о которых он уже знает, через настроенный источник данных; он не обнаруживает каждый поток на сервере.
+Импортируйте как общий фасад комментариев, так и фасад продукта перед вызовом этих методов. Помощники продукта создают стабильные якоря, а общий API обрабатывает ответы, обновления, разрешение, удаление, вложения и реакции эмодзи. `getComments()` читает только локальное состояние. `listCommentsAsync()` синхронизирует потоки, о которых он уже знает, через настроенный источник данных; он не обнаруживает каждый поток на сервере.
+
+- **Вложения**: передавайте `attachments` (массив строк идентификаторов ресурсов вложений) при создании, ответе или обновлении комментария. Комментарии только с вложениями допустимы при передаче `content: ''` вместе с непустым массивом `attachments`.
+- **Адресные ответы**: передайте `replyToCommentId` в `replyCommentAsync()`, чтобы ответить на конкретный корневой комментарий или ответ в ветке.
+- **Реакции эмодзи**: читайте сводку реакций текущего пользователя с помощью `getCommentReactionsAsync()`, переключайте или устанавливайте реакцию с помощью `setCommentReactionAsync()` и отслеживайте локальные или удалённые изменения реакций через `univerAPI.Event.CommentReactionsChanged`.
 
 ```ts
 import '@univerjs/thread-comment/facade'
 
 const [thread] = univerAPI.getComments({ resolved: false })
 if (thread) {
+  // Адресный ответ только с вложением
   await univerAPI.replyCommentAsync({
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
-    content: 'Reviewed.',
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: '',
+    attachments: ['attachment-id-1'],
   })
+
+  // Установка и просмотр реакций эмодзи на корневом комментарии
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({
+    ...target,
+    emoji: '👍',
+    active: true,
+  })
+
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
 }
+
+const reactionSub = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
+})
 ```
+
+Чтобы настроить заголовки, нижние колонтитулы, меню, ссылки, вложения или инструменты редактора во встроенном интерфейсе комментариев, зарегистрируйте пользовательские компоненты в слотах расширения хоста, описанных в [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots).
 
 ## Общие обсуждения [#shared-discussions]
 
-Общие обсуждения требуют службы комментариев и конечной точки, интегрированной через [Server SDK](/server/collaboration/extensions). После настройки совместной работы и лицензии регистрируйте `UniverThreadCommentDataSourcePlugin` от `@univerjs-pro/thread-comment-datasource`... Поставляемый источник данных использует `/universer-api/comment/unit/{unitId}/...` и `/universer-api/user/list`, поэтому приложение должно разоблачать эти маршруты.
+Общие обсуждения требуют службы комментариев и конечной точки, интегрированной через [Server SDK](/server/collaboration/extensions). После настройки совместной работы и лицензии зарегистрируйте `UniverThreadCommentDataSourcePlugin` из `@univerjs-pro/thread-comment-datasource`. Поставляемый источник данных использует `/universer-api/comment/unit/{unitId}/...` (включая `/universer-api/comment/unit/{unitId}/reaction` для реакций эмодзи) и `/universer-api/user/list`, поэтому приложение должно предоставлять эти маршруты. Доступность вложений и реакций согласуется на основе возможностей сервера (`supportsCommentAttachments` и `supportsCommentReactions`); если сервер не объявляет поддержку реакций, `getCommentReactionsAsync()` и `setCommentReactionAsync()` возвращают `{ supported: false }`.
 
 ## Комментарии к изображениям и диаграммам [#object-comments]
 

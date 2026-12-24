@@ -66,6 +66,37 @@ univerAPI.registerComponent('MyVue3Component', Vue3Component, {
 })
 ```
 
+Para permitir que los componentes Vue 3 registrados hereden el contexto de tu aplicación Vue envolvente (`provide`/`inject`, Pinia, Vue Router, componentes globales y directivas) y conserven el estado del componente montado entre re-renderizados de React, crea un host de Vue con `createVueHost()`, pasa `host` a `UniverVue3AdapterPlugin` y renderiza `<VueHost />` dentro del árbol de tu aplicación:
+
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+const containerRef = ref<HTMLDivElement | null>(null)
+let univerInstance: { dispose: () => void } | null = null
+
+onMounted(() => {
+  // Después de crear tu instancia de Univer, pasa `host` a UniverVue3AdapterPlugin
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+  univerInstance = univer
+})
+
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
+</script>
+
+<template>
+  <div ref="containerRef" style="height: 600px" />
+  <VueHost />
+</template>
+```
+
+Los puntos de salida se pueden registrar antes de que `<VueHost />` se monte. Crea un host por cada árbol de componentes Vue y renderiza `<VueHost />` dentro de los proveedores a los que desees que accedan los componentes personalizados.
+
 #### Vue 2.x
 
 Vue 2.x ha llegado al final de la vida y ya no se mantiene, por lo que Univer no proporciona actualmente un plugin de adaptador UI para él. El adaptador puede ser implementado como un plugin personalizado. El código a continuación es un plugin de Adaptador Vue de 2.x que puede servir como punto de partida:
@@ -195,6 +226,12 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
 })
 ```
 
+Ten en cuenta el siguiente comportamiento del adaptador al registrar Web Components:
+
+- **Nombre de etiqueta válido con guion**: `componentKey` (`name`) es obligatorio (pasar una cadena vacía lanza un error) y debe ser un nombre de etiqueta de elemento personalizado válido que contenga un guion (por ejemplo, `my-web-component`).
+- **Asignación y actualización de propiedades**: Univer asigna las props del componente directamente como propiedades DOM en el elemento personalizado antes de que se ejecute `connectedCallback`, y aplica las diferencias de actualización de props directamente sin desconectar ni volver a conectar el elemento.
+- **Aislamiento ante colisiones de etiquetas**: Si el nombre de etiqueta solicitado ya está definido en `customElements` para un constructor diferente, el adaptador aísla el registro bajo un nombre de etiqueta único con sufijo en lugar de lanzar un error de definición duplicada.
+
 ### Angular [#angular]
 
 `createCustomElement` de `@angular/elements` convierte un componente Angular en un elemento personalizado. Después de que el elemento está registrado con el adaptador Web Component de Univer, el componente Angular puede aparecer en una barra lateral de Univer o diálogo.
@@ -237,7 +274,7 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-Retenga el mango de registro y el mango lateral, y llame a `dispose()` en cada uno cuando ya no sea necesario. Registre el elemento una vez por aplicación. Su nombre debe contener un hifeno y debe diferir del selector de componentes Angular.
+Retenga el mango de registro y el mango lateral, y llame a `dispose()` en cada uno cuando ya no sea necesario. Su nombre debe contener un guion y debe diferir del selector del componente Angular. Si el mismo nombre de etiqueta ya está definido para un constructor de elemento diferente, el adaptador aísla el registro bajo un nombre de etiqueta con sufijo.
 
 Angular Elements mapas entradas a propiedades de elementos y salidas a eventos DOM `CustomEvent`. El adaptador de Univer establece las propiedades pero no se suscribe a las salidas Angular por su cuenta, por lo que la aplicación debe puentear esos eventos cuando se requieren.
 

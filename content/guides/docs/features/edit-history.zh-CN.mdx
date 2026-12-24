@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### 使用
 
-`UniverDocsCollaborationPreset` 已经包含历史界面及其依赖的插件。保留现有的编辑器和许可证配置。如果该预设已经注册，请更新原有注册，不要重复注册预设或历史插件。
+`UniverDocsCollaborationPreset` 已经包含历史界面及其依赖的插件。保留现有的编辑器和许可证配置。如果该预设已经注册，请更新原有注册，不要重复注册预设或历史插件。 该预设同样内置 `@univerjs-pro/edit-history/facade`，并支持向 `UniverCollaborationClientUIPlugin` 传入 `getCollabCursorColor` 与 `getCollabCursorName` 自定义协作者光标。
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -139,6 +139,48 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 验证集成时，请修改段落、样式或表格，等待协同确认改动，然后查看历史列表和版本内容。重新打开应用并重启服务，确认数据仍然存在。最后恢复一个较早的版本，确认另一个浏览器中的会话收到恢复后的状态。
 
 如果列表为空，先确认这份文档是否记录了历史，再检查文档 ID 和服务地址。如果版本可以查看但恢复失败，请检查恢复权限和协同连接。读取历史同样需要授权，因为旧版本可能仍包含后来被删除的数据。
+
+### 通过 Facade 查询与恢复 [#list-and-restore-facade]
+
+使用 `univerAPI.getUnitHistory(unitId, query?)` 分页查询版本历史，使用 `univerAPI.restoreUnitRevision(unitId, target.endRevision)` 以编程方式将协同文档恢复到指定历史版本。插件模式下请导入 `@univerjs-pro/edit-history/facade`；`UniverDocsCollaborationPreset` 已默认包含该入口。
+
+- **分页查询**：当 `page.hasMore` 为 `true` 时，传入 `lastLabel: page.lastLabel` 获取下一页；还可在 `query` 中按 `userIds` 或 `origin` 筛选。
+- **恢复不可撤销**：恢复操作需在在线状态下发起，会在服务端生成新的修订版本，且**无法撤销或重做**；同步替换期间会阻止本地编辑。
+- **重新获取 Facade**：恢复成功后当前单元实例会被替换，需重新获取单元及其子对象的 Facade 引用，不要继续复用恢复前的句柄。
+- **重载失败处理**：捕获 `@univerjs-pro/collaboration` 导出的 `RevisionRestoreReloadError`。出现该错误时，服务端已提交 `error.committedRevision`，请重新加载该文档后再继续操作，切勿重复提交恢复请求。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// 获取第一页，并在 hasMore 为 true 时通过 lastLabel 分页
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 恢复成功后重新获取单元 Facade
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('服务端已提交修订版本，请重新加载文档：', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## 比较快照 [#compare-snapshots]
 
