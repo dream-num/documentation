@@ -9,15 +9,15 @@ Thread Comment 模組為已接入[核心協同](/server/collaboration/quick-star
 <Callout title="快速路徑">
 
 - **可執行範例**：在 [examples/comments](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/comments) 執行 `pnpm example:comments`，本機體驗批註建立、回覆與即時同步。
-- **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視服務端組裝、權限設定與瀏覽器端對接。
+- **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視伺服器端組裝、權限設定與瀏覽器端對接。
 
 </Callout>
 
 ## 架構與邊界 [#architecture]
 
-Thread Comment 與核心協同執行在同一服務端程序中：共用 Node Transport，分別維護獨立的 Endpoint、Service 與 Database Adapter，並在 Endpoint 層透過 `roomHost` 重用主協同的線上房間推送評論更新。
+Thread Comment 與核心協同執行在同一伺服器端程序中：共用 Node Transport，分別維護獨立的 Endpoint、Service 與 Database Adapter，並在 Endpoint 層透過 `roomHost` 重用主協同的線上房間推送評論更新。
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>編輯 · 批註\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"協同 · 錨點\"| CE\n        Transport -->|\"評論讀寫\"| CME\n        CME -.->|\"roomHost 推送\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>文件與評論錨點\")]\n        CMDB[(\"Comment Adapter<br/>評論正文、回應與狀態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>編輯 · 批註\"]\n\n    subgraph Server[\"業務伺服器端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"協同 · 錨點\"| CE\n        Transport -->|\"評論讀寫\"| CME\n        CME -.->|\"roomHost 推送\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>文件與評論錨點\")]\n        CMDB[(\"Comment Adapter<br/>評論正文、回應與狀態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
 
 1. **正文與錨點分存**：評論正文、回覆（含 `replyToCommentID`）、附件、表情符號回應與解決狀態保存在 Comment Adapter；附著在儲存格或文字上的評論錨點隨文件內容保存在 Core Adapter，因此在插入列或欄、編輯文字時錨點會自動跟隨移動。
 2. **重用核心房間推送，斷線可恢復**：評論寫入成功後，Comment Endpoint 透過 `roomHost`（主 Collaboration Endpoint）向線上成員廣播 `comment_update`。即時推送為盡力投遞，失敗不會回滾已提交的評論，用戶端重新拉取列表即可恢復最新狀態。
@@ -45,9 +45,9 @@ Thread Comment 與核心協同執行在同一服務端程序中：共用 Node Tr
 
 ## 接入步驟 [#integration]
 
-### 1. 服務端組裝
+### 1. 伺服器端組裝
 
-安裝 Comment 服務端套件與持久化 Adapter（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
+安裝 Comment 伺服器端套件與持久化 Adapter（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
 
 ```bash
 pnpm add \
@@ -148,8 +148,8 @@ commentService.use("deleteComment", async (context, next) => {
 
 瀏覽器端在註冊對應文件類型的批註 UI 外掛後，安裝並註冊 `@univerjs-pro/thread-comment-datasource` 中的 `UniverThreadCommentDataSourcePlugin`，即可透過上述 HTTP 路由讀寫評論，並重用核心協同的 WebSocket 連線接收即時 `comment_update`。
 
-- **載入文件前設定目前使用者**：呼叫 `UserManagerService.setCurrentUser()` 寫入與服務端一致的 `userID`、名稱與頭像，供作者展示與「與我有關」篩選使用（詳見[身分與權限](/server/collaboration/identity-and-authorization)）。
-- **前端操作按鈕顯隱**：編輯器中評論功能的可用狀態由[瀏覽器端整合](/server/collaboration/browser-integration#client-configuration)中 `authzUrl` 對應的權限介面控制；這僅用於前端展示，真實授權仍由服務端 Middleware 保證。
+- **載入文件前設定目前使用者**：呼叫 `UserManagerService.setCurrentUser()` 寫入與伺服器端一致的 `userID`、名稱與頭像，供作者展示與「與我有關」篩選使用（詳見[身分與權限](/server/collaboration/identity-and-authorization)）。
+- **前端操作按鈕顯隱**：編輯器中評論功能的可用狀態由[瀏覽器端整合](/server/collaboration/browser-integration#client-configuration)中 `authzUrl` 對應的權限介面控制；這僅用於前端展示，真實授權仍由伺服器端 Middleware 保證。
 - **各產品前端設定**：Sheets、Docs 等文件類型的安裝命令、預設/外掛註冊、圖片與圖表評論及 Facade API，見對應產品指南（如 [Sheets 評論](/guides/sheets/features/comments)、[Docs 評論](/guides/docs/features/comments)、[批註與審閱討論](/overview/features/shared/comments)）及完整範例 [examples/comments/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts)。
 
 ## Schema v1 至 v2 遷移 [#migration]

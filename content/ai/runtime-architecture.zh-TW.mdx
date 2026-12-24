@@ -26,7 +26,7 @@ Worker Runtime 只有被長期存活的程序持有，才能跨多次 CLI 呼叫
 
 所有權關係可以歸納為一條規則：**CLI 只發起一次呼叫，daemon 持有 pool，pool 持有 Worker，Worker 持有 Runtime。**
 
-<Mermaid chart={"flowchart LR\n  CLI1[CLI 呼叫 1<br/>短期] -->|JSON 請求| D[Daemon<br/>長期管理者]\n  CLI2[CLI 呼叫 2<br/>短期] -->|JSON 請求| D\n  CLIN[CLI 呼叫 N<br/>短期] -->|JSON 請求| D\n\n  D --> P[Collaboration Runtime pool]\n  P -->|key: Unit A| WA[Worker A]\n  P -->|key: Unit B| WB[Worker B]\n  WA --> RA[Runtime A<br/>Unit A 已載入]\n  WB --> RB[Runtime B<br/>Unit B 已載入]\n  RA --> BA[Backend A]\n  RB --> BB[Backend B]\n  BA --> DS[(協同服務端<br/>或其他資料來源)]\n  BB --> DS"} />
+<Mermaid chart={"flowchart LR\n  CLI1[CLI 呼叫 1<br/>短期] -->|JSON 請求| D[Daemon<br/>長期管理者]\n  CLI2[CLI 呼叫 2<br/>短期] -->|JSON 請求| D\n  CLIN[CLI 呼叫 N<br/>短期] -->|JSON 請求| D\n\n  D --> P[Collaboration Runtime pool]\n  P -->|key: Unit A| WA[Worker A]\n  P -->|key: Unit B| WB[Worker B]\n  WA --> RA[Runtime A<br/>Unit A 已載入]\n  WB --> RB[Runtime B<br/>Unit B 已載入]\n  RA --> BA[Backend A]\n  RB --> BB[Backend B]\n  BA --> DS[(協同伺服器端<br/>或其他資料來源)]\n  BB --> DS"} />
 
 Daemon 只轉發應用自身定義的 JSON 請求。Snapshot、changeset 和 block 由 Worker 內的 backend 直接讀取，既不經過 CLI，也不經過 daemon。
 
@@ -207,11 +207,11 @@ const result = await client.request("unit.execute", {
 
 ## 步驟 4：比較首次與後續請求
 
-首次訪問某個 key 時走冷路徑：daemon 可能需要啟動，pool 也必須建立 Worker 和 Runtime。
+首次存取某個 key 時走冷路徑：daemon 可能需要啟動，pool 也必須建立 Worker 和 Runtime。
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as 首次 CLI 呼叫\n  participant D as Daemon\n  participant P as Runtime pool\n  participant W as Worker A\n  participant R as Runtime A\n  participant B as Backend\n\n  CLI->>D: unit.execute(target A)\n  Note over CLI,D: socket 不存在時按需啟動 daemon\n  D->>P: acquire(key A, init)\n  P->>W: 建立 Worker 並載入入口\n  W->>R: createRuntime(init)\n  R->>B: 開啟後端、讀取檢查點／變更集\n  R->>R: 建立 Univer、載入 Unit、等待公式\n  R-->>P: Runtime 就緒\n  P-->>D: Lease A\n  D->>R: pull → execute → commit\n  D->>P: release()\n  Note over P,R: Worker A 與 Runtime A 保留在閒置快取\n  D-->>CLI: JSON 結果\n  Note over CLI: CLI 結束, daemon／Worker 保持存活"} />
 
-之後訪問同一個 key 時走熱路徑。CLI 程序仍會重新啟動，但昂貴的 Runtime 載入不會重複：
+之後存取同一個 key 時走熱路徑。CLI 程序仍會重新啟動，但昂貴的 Runtime 載入不會重複：
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as 後續 CLI 呼叫\n  participant D as 執行中的 Daemon\n  participant P as Runtime pool\n  participant R as 已載入 Runtime A\n\n  CLI->>D: unit.execute(target A)\n  D->>P: acquire(key A, init)\n  P-->>D: 快取命中，傳回 Lease A\n  D->>R: pull()\n  Note over R: 同步 Runtime 閒置期間的遠端變更\n  D->>R: execute()\n  opt 寫入操作\n    D->>R: commit()\n  end\n  D->>P: release()\n  D-->>CLI: JSON 結果\n  Note over CLI,R: CLI 結束, Runtime A 保持存活"} />
 

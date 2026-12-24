@@ -9,15 +9,15 @@ History 模組為已接入[核心協同](/server/collaboration/quick-start)的�
 <Callout title="快速路徑">
 
 - **可執行範例**：在 [examples/history](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/history) 執行 `pnpm example:history`，本機體驗版本時間軸與還原。
-- **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視服務端組裝、權限設定與瀏覽器端對接。
+- **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視伺服器端組裝、權限設定與瀏覽器端對接。
 
 </Callout>
 
 ## 架構與邊界 [#architecture]
 
-History 與核心協同執行在同一服務端程序中：共用 Node Transport，分別維護獨立的 Endpoint、Service 與 Database Adapter，並在程序內協作。
+History 與核心協同執行在同一伺服器端程序中：共用 Node Transport，分別維護獨立的 Endpoint、Service 與 Database Adapter，並在程序內協作。
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>編輯 · 歷史\"]\n\n    subgraph Server[\"業務服務端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"協同 · 還原\"| CE\n        Transport -->|\"歷史查詢\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"事件 · 讀變更集\"| HS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>文件與變更集\")]\n        HDB[(\"History Adapter<br/>版本分段索引\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>編輯 · 歷史\"]\n\n    subgraph Server[\"業務伺服器端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            HE[\"History<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            HS[\"History<br/>Service\"]\n        end\n\n        Transport -->|\"協同 · 還原\"| CE\n        Transport -->|\"歷史查詢\"| HE\n        CE --> CS\n        HE --> HS\n        CS <-.->|\"事件 · 讀變更集\"| HS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>文件與變更集\")]\n        HDB[(\"History Adapter<br/>版本分段索引\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    HS --> HDB"} />
 
 1. **輕量衍生索引，不複製文件內容**：文件快照與 changeset 仍只保存在 Core Adapter；History Adapter 僅存版本分段的起始位置（`startRevision`、時間等）與作者索引。檢視具體變更時，History Service 按分段區間向核心讀取對應 changeset 並彙總回傳。
 2. **背景非同步建索引，存量文件免遷移**：`UniverHistoryService` 訂閱核心的 `unitCreated` 與 `changesetCommitted` 事件後，按 Unit 在背景循序更新索引，不阻塞核心提交，索引失敗也不會回滾已保存的編輯。啟用 History 前已有的文件無需離線遷移，首次查詢會自動按核心 changeset 補建索引並回傳。
@@ -53,9 +53,9 @@ History 與核心協同執行在同一服務端程序中：共用 Node Transport
 
 ## 接入步驟 [#integration]
 
-### 1. 服務端組裝
+### 1. 伺服器端組裝
 
-安裝 History 服務端套件與持久化 Adapter（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
+安裝 History 伺服器端套件與持久化 Adapter（應用內所有 `@univerjs/*` 與 `@univerjs-pro/*` 套件保持同一發布版本）：
 
 ```bash
 pnpm add \
@@ -133,7 +133,7 @@ historyService.use("getHistoryChangesets", requireHistoryRead);
 瀏覽器端歷史外掛透過 `historyServerUrl`（預設 `/universer-api/history`）請求上述 3 條唯讀路由（`/{unitID}/list`、`/{unitID}/creators`、`/{unitID}/cs`）。
 
 - **使用協同預設時**：`UniverSheetsCollaborationPreset`、`UniverDocsCollaborationPreset` 等預設已內建歷史外掛，按協同服務位址設定 `universerEndpoint` 即可，無需重複註冊。
-- **前端入口與還原按鈕顯隱**：由[瀏覽器端整合](/server/collaboration/browser-integration#client-configuration)中 `authzUrl` 對應的權限介面控制；這僅用於前端展示，真實授權仍由服務端 Middleware 保證。
+- **前端入口與還原按鈕顯隱**：由[瀏覽器端整合](/server/collaboration/browser-integration#client-configuration)中 `authzUrl` 對應的權限介面控制；這僅用於前端展示，真實授權仍由伺服器端 Middleware 保證。
 - **各產品前端設定**：Sheets、Docs 等文件類型的安裝命令、外掛模式註冊、行動端適配與離線快照對比，見對應產品指南（如 [Sheets 歷史記錄](/guides/sheets/features/edit-history)、[Docs 歷史記錄](/guides/docs/features/edit-history)）及完整範例 [examples/history/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/history/web/main.ts)。
 
 若要以程式方式分頁查詢歷史記錄或還原至某個修訂版本，而不依賴內建的歷史記錄面板，請匯入 `@univerjs-pro/edit-history/facade` 並呼叫 `univerAPI.getUnitHistory()` 與 `univerAPI.restoreUnitRevision()`（還原成功後請重新取得任何 Unit Facade）：
