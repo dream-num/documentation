@@ -1,7 +1,7 @@
 'use client'
 
-import { useShiki } from 'fumadocs-core/highlight/client'
-import { Suspense } from 'react'
+import { highlight } from 'fumadocs-core/highlight'
+import { Suspense, use, useMemo } from 'react'
 import { clsx } from '@/lib/clsx'
 
 interface ICodePreviewProps {
@@ -11,16 +11,22 @@ interface ICodePreviewProps {
   className?: string
 }
 
-function HighlightedCode({ code, language }: ICodePreviewProps) {
-  return useShiki(code, {
-    lang: language,
-    themes: { light: 'vitesse-light', dark: 'vitesse-dark' },
-    defaultColor: false,
-    components: { pre: ({ children }) => children },
-  })
+function HighlightedCode({ result }: { result: ReturnType<typeof highlight> }) {
+  return use(result)
 }
 
 export function CodePreview({ code, language, label, className }: ICodePreviewProps) {
+  const highlighted = useMemo(
+    () =>
+      highlight(code, {
+        lang: language,
+        themes: { light: 'vitesse-light', dark: 'vitesse-dark' },
+        defaultColor: false,
+        components: { pre: ({ children }) => children },
+      }),
+    [code, language],
+  )
+
   return (
     <pre
       tabIndex={0}
@@ -32,7 +38,7 @@ export function CodePreview({ code, language, label, className }: ICodePreviewPr
       )}
     >
       <Suspense fallback={<code>{code}</code>}>
-        <HighlightedCode code={code} language={language} />
+        <HighlightedCode result={highlighted} />
       </Suspense>
     </pre>
   )

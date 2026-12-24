@@ -71,7 +71,7 @@ export function Mermaid({ chart }: IMermaidProps) {
         const document = new DOMParser().parseFromString(result.svg, 'image/svg+xml')
         const width = Number(document.documentElement.getAttribute('viewBox')?.split(/\s+/)[2])
         setNaturalWidth(Number.isFinite(width) && width > 0 ? width : undefined)
-        document.documentElement.setAttribute('style', 'width:100%;max-width:none;height:auto')
+        Object.assign(document.documentElement.style, { width: '100%', maxWidth: 'none', height: 'auto' })
         bindFunctionsRef.current = result.bindFunctions
         setSvg(document.documentElement.outerHTML)
       } catch (error) {
