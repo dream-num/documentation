@@ -27,7 +27,16 @@ export interface IAmamoDocument<TFrontmatter extends PageData> extends IGenerate
 
 function toFumadocsStructuredData(data: IStructuredData): StructuredData {
   return {
-    contents: data.contents.map((item) => ({ content: item.content, heading: item.heading })),
+    contents: data.contents.map(({ content, heading }) => ({
+      // Search uses the compiler's plain text, which retains inline MDX delimiters.
+      content: content
+        .replace(/《《([^《》\n]+)》》/g, '$1')
+        .replace(/(?<!~)~([A-Za-z0-9]+)~(?!~)/g, (_, index: string) =>
+          index.replace(/\d/g, (digit) => '₀₁₂₃₄₅₆₇₈₉'[Number(digit)]),
+        )
+        .replace(/\^([A-Za-z0-9]+)\^/g, '^$1'),
+      heading,
+    })),
     headings: data.headings,
   }
 }

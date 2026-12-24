@@ -18,7 +18,7 @@ What is collaborative editing? If you have used tools like Google Docs or Figma,
 
 The remaining content of this article will mainly focus on collaborative editing for spreadsheets. So, let's use a spreadsheet as an example: Users Alice and Bob are simultaneously editing a spreadsheet. Alice wants to insert text into cell C2, while Bob wants to insert a column before column B. In the end, both users should see that a column has been inserted before column B, and the text has been added to cell D2.
 
-![ot](./ot/0.png)
+![Concurrent edits by Alice and Bob](./ot/0.png "When Bob inserts a column before B, the text Alice entered in C2 moves to D2.")
 
 Let's attempt to provide a definition for collaborative editing:
 
@@ -124,7 +124,7 @@ The question at hand is how to assign revision numbers when multiple copies unde
 
 To help you better understand the role of the coordinating server, let's consider an example. **To facilitate the subsequent discussion on the necessity of operation transformation, let's assume that the client's operations are not locally applied until after they are assigned revision numbers by the server**.
 
-![Example](./ot/1.png)
+![Revision assignment for concurrent submissions from A, B and C](./ot/1.png "The server assigns revisions 13, 14 and 15 so all three replicas apply the edits in the same order.")
 
 Let's assume we have three replicas, A, B, and C, all at revision 12. At this point, each replica undergoes an operation with a `baseRevision` of 12. We'll name these three operations `a`, `b`, and `c`, and assume that their `revision` attributes are all set to `0`, indicating that they haven't been assigned revision numbers by the server yet. The pseudocode representation is as follows:
 
@@ -233,11 +233,11 @@ const c = {
 
 A, B, and C each apply these three operations locally on their respective copies. Then, they send these three operations to the server and wait for the server to send ACK events confirming the operations.
 
-![Example](./ot/2.png)
+![Three replicas with pending local edits a, b and c](./ot/2.png "A, B and C each apply a local edit at revision 12 before receiving a server response.")
 
 **Processing `a`**
 
-![Example](./ot/3.png)
+![An ACK to A and broadcasts to B and C](./ot/3.png "The server advances to revision 13, acknowledges a to A and broadcasts it to B and C.")
 
 We assume that the server always prioritizes processing the operations sent by A, B, and C copies in sequential order. At this point, the `baseRev` of `a` is aligned with the latest `revision` of the server's last operation. Therefore, this operation can be directly applied to the replica held by the server. After applying this operation, the server assigns the `revision` property of `a` as 13, sends an ACK event to A to indicate that the operation has been accepted by the server, and broadcasts this operation, `a`, to B and C.
 
@@ -291,7 +291,7 @@ C handles `a` in a similar way to B, without further elaboration.
 
 **Handling `b`**
 
-![Example](./ot/4.png)
+![B receives an acknowledgment while A and C receive b′](./ot/4.png "The server transforms b against a and broadcasts the resulting b′ at revision 14.")
 
 First, the `baseRevision` of `b` is 12, but at this point, the revision number of the server replica becomes 13 because `a` has been applied. Therefore, when the server receives this operation, it needs to transform `a` and `b` into `b'`, then apply `b'` to its own replica, and set the `revision` of `b'` to 14. After that, an ACK event is sent to B, and `b'` is broadcasted to A and C.
 
@@ -305,7 +305,7 @@ First, the `baseRevision` of `b` is 12, but at this point, the revision number o
 
 **Handling `c`**
 
-![Example](./ot/5.png)
+![Final state of all three replicas after the third operation](./ot/5.png "After the server processes c, all three replicas converge at revision 15.")
 
 The handling of `c` is similar to that of `b`, and will not be further elaborated. You can deduce it on your own.
 
@@ -317,7 +317,9 @@ In summary:
 
 When applying changes through operations, it is common to modify the coordinates and other parameters of the operations. However, in special cases, it is also possible to change the type of the operation.
 
-The specific method of operation transformation depends on the type of operation. Every pair of operations needs to be transformed, and operations of the same type may need to be transformed with each other. If there are `n` atomic operations, the complexity of the transformation method is on the order of `O(n^2)`. Therefore, implementing operation transformation correctly requires attention to detail. However, precisely implementing operation transformation methods allows us to maintain stronger control over the intended outcome of the transformation process.
+Let T~ij~ denote the rule for transforming an operation of type i against one of type j. With n atomic operation types, each index has n possible values, including pairs where i and j are equal. The number of combinations to handle is therefore O(n^2^).
+
+Writing these rules individually takes time, but it lets us decide how to preserve the user's intent for each pair of operations.
 
 <Callout title="ℹ️">
   In Univer, we refer to these operational transformation methods as "transform algorithms." The process of scheduling operations between clients and servers mentioned earlier, as well as the mechanisms such as network transmission and offline caching that we will cover later, are collectively referred to as the "collaborative scheduling algorithm."
@@ -377,7 +379,7 @@ During the development of the Univer collaborative editing module, we implemente
 
 ### Architecture
 
-![Architecture](./ot/8.png)
+![Client collaboration modules and the network layer](./ot/8.png "Each document has its own CollaborationEntity for scheduling and CollaborationSession for communication.")
 
 Finally, we would like to introduce the architecture of the collaborative editing module in Univer. The client-side architecture diagram is shown above, and it has the following key points:
 
@@ -450,7 +452,7 @@ The events that can trigger state transitions include:
 
 The state transition diagram of the state machine is as follows:
 
-![The state transition diagram of the state machine](./ot/6.png)
+![The state transition diagram of the state machine](./ot/6.png "State transitions as the client submits local edits and receives server acknowledgments.")
 
 ### Treating the Network Interface Layer as an Abstract Dependency
 
@@ -459,7 +461,7 @@ The architecture of Univer heavily embraces [dependency injection](https://en.wi
 1. In automated testing, we can easily create mocks to comprehensively perform integration testing on the upper-level collaborative logic.
 2. In manual testing, by implementing a network layer that allows manual control of message transmission, we have prepared a visual collaborative testing tool for our QA team to simulate various collaborative scenarios.
 
-![Result](./ot/7.png)
+![Collaboration testing interface for controlling message delivery](./ot/7.png "Manual control over message delivery lets testers reproduce different network timings.")
 
 ## Conclusion
 
