@@ -1,6 +1,7 @@
 import { useId } from 'react'
+import { clsx } from '@/lib/clsx'
 
-export function ProductSketch({ product }: { product: string }) {
+export function ProductSketch({ product, compact = false }: { product: string; compact?: boolean }) {
   const pattern = useId()
   const hatch = `url(#${pattern})`
   const paper = 'var(--paper)'
@@ -10,7 +11,12 @@ export function ProductSketch({ product }: { product: string }) {
 
   return (
     <svg
-      className="pointer-events-none absolute top-1/2 right-[0.8rem] h-auto w-[36%] -translate-y-1/2 mask-[radial-gradient(ellipse_62%_64%,#000_66%,transparent)] text-(--drawing) [--detail:color-mix(in_srgb,var(--product-color)_86%,var(--drawing))] [--highlight:color-mix(in_srgb,var(--detail)_15%,var(--paper))] [background:radial-gradient(circle,color-mix(in_srgb,currentColor_28%,transparent)_0.65px,transparent_0.9px)_center/7px_7px] max-[1000px]:top-[42%] max-[1000px]:right-[0.4rem] max-[1000px]:w-[34%] compact-product:relative compact-product:top-auto compact-product:right-auto compact-product:-mt-[0.45rem] compact-product:mr-auto compact-product:-ml-2 compact-product:w-18 compact-product:translate-none"
+      className={clsx(
+        'pointer-events-none h-auto mask-[radial-gradient(ellipse_62%_64%,#000_66%,transparent)] text-(--drawing) [--detail:color-mix(in_srgb,var(--product-color)_86%,var(--drawing))] [--highlight:color-mix(in_srgb,var(--detail)_15%,var(--paper))] [background:radial-gradient(circle,color-mix(in_srgb,currentColor_28%,transparent)_0.65px,transparent_0.9px)_center/7px_7px]',
+        compact
+          ? 'w-full shrink-0'
+          : 'absolute top-1/2 right-[0.8rem] w-[36%] -translate-y-1/2 max-[1000px]:top-[42%] max-[1000px]:right-[0.4rem] max-[1000px]:w-[34%] compact-product:relative compact-product:top-auto compact-product:right-auto compact-product:-mt-[0.45rem] compact-product:mr-auto compact-product:-ml-2 compact-product:w-18 compact-product:translate-none',
+      )}
       aria-hidden="true"
       viewBox="0 0 128 108"
       fill="none"

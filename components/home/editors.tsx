@@ -13,23 +13,15 @@ import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import type { Product } from '@/components/site/office-links'
 import Spinner from '@/components/animata/spinner'
+import { productIds, products } from '@/components/site/office-links'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { UniverIcon } from '@/components/univer-icon'
 import { Link } from '@/i18n/navigation'
 import { ProductSketch } from './product-sketch'
 
-const products = {
-  sheets: { label: 'Sheets', icon: 'SheetsMultiIcon' },
-  docs: { label: 'Docs', icon: 'DocsMultiIcon' },
-  slides: { label: 'Slides', icon: 'SlidesMultiIcon' },
-  bases: { label: 'Bases', icon: 'BasesMultiIcon' },
-  boards: { label: 'Boards', icon: 'BoardsMultiIcon' },
-  pdfs: { label: 'PDFs', icon: 'PdfMultiIcon' },
-} as const
-export type Product = keyof typeof products
-const ids = Object.keys(products) as Product[]
 const frameworks = [
   { id: 'react', label: 'React', icon: SiReact, color: 'text-[#087ea4] dark:text-[#61dafb]' },
   { id: 'vue', label: 'Vue', icon: SiVuedotjs, color: 'text-[#42b883] dark:text-[#4fc08d]' },
@@ -156,7 +148,7 @@ export function Editors() {
   return (
     <>
       <ul className="grid grid-cols-3 gap-px border-y border-(--edge) bg-(--edge) max-[820px]:grid-cols-2 max-[360px]:grid-cols-1 demo-moving:[view-transition-name:match-element]">
-        {ids.map((id) => (
+        {productIds.map((id) => (
           <li
             key={id}
             data-product={id}
@@ -308,7 +300,7 @@ export function Editors() {
                   <div className="mb-1 border-b px-2 pt-[0.4rem] pb-[0.55rem] text-xs font-medium text-muted-foreground">
                     {t('home.integrateIn', { framework: label })}
                   </div>
-                  {ids.map((id) => (
+                  {productIds.map((id) => (
                     <DropdownMenuItem
                       key={id}
                       label={products[id].label}

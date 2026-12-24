@@ -17,7 +17,7 @@ export function ToolsWorkspace({ children, items }: { children: ReactNode; items
   const [collapsed, setCollapsed] = useState(false)
 
   return (
-    <div className="container mx-auto flex min-h-[calc(100dvh-5.5rem)] items-start gap-4 px-4 lg:min-h-[calc(100dvh-3rem)]">
+    <div className="container mx-auto flex min-h-[calc(100dvh-3rem)] items-start gap-4 px-4">
       <aside
         data-collapsed={collapsed}
         className="group/tools hidden w-12 shrink-0 self-stretch border-r pr-3 lg:block xl:w-44 xl:data-[collapsed=true]:w-12"

@@ -1,27 +1,19 @@
 import type { ReactNode } from 'react'
 import { SiGithub, SiModelcontextprotocol } from '@icons-pack/react-simple-icons'
 import {
-  ArrowLeftRightIcon,
   ArrowRightIcon,
   ArrowUpRightIcon,
   BookTextIcon,
-  BracesIcon,
   ChevronRightIcon,
-  CloudUploadIcon,
   FerrisWheelIcon,
-  FilePenLineIcon,
-  GitPullRequestIcon,
-  HistoryIcon,
   PaletteIcon,
-  ScanEyeIcon,
   ScanSearchIcon,
   Settings2Icon,
   StampIcon,
   TagIcon,
-  UsersIcon,
 } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
-import type { Product } from '@/components/home/editors'
+import type { Product } from '@/components/site/office-links'
 import type { Locale } from '@/i18n/routing'
 import { ClosingCTA } from '@/components/home/closing-cta'
 import { Editors } from '@/components/home/editors'
@@ -34,6 +26,7 @@ import { SdkSketch } from '@/components/home/sdk-sketch'
 import { Showcase } from '@/components/home/showcase'
 import { CopyCodeButton } from '@/components/mdx/copy-code-button'
 import { SiteFrame } from '@/components/site/frame'
+import { sdkSections } from '@/components/site/office-links'
 import { Link } from '@/i18n/navigation'
 import { formatLocalDate } from '@/lib/dayjs'
 import { stripLocalePrefix } from '@/lib/locale-path'
@@ -145,30 +138,6 @@ export default async function Page({ params }: IProps) {
     )
   }
 
-  const sdks = [
-    {
-      id: 'server',
-      title: 'Server SDK',
-      summary: t('home.serverSummary'),
-      items: [
-        { href: '/server/collaboration/quick-start', icon: UsersIcon, label: t('home.collaboration') },
-        { href: '/server/import-export', icon: ArrowLeftRightIcon, label: t('home.exchange') },
-        { href: '/server/collaboration/extensions/history', icon: HistoryIcon, label: t('home.history') },
-        { href: '/server/deployment', icon: CloudUploadIcon, label: t('home.deployment') },
-      ],
-    },
-    {
-      id: 'ai',
-      title: 'AI SDK',
-      summary: t('home.aiSummary'),
-      items: [
-        { href: '/ai/content-operations', icon: FilePenLineIcon, label: t('home.operations') },
-        { href: '/ai/worktree', icon: GitPullRequestIcon, label: t('home.review') },
-        { href: '/ai/visual-inspection', icon: ScanEyeIcon, label: t('home.inspection') },
-        { href: '/ai/examples', icon: BracesIcon, label: t('home.examples') },
-      ],
-    },
-  ] as const
   const tools = [
     { href: '/tools/initialization-generator', icon: Settings2Icon, label: t('tools.initialization-generator') },
     { href: '/tools/theme-customizer', icon: PaletteIcon, label: t('tools.theme-customizer') },
@@ -216,7 +185,7 @@ export default async function Page({ params }: IProps) {
             <SectionHeading id="web-title" title="Web SDK" href="/overview/get-started" label={t('home.start')} />
             <Editors />
           </section>
-          {sdks.map(({ id, title, summary, items }) => (
+          {sdkSections.map(({ id, title, summary, items }) => (
             <section
               className="group/sdk home-section border-b border-(--edge) pt-6 pr-[calc(var(--sketch-size)+var(--cell-pad)+0.75rem)] pb-[1.1rem] pl-(--cell-pad) [--sketch-size:min(33%,21rem)] max-[1080px]:[--sketch-size:30%] max-[1024px]:pt-[1.1rem] max-[1024px]:pr-(--cell-pad) max-[1024px]:pb-[0.8rem] max-[1024px]:[--sketch-size:min(36%,14rem)] demo-moving:[view-transition-name:match-element]"
               key={id}
@@ -237,14 +206,14 @@ export default async function Page({ params }: IProps) {
                 </Link>
               </div>
               <p className="mt-[0.4rem] mb-[0.86rem] text-[0.83rem] leading-[1.65] text-pretty text-(--secondary-ink) max-[1024px]:mb-[0.65rem] max-[1024px]:pr-[calc(var(--sketch-size)+0.8rem)] max-[600px]:pr-0 max-[600px]:text-balance">
-                {summary}
+                {t(summary)}
               </p>
               <ul className="grid grid-cols-[repeat(4,minmax(0,max-content))] gap-x-5 max-[1080px]:gap-x-[1.1rem] max-[820px]:grid-cols-2 max-[820px]:gap-x-[0.6rem]">
                 {items.map(({ href, icon: Icon, label }) => (
                   <li key={href}>
                     <Link className={`${resourceClass} h-full wrap-anywhere hyphens-auto`} href={href}>
                       <Icon aria-hidden="true" className="size-4" />
-                      {label}
+                      {t(label)}
                     </Link>
                   </li>
                 ))}
