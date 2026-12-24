@@ -19,7 +19,7 @@ export function DocsImage({
   if (!resolvedSrc) return null
 
   return (
-    <ImagePreview src={resolvedSrc} alt={alt} className="my-6">
+    <ImagePreview src={resolvedSrc} alt={alt} className="my-6 [figure>&]:my-0">
       <img className={clsx('rounded-lg border bg-card', className)} src={resolvedSrc} alt={alt} {...props} />
     </ImagePreview>
   )

@@ -135,7 +135,23 @@ function remarkAgentMdxImports() {
 
 function remarkAgentMdx() {
   return (tree: Extract<MarkdownNode, { type: 'root' }>, file: Parameters<typeof replaceSource>[0]) => {
+    const source = String(file)
+
     function visit(node: MarkdownNode) {
+      // This Markdown processor sees plain text and GFM deletions, before Amamo renders the reading extensions.
+      if (node.type === 'text' && node.position && /[《^]|^\*\[/m.test(node.value)) {
+        const raw = source.slice(node.position.start.offset, node.position.end.offset)
+        const text = raw
+          .replace(/^\*\[([A-Za-z0-9]+)\]:[ \t]+/gm, '- **$1** — ')
+          .replace(/《《([^《》\n]+)》》/g, '**$1**')
+          .replace(/\^([A-Za-z0-9]+)\^/g, '<sup>$1</sup>')
+        if (text !== raw) replaceSource(file, node, text)
+      }
+      if (node.type === 'delete' && node.position) {
+        const raw = source.slice(node.position.start.offset, node.position.end.offset)
+        const subscript = /^~([A-Za-z0-9]+)~$/.exec(raw)
+        if (subscript) replaceSource(file, node, `<sub>${subscript[1]}</sub>`)
+      }
       if ('children' in node) node.children.forEach(visit)
       if (
         (node.type === 'mdxFlowExpression' || node.type === 'mdxTextExpression') &&
