@@ -1,7 +1,7 @@
 'use client'
 
 import type { CSSProperties } from 'react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { UniverIconName } from '@/lib/univer-icons'
 import { UniverIcon } from '@/components/univer-icon'
 import { clsx } from '@/lib/clsx'
@@ -37,9 +37,6 @@ interface IBoardLayout {
   channels: IBuiltChannel[]
   auxPaths: string[]
   vias: IPoint[]
-  bridgeY: number
-  busLeftX: number
-  busRightX: number
 }
 
 interface IPulse {
@@ -51,12 +48,12 @@ interface IPulse {
 }
 
 const PRODUCTS: readonly IProductDef[] = [
-  { id: 'sheets', label: 'Sheets', icon: 'SheetsAppIcon', color: '#35BD4B', side: 'left', slot: 'top', phase: 0.0 },
-  { id: 'docs', label: 'Docs', icon: 'DocsAppIcon', color: '#4B7DFF', side: 'left', slot: 'mid', phase: 0.34 },
-  { id: 'slides', label: 'Slides', icon: 'SlidesAppIcon', color: '#FF6B4B', side: 'left', slot: 'bot', phase: 0.68 },
-  { id: 'bases', label: 'Bases', icon: 'BasesAppIcon', color: '#14B8A6', side: 'right', slot: 'top', phase: 0.17 },
-  { id: 'boards', label: 'Boards', icon: 'BoardsAppIcon', color: '#8B5CF6', side: 'right', slot: 'mid', phase: 0.51 },
-  { id: 'pdf', label: 'PDF', icon: 'PdfAppIcon', color: '#E5484D', side: 'right', slot: 'bot', phase: 0.84 },
+  { id: 'sheets', label: 'Sheets', icon: 'SheetsAppIcon', color: '#49A373', side: 'left', slot: 'top', phase: 0.0 },
+  { id: 'docs', label: 'Docs', icon: 'DocsAppIcon', color: '#6286D3', side: 'left', slot: 'mid', phase: 0.34 },
+  { id: 'slides', label: 'Slides', icon: 'SlidesAppIcon', color: '#E28758', side: 'left', slot: 'bot', phase: 0.68 },
+  { id: 'bases', label: 'Bases', icon: 'BasesAppIcon', color: '#45A99B', side: 'right', slot: 'top', phase: 0.17 },
+  { id: 'boards', label: 'Boards', icon: 'BoardsAppIcon', color: '#9573C8', side: 'right', slot: 'mid', phase: 0.51 },
+  { id: 'pdf', label: 'PDF', icon: 'PdfAppIcon', color: '#D26473', side: 'right', slot: 'bot', phase: 0.84 },
 ]
 
 function lerp(a: number, b: number, t: number) {
@@ -190,13 +187,11 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
 
   const docsSpineX = Math.round((slidesX + sheetsX) * 0.5)
 
-  const railTopY = Math.round(height - 54)
-  const railMidY = Math.round(height - 36)
-  const railBotY = Math.round(height - 18)
-
-  const laneInnerX = Math.round(cx - 14)
-  const laneMidX = Math.round(cx - 36)
-  const laneOuterX = Math.round(cx - 58)
+  // Three traces meet each side of the 48px Univer chip, centered 32px above the lower edge.
+  const railMidY = height - 32
+  const railTopY = railMidY - 22
+  const railBotY = railMidY + 22
+  const chipEdge = cx - 23
 
   const mirror = (pts: IPoint[]) => pts.map((p) => ({ x: width - p.x, y: p.y }))
 
@@ -207,9 +202,9 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     { x: sheetsX, y: topY },
     { x: sheetsX, y: railTopY - 22 },
     { x: sheetsX + 22, y: railTopY },
-    { x: laneInnerX - 18, y: railTopY },
-    { x: laneInnerX, y: railTopY + 18 },
-    { x: laneInnerX, y: height + 4 },
+    { x: cx - 92, y: railTopY },
+    { x: cx - 78, y: railMidY - 12 },
+    { x: chipEdge, y: railMidY - 12 },
   ]
 
   const docsDropDiag = Math.min(18, Math.max(10, docsSpineX - docsX - 28))
@@ -220,9 +215,7 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     { x: docsSpineX, y: midY + docsDropDiag },
     { x: docsSpineX, y: railMidY - 18 },
     { x: docsSpineX + 18, y: railMidY },
-    { x: laneMidX - 14, y: railMidY },
-    { x: laneMidX, y: railMidY + 14 },
-    { x: laneMidX, y: height + 4 },
+    { x: chipEdge, y: railMidY },
   ]
 
   const slidesVerts: IPoint[] = [
@@ -230,9 +223,9 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     { x: slidesX, y: botY },
     { x: slidesX, y: railBotY - 16 },
     { x: slidesX + 16, y: railBotY },
-    { x: laneOuterX - 10, y: railBotY },
-    { x: laneOuterX, y: railBotY + 10 },
-    { x: laneOuterX, y: height + 4 },
+    { x: cx - 92, y: railBotY },
+    { x: cx - 78, y: railMidY + 12 },
+    { x: chipEdge, y: railMidY + 12 },
   ]
 
   const routeMap: Record<IProductDef['id'], { cx: number; cy: number; verts: IPoint[] }> = {
@@ -249,7 +242,13 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     const built = buildFilletedRoute(def.verts, 9)
     const chipDist = findNearestArcDist(built.samples, built.cumLen, { x: def.cx, y: def.cy })
     return {
-      ...prod,
+      id: prod.id,
+      label: prod.label,
+      color: prod.color,
+      icon: prod.icon,
+      phase: prod.phase,
+      side: prod.side,
+      slot: prod.slot,
       cx: def.cx,
       cy: def.cy,
       d: built.d,
@@ -304,9 +303,6 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     channels,
     auxPaths,
     vias,
-    bridgeY: railTopY,
-    busLeftX: laneOuterX,
-    busRightX: width - laneOuterX,
   }
 }
 
@@ -319,7 +315,6 @@ export function HeroCircuit() {
 
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
-  const prefix = useId().replace(/:/g, '')
 
   useEffect(() => {
     const el = containerRef.current
@@ -329,8 +324,10 @@ export function HeroCircuit() {
       const rect = el.getBoundingClientRect()
       const w = Math.round(rect.width)
       const h = Math.round(rect.height)
-      if (w >= 900 && h >= 260) {
+      if (w >= 1024 && h >= 260) {
         setSize((prev) => (prev && prev.width === w && prev.height === h ? prev : { width: w, height: h }))
+      } else {
+        setSize(null)
       }
     }
 
@@ -374,6 +371,14 @@ export function HeroCircuit() {
       active: false,
       alpha: 0,
     }
+
+    // Fade the pointer light before it reaches the board edge. Traces are painted afterwards.
+    const fadeHeight = 80
+    const fadeStart = layout.height - fadeHeight
+    const lightFade = ctx.createLinearGradient(0, fadeStart, 0, layout.height)
+    lightFade.addColorStop(0, 'rgba(0,0,0,0)')
+    lightFade.addColorStop(0.8, 'rgba(0,0,0,0.94)')
+    lightFade.addColorStop(1, 'black')
 
     const CYCLE_SEC = 6.2
     const ACTIVE_RATIO = 0.62
@@ -446,7 +451,8 @@ export function HeroCircuit() {
       ctx.clearRect(0, 0, layout.width, layout.height)
 
       // 1. Cursor-following PCB substrate torch, conductive trace illumination & glowing vias
-      let nearestChipColor = '#4B7DFF'
+      const probeInk = isDark ? '#B7B7BC' : '#58585C'
+      let nearestChipColor = probeInk
       let nearestChipDist = Number.POSITIVE_INFINITY
       if (pointer.alpha > 0.01) {
         for (const ch of layout.channels) {
@@ -456,7 +462,7 @@ export function HeroCircuit() {
             nearestChipColor = ch.color
           }
         }
-        const probeColor = nearestChipDist < 260 ? nearestChipColor : '#4B7DFF'
+        const probeColor = nearestChipDist < 260 ? nearestChipColor : probeInk
 
         // Soft ambient electromagnetic field following cursor
         const fieldRadius = 175
@@ -469,7 +475,7 @@ export function HeroCircuit() {
         ctx.arc(pointer.x, pointer.y, fieldRadius, 0, Math.PI * 2)
         ctx.fill()
 
-        // Illuminate PCB substrate dots within cursor radius (matching SVG 24px lattice at 12 + k*24)
+        // Match the 24px dot grid in the hero background.
         const dotRadius = 148
         const minC = Math.max(0, Math.floor((pointer.x - dotRadius - 12) / 24))
         const maxC = Math.min(Math.ceil(layout.width / 24), Math.ceil((pointer.x + dotRadius - 12) / 24))
@@ -488,6 +494,14 @@ export function HeroCircuit() {
             ctx.arc(12 + c * 24, 12 + r * 24, 0.9 + falloff * 0.85, 0, Math.PI * 2)
             ctx.fill()
           }
+        }
+
+        if (pointer.y + fieldRadius > fadeStart) {
+          ctx.save()
+          ctx.globalCompositeOperation = 'destination-out'
+          ctx.fillStyle = lightFade
+          ctx.fillRect(pointer.x - fieldRadius, fadeStart, fieldRadius * 2, fadeHeight)
+          ctx.restore()
         }
 
         // Localized trace conductivity glow where cursor passes near any PCB trace
@@ -608,19 +622,6 @@ export function HeroCircuit() {
           }
         }
       })
-
-      const busGlow = ctx.createRadialGradient(
-        layout.width * 0.5,
-        layout.height,
-        8,
-        layout.width * 0.5,
-        layout.height,
-        130,
-      )
-      busGlow.addColorStop(0, isDark ? 'rgba(75, 125, 255, 0.12)' : 'rgba(75, 125, 255, 0.06)')
-      busGlow.addColorStop(1, 'rgba(75, 125, 255, 0)')
-      ctx.fillStyle = busGlow
-      ctx.fillRect(layout.width * 0.5 - 140, layout.height - 90, 280, 90)
     }
 
     function tick(now: number) {
@@ -713,61 +714,55 @@ export function HeroCircuit() {
     <div
       ref={containerRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 -z-10 hidden overflow-hidden contain-[layout_style_paint] lg:block"
+      className="pointer-events-none absolute inset-0 -z-10 overflow-hidden contain-[layout_style_paint]"
     >
+      <svg
+        viewBox="0 0 384 48"
+        className="absolute bottom-6 left-1/2 w-full max-w-lg -translate-x-1/2 translate-y-1/2 lg:hidden"
+        fill="none"
+        stroke="var(--edge)"
+      >
+        <path d="M0 24h384M0 15h44l9-9h52l9 9h38l9 9m223-9h-44l-9-9h-52l-9 9h-38l-9 9M56 24l13 13h90l13-13m156 0-13 13h-90l-13-13" />
+        {PRODUCTS.map(({ id, icon, color }, index) => (
+          <g key={id} transform={`translate(${index * 53 + (index < 3 ? 33 : 86)} 24)`}>
+            <path d="M-8 -18v36M0 -18v36M8 -18v36M-18 -8h36M-18 8h36" />
+            <rect x="-14" y="-14" width="28" height="28" rx="7" fill="var(--paper)" />
+            <circle cx="-9" cy="-9" r="1.5" fill={color} stroke="none" />
+            <UniverIcon
+              name={icon}
+              x={-7.5}
+              y={-7.5}
+              width={15}
+              height={15}
+              color="var(--secondary-ink)"
+              stroke="none"
+            />
+          </g>
+        ))}
+      </svg>
       {layout && (
         <>
-          {/* Layer 1: Unified Full-Width Planar PCB Substrate & Traces */}
+          {/* Circuit board traces */}
           <svg
             viewBox={`0 0 ${layout.width} ${layout.height}`}
             fill="none"
             className="absolute inset-0 block size-full"
           >
-            <defs>
-              <pattern id={`${prefix}-dots`} width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle cx="12" cy="12" r="0.85" fill="currentColor" />
-              </pattern>
-              <radialGradient id={`${prefix}-dot-mask-grad`} cx="50%" cy="46%" r="54%">
-                <stop offset="0%" stopColor="white" stopOpacity="0.12" />
-                <stop offset="52%" stopColor="white" stopOpacity="0.85" />
-                <stop offset="100%" stopColor="white" stopOpacity="0" />
-              </radialGradient>
-              <mask id={`${prefix}-dot-mask`}>
-                <rect width={layout.width} height={layout.height} fill={`url(#${prefix}-dot-mask-grad)`} />
-              </mask>
-            </defs>
-
-            <rect
-              width={layout.width}
-              height={layout.height}
-              fill={`url(#${prefix}-dots)`}
-              mask={`url(#${prefix}-dot-mask)`}
-              className="text-(--landing-line) opacity-65 dark:opacity-40"
-            />
-
             <g>
               {layout.auxPaths.map((d) => (
                 <path
                   key={d}
                   d={d}
-                  className="stroke-(--landing-line) stroke-1 opacity-55 [stroke-linecap:round] [stroke-linejoin:round] dark:opacity-40"
+                  className="stroke-(--edge) stroke-1 opacity-55 [stroke-linecap:round] [stroke-linejoin:round] dark:opacity-40"
                 />
               ))}
             </g>
 
-            <line
-              x1={layout.busLeftX}
-              y1={layout.bridgeY}
-              x2={layout.busRightX}
-              y2={layout.bridgeY}
-              className="stroke-(--landing-line) stroke-1 opacity-70 [stroke-dasharray:2_4]"
-            />
-
             <g>
               {layout.vias.map((via) => (
                 <g key={`${via.x}-${via.y}`} transform={`translate(${via.x} ${via.y})`}>
-                  <circle r="3.2" className="fill-(--landing-surface) stroke-(--landing-line) stroke-[1.1]" />
-                  <circle r="1.2" className="fill-(--landing-muted) opacity-35" />
+                  <circle r="3.2" className="fill-(--paper) stroke-(--edge) stroke-[1.1]" />
+                  <circle r="1.2" className="fill-(--secondary-ink) opacity-35" />
                 </g>
               ))}
             </g>
@@ -780,8 +775,8 @@ export function HeroCircuit() {
                 className={clsx(
                   'transition-[stroke,stroke-width,opacity] duration-200 ease-out [stroke-linecap:round] [stroke-linejoin:round]',
                   hoveredId === ch.id
-                    ? 'stroke-[color-mix(in_oklab,var(--chip-color)_65%,var(--landing-line))] stroke-[1.5]'
-                    : 'stroke-(--landing-line) stroke-[1.25]',
+                    ? 'stroke-[color-mix(in_oklab,var(--chip-color)_65%,var(--edge))] stroke-[1.5]'
+                    : 'stroke-(--edge) stroke-[1.25]',
                 )}
               />
             ))}
@@ -790,18 +785,12 @@ export function HeroCircuit() {
           {/* Layer 2: 60 FPS Canvas2D Tapered Optical Comets & Cursor Probe Illumination */}
           <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 block size-full" />
 
-          {/* Layer 3: Precision Beveled Silicon IC Chips */}
+          {/* Product chips */}
           <svg
             viewBox={`0 0 ${layout.width} ${layout.height}`}
             fill="none"
             className="absolute inset-0 block size-full"
           >
-            <defs>
-              <linearGradient id={`${prefix}-chip-sheen`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--landing-surface)" />
-                <stop offset="100%" stopColor="color-mix(in oklab, var(--landing-line) 24%, var(--landing-surface))" />
-              </linearGradient>
-            </defs>
             {layout.channels.map((ch, idx) => (
               <g
                 key={ch.id}
@@ -818,11 +807,11 @@ export function HeroCircuit() {
                 <rect x="-32" y="-32" width="64" height="64" fill="transparent" />
                 <path
                   d="M-28 -22 V-28 H-22 M22 -28 H28 V-22 M28 22 V28 H22 M-22 28 H-28 V22"
-                  className="stroke-(--landing-line) stroke-1 opacity-70 transition-[stroke,opacity] duration-200 ease-out group-hover/chip:stroke-[color-mix(in_oklab,var(--chip-color)_55%,var(--landing-line))] group-hover/chip:opacity-100"
+                  className="stroke-(--edge) stroke-1 opacity-70 transition-[stroke,opacity] duration-200 ease-out group-hover/chip:stroke-[color-mix(in_oklab,var(--chip-color)_55%,var(--edge))] group-hover/chip:opacity-100"
                 />
                 <path
                   d="M-28 -8 H-22 M-28 0 H-22 M-28 8 H-22 M22 -8 H28 M22 0 H28 M22 8 H28 M-8 -28 V-22 M0 -28 V-22 M8 -28 V-22 M-8 22 V28 M0 22 V28 M8 22 V28"
-                  className="stroke-(--landing-line) stroke-[1.15] transition-[stroke] duration-200 ease-out [stroke-linecap:round] group-hover/chip:stroke-[color-mix(in_oklab,var(--chip-color)_70%,var(--landing-line))]"
+                  className="stroke-(--edge) stroke-[1.15] transition-[stroke] duration-200 ease-out [stroke-linecap:round] group-hover/chip:stroke-[color-mix(in_oklab,var(--chip-color)_70%,var(--edge))]"
                 />
                 <rect
                   x="-22"
@@ -830,8 +819,8 @@ export function HeroCircuit() {
                   width="44"
                   height="44"
                   rx="10"
-                  fill={`url(#${prefix}-chip-sheen)`}
-                  className="stroke-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*68%),var(--landing-line))] stroke-[1.15] drop-shadow-[0_4px_10px_rgba(15,23,42,0.065)] transition-[stroke,filter] duration-150 ease-out group-hover/chip:stroke-(--chip-color) dark:drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)]"
+                  fill="var(--paper)"
+                  className="stroke-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*68%),var(--edge))] stroke-[1.15] transition-[stroke] duration-150 ease-out group-hover/chip:stroke-(--chip-color)"
                 />
                 <rect
                   x="-16.5"
@@ -839,7 +828,7 @@ export function HeroCircuit() {
                   width="33"
                   height="33"
                   rx="6.5"
-                  className="fill-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*11%),var(--landing-surface))] stroke-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*40%),var(--landing-line))] stroke-[0.9] transition-[fill,stroke] duration-150 ease-out group-hover/chip:fill-[color-mix(in_oklab,var(--chip-color)_12%,var(--landing-surface))] group-hover/chip:stroke-[color-mix(in_oklab,var(--chip-color)_45%,transparent)]"
+                  className="fill-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*11%),var(--paper))] stroke-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*40%),var(--edge))] stroke-[0.9] transition-[fill,stroke] duration-150 ease-out group-hover/chip:fill-[color-mix(in_oklab,var(--chip-color)_12%,var(--paper))] group-hover/chip:stroke-[color-mix(in_oklab,var(--chip-color)_45%,transparent)]"
                 />
                 <circle
                   cx="-11.5"
@@ -853,12 +842,12 @@ export function HeroCircuit() {
                   y={-10}
                   width={20}
                   height={20}
-                  className="[transform:translate(var(--tilt-x,0px),var(--tilt-y,0px))] stroke-none text-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*100%),var(--landing-muted))] transition-[color,transform] duration-150 ease-out group-hover/chip:text-(--chip-color)"
+                  className="[transform:translate(var(--tilt-x,0px),var(--tilt-y,0px))] stroke-none text-[color-mix(in_oklab,var(--chip-color)_calc(var(--ignite,0)*100%),var(--secondary-ink))] transition-[color,transform] duration-150 ease-out group-hover/chip:text-(--chip-color)"
                 />
                 <text
                   y="40"
                   textAnchor="middle"
-                  className="-translate-y-0.5 fill-(--landing-muted) font-mono text-[9.5px] font-medium tracking-[0.04em] opacity-0 transition-[opacity,translate,fill] duration-200 ease-out group-hover/chip:translate-y-0 group-hover/chip:fill-(--landing-ink) group-hover/chip:opacity-95"
+                  className="-translate-y-0.5 fill-(--secondary-ink) font-mono text-[9.5px] font-medium tracking-[0.04em] opacity-0 transition-[opacity,translate,fill] duration-200 ease-out group-hover/chip:translate-y-0 group-hover/chip:fill-(--ink) group-hover/chip:opacity-95"
                 >
                   {ch.label}
                 </text>

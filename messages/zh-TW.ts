@@ -280,232 +280,85 @@ const zhTWMessages = {
     },
   },
   home: {
-    slogan: '高效能、\n可自由客製化的\nOffice SDK',
+    slogan: '高效能、可自由客製化的\nOffice SDK',
     description: 'Univer Office SDK 將統一的 Office 執行環境嵌入你的產品，支援人類與 AI Agent 協同工作，自由組合和嵌入',
-    'description-split': '、',
-    'description-period': '。',
-    'description-and': '和',
-    'description-sheets': '試算表',
-    'description-docs': '文件',
-    'description-slides': '簡報',
-    'banner-release': '已發布',
-    examples: {
-      eyebrow: '互動式範例',
-      title: '一次發佈，串連每個工作空間',
-      description:
-        '透過六種可編輯的 Univer Office SDK 體驗，探索從規劃、內容表達、視覺協作到 PDF 交付的完整產品發佈流程。',
-    },
-    customer: {
-      title: 'Univer Office SDK 為各行業團隊與公司賦能，提升工作效率',
-    },
-    logocloud: {
-      title: 'Univer Office SDK 為各行業團隊與公司賦能，提升工作效率',
-    },
-    scenes: {
-      title: '驅動每一種工作流程',
-      subtitle: '試算表、文件、簡報，以及更多',
-      sheets: {
-        title: '試算表',
-        desc: '類 Excel 的互動介面。支援 500+ 函式、跨工作表參照、資料排序篩選、凍結窗格、儲存格富文字編輯等核心試算表能力。',
-      },
-      docs: {
-        'reference-language-notice': '此 API 頁面目前提供英文內容。程式碼簽名與識別符不隨介面語言變更。',
-        title: '文件',
-        desc: '類 Word 的富文字編輯器，支援文件統計、富文字連結、段落樣式、表格、清單、頁首頁尾與評論批註。',
-      },
-      slides: {
-        title: '簡報',
-        desc: '類 PowerPoint 的投影片編輯器，支援可編輯 SmartArt、圖表、表格設計，以及跨平台一致的 Canvas2D 算繪。',
-      },
-      bases: {
-        title: '關聯式表格',
-        desc: '面向業務資料的表格化應用。支援欄位建模、多檢視、記錄管理與低程式碼資料工作流程。',
-      },
-      boards: {
-        title: '畫布',
-        desc: '面向視覺協作的無限畫布，支援圖片背景、容器、圖形、列印，以及 PNG/JPEG 匯出。',
-      },
-      pdf: {
-        title: 'PDF',
-        desc: '建立、編輯、連續瀏覽及列印包含文字、圖片、表格、清單與註解的 PDF 頁面。',
-      },
-    },
-    devexp: {
-      title: '為開發者打造',
-      subtitle: '基於微核心 + 外掛架構的全端框架。幾分鐘即可上手。',
-      step1: {
-        title: '安裝',
-        desc: '安裝 Web SDK 核心相依套件，支援 npm、yarn 或 pnpm。',
-      },
-      step2: {
-        title: '選擇模式',
-        desc: 'Preset 模式透過預設套件快速整合；Plugin 模式手動註冊外掛，實現更精細的控制。',
-      },
-      step3: {
-        title: '設定',
-        desc: '初始化 Web SDK 實例，載入所需外掛與在地化資源。',
-      },
-      step4: {
-        title: '渲染',
-        desc: '掛載至 DOM 元素，載入資料並呈現編輯介面。',
-      },
-      preset: {
-        label: 'Preset',
-      },
-      plugin: {
-        label: 'Plugin',
-      },
-      copy: '複製',
-      copied: '已複製',
-    },
-    enterprise: {
-      title: '企業級效能',
-      subtitle: '經生產環境驗證的基準測試',
-      metric1: {
-        label: '載入 100 萬儲存格',
-        suffix: '秒',
-      },
-      metric2: {
-        label: '捲動 600 萬儲存格',
-        suffix: ' FPS',
-      },
-      metric3: {
-        label: '2 萬公式計算',
-        suffix: '秒',
-      },
-      metric4: {
-        label: '並行使用者',
-        suffix: '+',
-      },
-      feature1: {
-        title: '高效能',
-        desc: 'Canvas2D 算繪引擎，捲動 600 萬儲存格維持 50–60 FPS。',
-      },
-      feature2: {
-        title: '公式引擎',
-        desc: '500+ 內建函式，支援自訂函式、陣列公式與命名範圍。',
-      },
-      feature3: {
-        title: '協作',
-        desc: '基於 OT 演算法的即時協作，支援衝突解決。',
-      },
-      feature4: {
-        title: '匯入與匯出',
-        desc: '支援 xlsx、csv、tsv、docx、pptx、pdf 等常用格式的匯入與匯出。',
-      },
-      feature5: {
-        title: '列印與 PDF',
-        desc: '支援列印與 PDF 輸出，並可將圖表等內容匯出為圖片。',
-      },
-      feature6: {
-        title: '部署',
-        desc: '透過 Server SDK 按需組合後端能力，並在自己的應用程式中部署。',
-      },
-      feature7: {
-        title: '深色模式',
-        desc: '內建多種主題，並支援深色模式。',
-      },
-      feature8: {
-        title: '外掛擴充',
-        desc: '100+ 官方外掛，輕鬆擴充試算表、文件與簡報功能。',
-      },
-      feature9: {
-        title: '國際化',
-        desc: '支援多語系與在地化，輕鬆適配全球使用者。',
-      },
-      feature10: {
-        title: '跨平台',
-        desc: '支援 Web、Node.js 與行動裝置，一套程式碼多端執行。',
-      },
-      feature11: {
-        title: '歷史記錄',
-        desc: '記錄每一次編輯，支援復原、重做與版本回溯。',
-      },
-      feature12: {
-        title: '資料視覺化',
-        desc: '樞紐分析表、圖表、條件格式，讓資料一目了然。',
-      },
-    },
-    headless: {
-      title: 'Headless Univer',
-      subtitle: '在伺服器端處理文件，為 AI 與自動化提供原生支援',
-      feature1: {
-        title: 'Node.js 支援',
-        desc: '在 Node.js 環境中直接執行 Headless Univer，無需瀏覽器。',
-      },
-      feature2: {
-        title: '無 UI 渲染',
-        desc: '排除 UI 外掛，專注於資料與計算。',
-      },
-      feature3: {
-        title: '同構架構',
-        desc: '同一套程式碼在瀏覽器與伺服器端重複使用。',
-      },
-      feature4: {
-        title: 'AI 與自動化',
-        desc: 'LLM 與 Agent 可直接呼叫 Facade API，實現文件的自動化讀寫與分析。',
-      },
-    },
-    server: {
-      title: '伺服器端，也能按需組合',
-      description: 'Server SDK 提供即時協作、檔案轉換與擴充模組，按需組合並接入你現有的業務系統。',
-      collaboration: {
-        title: '即時協作',
-        description: '為多人編輯接入文件同步與衝突處理，讓團隊共用同一份內容。',
-      },
-      conversion: {
-        title: '檔案轉換',
-        description: '在 Office 檔案與文件資料之間轉換，獨立接入或與協作服務組合使用。',
-      },
-      extensions: {
-        title: '協作擴充',
-        description: '按需接入歷史記錄、留言與 Worktree，擴充協作流程。',
-      },
-      application: {
-        title: '你的業務服務',
-        description: '對接現有身分驗證、權限與資料儲存，自主部署和管理。',
-      },
-      cta: '閱讀 Server SDK 文件',
-    },
-    ecosystem: {
-      title: '透過外掛與整合擴充',
-      subtitle: '基於豐富的生態系建構',
-      plugins: {
-        title: '外掛',
-        desc: '100+ 官方外掛，涵蓋試算表、文件、簡報、協作等。',
-        cta: '查看外掛',
-      },
-      integrations: {
-        title: '整合',
-        desc: 'React、Vue、Angular、Next.js、Astro、Web Components 和原生 JS。',
-        cta: '查看整合',
-      },
-      community: {
-        title: '社群',
-        desc: '在 GitHub 交流整合經驗、回報問題與建議，參與社群討論。',
-        cta: '在 GitHub 上加入',
-      },
-    },
+    products:
+      '<sheets>試算表</sheets>、<docs>文件</docs>、<slides>簡報</slides>、<bases>關聯式表格</bases>、<boards>畫布</boards>和<pdfs>PDF</pdfs>。',
+    release: 'Univer Office SDK v{version} 已發布',
+    customers: 'Univer Office SDK 為各行業團隊與公司賦能，提升工作效率',
     cta: {
       title: '下一代 Office 體驗，\n由你創造。',
       description:
         '用 Univer Office SDK 自由組合試算表、文件與更多 Office 能力，\n讓人類與 AI Agent 在你的產品裡共同創造。',
       start: '開始打造',
     },
-    features: {
-      conbination: {
-        title: '豐富外掛，塑造多元產品',
-      },
-      integration: {
-        title: '隨處整合',
-      },
-      performance: {
-        title: '無與倫比的效能',
-      },
-      customizability: {
-        title: '一切皆可自訂',
-      },
+    title: 'Univer 開發者文件',
+    search: '搜尋指南、API 和範例',
+    start: '快速開始',
+    install: '安裝',
+    tryDemo: '試用',
+    close: '關閉試用',
+    enterFullscreen: '進入全螢幕',
+    exitFullscreen: '退出全螢幕',
+    layout: '文件版面配置',
+    modern: '現代',
+    traditional: '傳統',
+    integrations: '框架整合',
+    integrateIn: '在 {framework} 中整合',
+    sheets: '試算表與公式計算',
+    docs: '富文字文件與排版',
+    slides: '投影片與簡報',
+    bases: '多維表格與資料檢視',
+    boards: '白板與心智圖',
+    pdfs: 'PDF 閱讀與註解',
+    browseIcons: '瀏覽全部 {count} 個圖示',
+    copyIconImport: '點選圖示即可複製 React 匯入語句',
+    serverSummary: '將即時協作和 Office 檔案轉換整合到現有的 Node.js 服務。',
+    aiSummary: '為 Agent 建立 Office CLI，讓它讀寫文件，並將變更交由人工審閱。',
+    collaboration: '即時協作',
+    exchange: '匯入與匯出檔案',
+    history: '版本歷程',
+    deployment: '部署指南',
+    operations: '讀寫文件',
+    review: '編輯與審閱 Agent 草稿',
+    inspection: '視覺檢查',
+    examples: '程式碼範例',
+    formula: '寫入公式',
+    formulaHint: 'C2 顯示總和 200，修改 A2 或 B2 後會自動重新計算。',
+    paragraph: '設定段落樣式',
+    paragraphHint: '在目前文件的末尾新增一行 18 點的標題。',
+    snapshot: '匯出快照',
+    snapshotHint: '將目前的活頁簿序列化為 JSON，以便儲存至自己的應用程式。',
+    theme: '深色模式',
+    themeHint: '在編輯器中切換深淺色主題，無須重新建立執行個體。',
+    projects: '開源專案範例',
+    allProjects: '全部範例',
+    openworkspace: '自託管組織級智能辦公空間，整合七款 Office 編輯器與雲端硬碟、聊天、會議、郵件、專案及工作流程。',
+    officelab: '像 GitHub 儲存庫一樣管理辦公檔案，讓 AI Agent 透過 Worktree 提交 PR，由人審閱差異後合入。',
+    copilot: '在 React 編輯器中串接模型，讓使用者透過對話提問及修改檔案。',
+    cli: '讓 Agent 在本機編輯 Office 檔案，在瀏覽器中審閱變更。',
+    mcpSummary: '讓程式設計 Agent 查詢文件和 API，並產生編輯器初始化程式碼。',
+    connect: '串接指南',
+    showcase: {
+      all: '全部示範',
+      embed: '組合嵌入',
+      baseInDoc: '文件內嵌多維表格',
+      boardInSheet: '將畫板設為工作表分頁',
+      docInBoard: '在畫板中放置文件',
+      charts: '資料圖表',
+      pie: '圓餅圖與環圈圖',
+      dateAxis: '類別軸與日期軸',
+      trend: '趨勢線與擬合模型',
+      mobile: '行動裝置',
+      budget: '預算與實際支出比較',
+      notes: '會議紀錄',
+      inventory: '庫存補貨決策',
+      'customization-integration': '自訂開發',
+      menu: '自訂選單',
+      formula: '自訂公式',
+      instances: '多個獨立的編輯器實例',
     },
+    copyMcp: '複製 MCP 服務網址',
   },
   blog: {
     title: '部落格',

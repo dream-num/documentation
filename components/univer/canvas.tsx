@@ -3,22 +3,29 @@
 import type { ILanguagePack } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import { UniverLicensePlugin } from '@univerjs-pro/license'
-import { LocaleType, mergeLocales, Univer } from '@univerjs/core'
+import { LocaleType, mergeLocales, ThemeService, Univer } from '@univerjs/core'
 import DesignEnUS from '@univerjs/design/locale/en-US'
 import { UniverDocsPlugin } from '@univerjs/docs'
-import { UniverDocsUIPlugin } from '@univerjs/docs-ui'
+import { UniverDocsMobileUIPlugin, UniverDocsUIPlugin } from '@univerjs/docs-ui'
 import DocsUIEnUS from '@univerjs/docs-ui/locale/en-US'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
-import { UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
+import { UniverDrawingMobileUIPlugin, UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
 import DrawingUIEnUS from '@univerjs/drawing-ui/locale/en-US'
-import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
-import { UniverUIPlugin } from '@univerjs/ui'
+import {
+  CanvasColorService,
+  DumbCanvasColorService,
+  ICanvasColorService,
+  UniverRenderEnginePlugin,
+} from '@univerjs/engine-render'
+import { defaultTheme } from '@univerjs/themes'
+import { UniverMobileUIPlugin, UniverUIPlugin } from '@univerjs/ui'
 import UIEnUS from '@univerjs/ui/locale/en-US'
 import { AnimatePresence, motion } from 'motion/react'
 import { useTheme } from 'next-themes'
 import { useEffect, useRef, useState } from 'react'
 import Spinner from '@/components/animata/spinner'
 import { clsx } from '@/lib/clsx'
+import { darkColors, palette } from './workshop'
 import '@univerjs/design/lib/index.css'
 import '@univerjs/ui/lib/index.css'
 import '@univerjs/docs-ui/lib/index.css'
@@ -26,60 +33,142 @@ import '@univerjs/drawing-ui/lib/index.css'
 import '@univerjs/ui/facade'
 import '@univerjs/docs-ui/facade'
 
+const demoTheme = {
+  ...defaultTheme,
+  primary: {
+    ...defaultTheme.primary,
+    50: palette.wash,
+    100: palette.tint,
+    200: palette.bar,
+    300: palette.outline,
+    400: '#818186',
+    500: palette.line,
+    600: palette.emphasis,
+    700: '#262628',
+    800: palette.ink,
+    900: '#101012',
+  },
+  gray: {
+    ...defaultTheme.gray,
+    50: palette.wash,
+    100: '#F0F0F1',
+    200: palette.edge,
+    500: palette.muted,
+    900: palette.ink,
+  },
+}
+
+// Only remap colors used by the examples. Let Univer resolve theme tokens and other user colors.
+class WorkshopColors extends CanvasColorService {
+  constructor(private readonly theme: ThemeService) {
+    super(theme)
+  }
+
+  override getRenderColor(color: string) {
+    if (this.theme.darkMode) {
+      const dark = darkColors.get(color.toUpperCase())
+      if (dark) return dark
+    }
+    return super.getRenderColor(color)
+  }
+}
+
 export interface IUniverCanvasProps {
-  initialize: (univer: Univer) => { api: FUniver; onRendered?: () => void | Promise<void> }
+  pdf?: boolean
+  initialize: (
+    univer: Univer,
+    options: { container: HTMLElement; mobile: boolean },
+  ) => {
+    api: FUniver
+    onRendered?: () => void | Promise<void>
+  }
   locales?: ILanguagePack
 }
 
-export function UniverCanvas({ initialize, locales }: IUniverCanvasProps) {
+export function UniverCanvas({ initialize, locales, pdf = false }: IUniverCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [steady, setSteady] = useState(false)
   const [error, setError] = useState<Error>()
   const { resolvedTheme } = useTheme()
 
+  const apiRef = useRef<FUniver | null>(null)
+  const dark = useRef(false)
+  const themeReady = Boolean(resolvedTheme)
+
   useEffect(() => {
-    if (!resolvedTheme || !containerRef.current) return
+    dark.current = resolvedTheme === 'dark'
+    apiRef.current?.toggleDarkMode(dark.current)
+  }, [resolvedTheme])
+
+  useEffect(() => {
+    if (!themeReady || !containerRef.current) return
+    const container = containerRef.current
     const controller = new AbortController()
     setSteady(false)
-    const univer = new Univer({
-      darkMode: resolvedTheme === 'dark',
-      locale: LocaleType.EN_US,
-      locales: {
-        [LocaleType.EN_US]: mergeLocales(DesignEnUS, UIEnUS, DocsUIEnUS, DrawingUIEnUS, locales ?? {}),
-      },
-    })
+    let univer: Univer | undefined
 
     function reportError(cause: unknown) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause : new Error(String(cause)))
     }
 
-    try {
-      univer.registerPlugin(UniverRenderEnginePlugin)
-      univer.registerPlugin(UniverUIPlugin, { container: containerRef.current, ribbonType: 'grid' })
-      univer.registerPlugin(UniverDocsPlugin)
-      univer.registerPlugin(UniverDocsUIPlugin)
-      univer.registerPlugin(UniverDrawingPlugin)
-      univer.registerPlugin(UniverDrawingUIPlugin)
-      univer.registerPlugin(UniverLicensePlugin, { license: process.env.NEXT_PUBLIC_CLIENT_LICENSE_TEXT })
-      const { api, onRendered } = initialize(univer)
-      api.addEvent(api.Event.LifeCycleChanged, async (event) => {
-        if (event.stage !== api.Enum.LifecycleStages.Rendered) return
-        try {
-          await onRendered?.()
-          if (!controller.signal.aborted) setSteady(true)
-        } catch (cause) {
-          reportError(cause)
+    // Univer owns a React root. Finish the parent commit before mounting or disposing it.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return
+      try {
+        univer = new Univer({
+          darkMode: dark.current,
+          theme: demoTheme,
+          locale: LocaleType.EN_US,
+          locales: {
+            [LocaleType.EN_US]: mergeLocales(DesignEnUS, UIEnUS, DocsUIEnUS, DrawingUIEnUS, locales ?? {}),
+          },
+        })
+
+        class WorkshopRenderPlugin extends UniverRenderEnginePlugin {
+          override onStarting() {
+            super.onStarting()
+            // PDF text and page graphics are separate layers. Keep both in paper colors until compositing.
+            this._injector.replace([
+              ICanvasColorService,
+              {
+                useFactory: () =>
+                  pdf ? new DumbCanvasColorService() : new WorkshopColors(this._injector.get(ThemeService)),
+              },
+            ])
+          }
         }
-      })
-    } catch (cause) {
-      reportError(cause)
-    }
+        // Choose one UI stack per session so rotating a phone preserves the open document.
+        const mobile = window.matchMedia('(width < 820px), (pointer: coarse) and (hover: none)').matches
+        univer.registerPlugin(WorkshopRenderPlugin)
+        if (mobile) univer.registerPlugin(UniverMobileUIPlugin, { container })
+        else univer.registerPlugin(UniverUIPlugin, { container, ribbonType: 'grid' })
+        univer.registerPlugin(UniverDocsPlugin)
+        univer.registerPlugin(mobile ? UniverDocsMobileUIPlugin : UniverDocsUIPlugin)
+        univer.registerPlugin(UniverDrawingPlugin)
+        univer.registerPlugin(mobile ? UniverDrawingMobileUIPlugin : UniverDrawingUIPlugin)
+        univer.registerPlugin(UniverLicensePlugin, { license: process.env.NEXT_PUBLIC_CLIENT_LICENSE_TEXT })
+        const { api, onRendered } = initialize(univer, { container, mobile })
+        apiRef.current = api
+        api.addEvent(api.Event.LifeCycleChanged, async (event) => {
+          if (event.stage !== api.Enum.LifecycleStages.Rendered) return
+          try {
+            await onRendered?.()
+            if (!controller.signal.aborted) setSteady(true)
+          } catch (cause) {
+            reportError(cause)
+          }
+        })
+      } catch (cause) {
+        reportError(cause)
+      }
+    })
 
     return () => {
+      apiRef.current = null
       controller.abort()
-      univer.dispose()
+      queueMicrotask(() => univer?.dispose())
     }
-  }, [initialize, locales, resolvedTheme])
+  }, [initialize, locales, pdf, themeReady])
 
   if (error) throw error
 
@@ -88,7 +177,7 @@ export function UniverCanvas({ initialize, locales }: IUniverCanvasProps) {
       <AnimatePresence>
         {!steady && (
           <motion.div
-            className="pointer-events-auto absolute inset-0 z-10 flex size-full items-center justify-center bg-(--landing-surface)"
+            className="pointer-events-auto absolute inset-0 z-10 flex size-full items-center justify-center bg-background"
             initial={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}

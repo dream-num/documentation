@@ -5,14 +5,15 @@ import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
-export function CopyCodeButton({ code }: { code: string }) {
+export function CopyCodeButton({ code, label }: { code: string; label?: string }) {
   const t = useTranslations()
   const [copied, setCopied] = useState(false)
 
   return (
     <Button
-      aria-label={t('common.copy-code')}
-      className="size-7 text-muted-foreground transition-colors hover:text-foreground"
+      aria-label={label ?? t('common.copy-code')}
+      title={copied ? t('tools.copied') : (label ?? t('common.copy-code'))}
+      className="size-7 cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
       size="icon"
       type="button"
       variant="ghost"

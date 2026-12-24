@@ -24,7 +24,14 @@ function getResultDotClass(result: IScopedSearchResult) {
   return 'bg-muted-foreground/60'
 }
 
-export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; defaultScope?: SearchScope }) {
+interface IGuidesSearchProps {
+  lang: string
+  defaultScope?: SearchScope
+  triggerClassName?: string
+  triggerLabel?: string
+}
+
+export function GuidesSearch({ lang, defaultScope = 'all', triggerClassName, triggerLabel }: IGuidesSearchProps) {
   const t = useTranslations()
   const router = useRouter()
   const pathname = usePathname()
@@ -122,8 +129,11 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
     <Dialog open={open} onOpenChange={changeOpen}>
       <Button
         ref={triggerRef}
-        className="size-8 shrink-0 gap-2 text-xs text-muted-foreground shadow-none hover:text-foreground xl:w-52 xl:justify-start xl:border xl:border-(--separator) xl:bg-(--code) xl:px-2.5"
-        aria-label={t('search.label')}
+        className={
+          triggerClassName ??
+          'size-8 shrink-0 gap-2 text-xs text-muted-foreground shadow-none hover:text-foreground xl:w-52 xl:justify-start xl:border xl:border-(--separator) xl:bg-(--code) xl:px-2.5'
+        }
+        aria-label={triggerLabel ?? t('search.label')}
         aria-keyshortcuts="Meta+K Control+K"
         size="sm"
         type="button"
@@ -131,7 +141,7 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
         onClick={() => changeOpen(!open)}
       >
         <SearchIcon aria-hidden="true" className="size-3.5" />
-        <span className="hidden min-w-0 flex-1 truncate text-left xl:block">{t('search.label')}</span>
+        <span className="hidden min-w-0 flex-1 truncate text-left xl:block">{triggerLabel ?? t('search.label')}</span>
         <kbd className="hidden rounded border border-(--separator) bg-card px-1 py-px font-mono text-[10px] text-muted-foreground xl:block">
           <span className="[[data-platform=mac]_&]:hidden">Ctrl K</span>
           <span className="hidden [[data-platform=mac]_&]:inline">⌘K</span>
@@ -272,7 +282,7 @@ export function GuidesSearch({ lang, defaultScope = 'all' }: { lang: string; def
                   )}
                   href={result.url}
                   onClick={() => setOpen(false)}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  onMouseMove={() => setActiveIndex(index)}
                 >
                   <span className="min-w-0 flex-1">
                     <span className="mb-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">

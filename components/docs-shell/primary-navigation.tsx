@@ -11,16 +11,8 @@ export interface IPrimaryNavigationLabels {
   tools: string
 }
 
-export function PrimaryNavigation({
-  items,
-  labels,
-  mobile = false,
-}: {
-  items: IGuideNavItem[]
-  labels: IPrimaryNavigationLabels
-  mobile?: boolean
-}) {
-  const links = [
+export function getPrimaryNavigationLinks(items: IGuideNavItem[], labels: IPrimaryNavigationLabels, mobile = false) {
+  return [
     { text: labels.overview, url: '/overview', activeHref: '/overview' },
     ...getGuideSdkItems(items).map((item) => ({
       text: item.name,
@@ -35,6 +27,18 @@ export function PrimaryNavigation({
           { text: labels.showcase, url: 'https://office.univer.ai' },
         ]),
   ]
+}
+
+export function PrimaryNavigation({
+  items,
+  labels,
+  mobile = false,
+}: {
+  items: IGuideNavItem[]
+  labels: IPrimaryNavigationLabels
+  mobile?: boolean
+}) {
+  const links = getPrimaryNavigationLinks(items, labels, mobile)
 
   return (
     <nav

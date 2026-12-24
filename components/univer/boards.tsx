@@ -1,5 +1,6 @@
 'use client'
 
+import type { BoardModel } from '@univerjs-pro/boards'
 import {
   BoardConnectorSite,
   createBoardConnectorElement,
@@ -10,14 +11,16 @@ import {
   UniverBoardsPlugin,
 } from '@univerjs-pro/boards'
 import { UniverBoardsLatexUIPlugin } from '@univerjs-pro/boards-latex-ui'
-import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
+import { BoardViewportService, UniverBoardsMobileUIPlugin, UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
 import BoardsUIEnUS from '@univerjs-pro/boards-ui/locale/en-US'
 import { ShapeFillEnum, ShapeLineTypeEnum, ShapeTextWrapType, ShapeTypeEnum } from '@univerjs-pro/engine-shape'
-import { BooleanNumber, HorizontalAlign, mergeLocales, VerticalAlign } from '@univerjs/core'
+import { BooleanNumber, HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
+import { IRenderManagerService } from '@univerjs/engine-render'
 import { useCallback } from 'react'
 import type { IUniverCanvasProps } from './canvas'
 import { UniverCanvas } from './canvas'
+import { palette as c, workshop } from './workshop'
 import '@univerjs-pro/boards-ui/lib/index.css'
 import '@univerjs-pro/boards/facade'
 
@@ -25,16 +28,18 @@ const locales = mergeLocales(BoardsUIEnUS)
 
 export default function BoardsDemo() {
   const seedBoard = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
-    const board = univerAPI.createBoard({ id: 'boards-home-demo', name: 'Univer Boards · Ideas become a system' })
+    const { name, sessions, waiting } = workshop
+    const board = univerAPI.createBoard({ id: 'boards-home-demo', name })
+
     const frame = createBoardContainerElement({
-      id: 'board-tour',
+      id: 'check-in',
       left: 40,
       top: 40,
       width: 1112,
       height: 652,
-      title: 'UNIVER BOARDS  /  IDEAS BECOME A SYSTEM',
-      fillColor: '#F3F6FA',
-      strokeColor: '#94A3B8',
+      title: name + '    /    On-site check-in',
+      fillColor: c.wash,
+      strokeColor: c.outline,
       strokeWidth: 1,
     })
     const notes = createBoardContainerElement({
@@ -44,9 +49,9 @@ export default function BoardsDemo() {
       top: 56,
       width: 242,
       height: 562,
-      title: '01  CAPTURE IDEAS',
-      fillColor: '#FFFFFF',
-      strokeColor: '#CBD5E1',
+      title: '01   Room schedule',
+      fillColor: c.paper,
+      strokeColor: c.edge,
       strokeWidth: 1,
     })
     const flow = createBoardContainerElement({
@@ -56,9 +61,9 @@ export default function BoardsDemo() {
       top: 56,
       width: 802,
       height: 324,
-      title: '02  CONNECT THE THINKING  ·  DRAG A NODE',
-      fillColor: '#FFFFFF',
-      strokeColor: '#CBD5E1',
+      title: '02   From arrival to admission',
+      fillColor: c.paper,
+      strokeColor: c.edge,
       strokeWidth: 1,
     })
     const pipeline = createBoardSwimlaneElement({
@@ -68,16 +73,16 @@ export default function BoardsDemo() {
       top: 400,
       width: 802,
       height: 218,
-      title: '03  ORGANIZE THE WORK  ·  NATIVE SWIMLANES',
-      fillColor: '#FFFFFF',
-      strokeColor: '#CBD5E1',
+      title: '03   Team assignments',
+      fillColor: c.paper,
+      strokeColor: c.edge,
       strokeWidth: 1,
       orientation: 'vertical',
       headerSize: 40,
       lanes: [
-        { id: 'capture', title: 'CAPTURE', size: 267 },
-        { id: 'connect', title: 'CONNECT', size: 267 },
-        { id: 'share', title: 'SHARE', size: 268 },
+        { id: 'desk', title: 'Registration desk', size: 267 },
+        { id: 'room', title: 'Room lead', size: 267 },
+        { id: 'support', title: 'Volunteer', size: 268 },
       ],
     })
     function createCard(
@@ -102,7 +107,7 @@ export default function BoardsDemo() {
         laneId,
         horizontalAlign: HorizontalAlign.CENTER,
         verticalAlign: VerticalAlign.MIDDLE,
-        textStyle: { fs: 14, bl: BooleanNumber.TRUE, cl: { rgb: '#123B50' } },
+        textStyle: { fs: 14, bl: BooleanNumber.TRUE, cl: { rgb: c.ink } },
         textWrap: ShapeTextWrapType.Square,
       })
       return {
@@ -111,15 +116,23 @@ export default function BoardsDemo() {
           ...card.shapeData,
           shapeType,
           fill: { fillType: ShapeFillEnum.SolidFill, color: fill },
-          stroke: { lineStrokeType: ShapeLineTypeEnum.SolidLine, color: '#8FA8B5', width: 1 },
-          textRectPadding: { left: 10, right: 10, top: 10, bottom: 10 },
+          stroke: { lineStrokeType: ShapeLineTypeEnum.SolidLine, color: c.outline, width: 1 },
+          textRectPadding: { left: 5, right: 5, top: 5, bottom: 5 },
         },
       }
     }
+    const schedule = (start: number) =>
+      sessions
+        .slice(start, start + 3)
+        .map(({ product, room, lead }) => `${room}   /   ${product}   ·   ${lead}`)
+        .join('\n')
     const stickies = [
-      ['A SPACE TO THINK\n\nPlace ideas anywhere.\nPan and zoom to explore.', '#FEF3C7'],
-      ['CONTEXT STAYS CLOSE\n\nGroup ideas in a frame.\nMove the frame as one.', '#DCFCE7'],
-      ['YOUR NEXT IDEA\n\nDouble-click this note.\nWhat would you build?', '#FCE7F3'],
+      [`10:00   Morning labs\n\n${schedule(0)}`, c.tint],
+      [`14:00   Afternoon labs\n\n${schedule(3)}`, c.mint],
+      [
+        `Waitlist    /    ${waiting} people\n\nRelease empty seats at\n10:10 and 14:10. Call in\norder of arrival.`,
+        c.lilac,
+      ],
     ].map(([text, fillColor], index) => {
       const sticky = createBoardStickyElement({
         id: `note-${index}`,
@@ -137,46 +150,47 @@ export default function BoardsDemo() {
           text,
           fontFamily: 'Arial',
           fontSize: 13,
-          color: '#334155',
+          color: c.ink,
         },
         textRectPadding: { left: 14, right: 14, top: 16, bottom: 12 },
       })
-      sticky.transform.rotation = index === 1 ? 2 : -2
       return sticky
     })
     const cards = [
-      createCard('idea', 'Start with\nan idea', 352, 155, 142, 70, '#DBEAFE', flow.id),
-      createCard('shape', 'Give it\na shape', 566, 155, 142, 70, '#DDF4EF', flow.id),
-      createCard('decision', 'GO?', 780, 146, 126, 88, '#FEF3C7', flow.id, { shapeType: ShapeTypeEnum.Diamond }),
-      createCard('story', 'A clear\nvisual story', 972, 155, 132, 70, '#DDF4EF', flow.id),
-      createCard('context', 'Add a note\nKeep the context', 352, 298, 194, 70, '#FCE7F3', flow.id),
-      createCard('refine', 'Refine together\nMove · edit · reconnect', 686, 298, 218, 70, '#EDE9FE', flow.id),
-      createCard('capture-task', 'STICKY NOTES\nCapture the raw idea', 352, 542, 214, 86, '#FEF3C7', pipeline.id, {
-        laneId: 'capture',
+      createCard('scan', 'Scan ticket', 352, 134, 142, 54, c.tint, flow.id),
+      createCard('lookup', 'Look up ID', 556, 134, 142, 54, c.wash, flow.id),
+      createCard('reserved', 'Seat', 768, 122, 132, 78, c.tint, flow.id, {
+        shapeType: ShapeTypeEnum.Diamond,
       }),
-      createCard(
-        'connect-task',
-        'BOUND CONNECTORS\nRelationships follow nodes',
-        618,
-        542,
-        214,
-        86,
-        '#DBEAFE',
-        pipeline.id,
-        { laneId: 'connect' },
-      ),
-      createCard('share-task', 'FRAMES & LANES\nTurn a canvas into a plan', 886, 542, 214, 86, '#DDF4EF', pipeline.id, {
-        laneId: 'share',
+      createCard('admit', 'Check in', 962, 134, 142, 54, c.mint, flow.id),
+      createCard('manual', 'Group ID', 352, 232, 142, 54, c.wash, flow.id),
+      createCard('queue', 'Join waitlist', 763, 232, 142, 54, c.lilac, flow.id),
+      createCard('call', 'Call next', 962, 232, 142, 54, c.tint, flow.id),
+      createCard('extra', 'Extra labs', 763, 334, 142, 54, c.lilac, flow.id),
+      createCard('staffing', 'Confirm leads', 556, 334, 142, 54, c.wash, flow.id),
+      createCard('offers', 'Send 14 offers', 352, 334, 142, 54, c.mint, flow.id),
+      createCard('standby', '4 on standby', 962, 334, 142, 54, c.warning, flow.id),
+      createCard('desk-task', '09:30\nOpen the desk', 352, 542, 214, 86, c.tint, pipeline.id, { laneId: 'desk' }),
+      createCard('room-task', '10:10   /   14:10\nReport empty seats', 620, 542, 214, 86, c.mint, pipeline.id, {
+        laneId: 'room',
+      }),
+      createCard('support-task', '16:00\nCollect loaned gear', 887, 542, 214, 86, c.lilac, pipeline.id, {
+        laneId: 'support',
       }),
     ]
     const connections = [
-      ['idea', 'shape', BoardConnectorSite.Right, BoardConnectorSite.Left, 'shape it'],
-      ['shape', 'decision', BoardConnectorSite.Right, BoardConnectorSite.Left, 'review'],
-      ['decision', 'story', BoardConnectorSite.Right, BoardConnectorSite.Left, 'yes'],
-      ['decision', 'refine', BoardConnectorSite.Bottom, BoardConnectorSite.Top, 'not yet'],
-      ['refine', 'shape', BoardConnectorSite.Top, BoardConnectorSite.Bottom, 'iterate'],
-      ['idea', 'context', BoardConnectorSite.Bottom, BoardConnectorSite.Top, 'explain'],
-      ['context', 'refine', BoardConnectorSite.Right, BoardConnectorSite.Left, 'discuss'],
+      ['scan', 'lookup', BoardConnectorSite.Right, BoardConnectorSite.Left, 'Read'],
+      ['lookup', 'reserved', BoardConnectorSite.Right, BoardConnectorSite.Left, 'Match'],
+      ['reserved', 'admit', BoardConnectorSite.Right, BoardConnectorSite.Left, 'Yes'],
+      ['scan', 'manual', BoardConnectorSite.Bottom, BoardConnectorSite.Top, 'No code'],
+      ['manual', 'lookup', BoardConnectorSite.Right, BoardConnectorSite.Bottom, 'ID'],
+      ['reserved', 'queue', BoardConnectorSite.Bottom, BoardConnectorSite.Top, 'No'],
+      ['queue', 'call', BoardConnectorSite.Right, BoardConnectorSite.Left, 'Free'],
+      ['queue', 'extra', BoardConnectorSite.Bottom, BoardConnectorSite.Top, 'Full'],
+      ['extra', 'staffing', BoardConnectorSite.Left, BoardConnectorSite.Right, 'Funded'],
+      ['staffing', 'offers', BoardConnectorSite.Left, BoardConnectorSite.Right, 'Ready'],
+      ['extra', 'standby', BoardConnectorSite.Right, BoardConnectorSite.Left, 'Over cap'],
+      ['call', 'admit', BoardConnectorSite.Top, BoardConnectorSite.Bottom, 'Present'],
     ] as const
     board.addElements([
       frame,
@@ -193,29 +207,44 @@ export default function BoardsDemo() {
           routing: 'orthogonal',
           routingMode: 'auto',
           style: {
-            stroke: index === 3 || index === 4 ? '#8B5CF6' : '#64748B',
+            stroke: from === 'queue' || to === 'queue' ? c.violet : c.line,
             strokeWidth: 1.8,
             endMarker: { type: 'filledArrow' },
           },
           label: {
             id: `relationship-label-${index}`,
             content: label,
-            style: { fill: { color: '#FFFFFF', opacity: 1 } },
+            style: { fill: { color: c.paper, opacity: 1 } },
           },
         }),
       ),
     ])
+    return board.getId()
   }, [])
 
   const initialize = useCallback<IUniverCanvasProps['initialize']>(
-    (univer) => {
+    (univer, { mobile }) => {
       univer.registerPlugin(UniverBoardsPlugin)
-      univer.registerPlugin(UniverBoardsUIPlugin)
+      univer.registerPlugin(mobile ? UniverBoardsMobileUIPlugin : UniverBoardsUIPlugin)
       univer.registerPlugin(UniverBoardsLatexUIPlugin)
 
       const univerAPI = FUniver.newAPI(univer)
-      seedBoard(univerAPI)
-      return { api: univerAPI }
+      const boardId = seedBoard(univerAPI)
+      return {
+        api: univerAPI,
+        onRendered: () => {
+          if (!mobile) return
+          // The default 96px padding on each side leaves little room for the board on phones.
+          const injector = univer.__getInjector()
+          const canvas = injector.get(IRenderManagerService).getRenderUnitById(boardId)?.engine.getCanvasElement()
+          const board = injector.get(IUniverInstanceService).getUnit<BoardModel>(boardId)
+          if (!canvas || !board) return
+          injector.get(BoardViewportService).fitContent(board, {
+            viewportSize: { width: canvas.clientWidth, height: canvas.clientHeight },
+            padding: 16,
+          })
+        },
+      }
     },
     [seedBoard],
   )

@@ -1,14 +1,7 @@
 import amamo from '@amamo/oxlint-config'
 
 export default amamo({
-  ignores: [
-    '**/.angular/**',
-    '**/.astro/**',
-    '.amamo-mdx/**',
-    '.next/**',
-    'out/**',
-    'public/assets/illustrations/hairline-kernel.js',
-  ],
+  ignores: ['**/.angular/**', '**/.astro/**', '.amamo-mdx/**', '.next/**', 'out/**'],
   jsxA11y: false,
   nextjs: true,
   node: true,

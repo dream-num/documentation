@@ -280,232 +280,85 @@ const zhCNMessages = {
     },
   },
   home: {
-    slogan: '高性能、\n可自由定制的\nOffice SDK',
+    slogan: '高性能、可自由定制的\nOffice SDK',
     description: 'Univer Office SDK 将统一的 Office 运行时嵌入你的产品，支持人类与 AI Agent 协同工作，自由组合和嵌入',
-    'description-split': '、',
-    'description-period': '。',
-    'description-and': '和',
-    'description-sheets': '电子表格',
-    'description-docs': '文档',
-    'description-slides': '演示文稿',
-    'banner-release': '已发布',
-    examples: {
-      eyebrow: '交互式示例',
-      title: '一次发布，贯穿每个工作空间',
-      description:
-        '通过六种可编辑的 Univer Office SDK 体验，探索从规划、内容表达、视觉协作到 PDF 交付的完整产品发布流程。',
-    },
-    customer: {
-      title: 'Univer Office SDK 为各行业团队与公司赋能，提升工作效率',
-    },
-    logocloud: {
-      title: 'Univer Office SDK 为各行业团队与公司赋能，提升工作效率',
-    },
-    scenes: {
-      title: '驱动每一种工作流',
-      subtitle: '电子表格、文档、演示文稿，以及更多',
-      sheets: {
-        title: '电子表格',
-        desc: '类 Excel 的交互界面。支持 500+ 函数、跨表引用、数据排序筛选、冻结窗格、单元格富文本编辑等核心表格能力。',
-      },
-      docs: {
-        'reference-language-notice': '本 API 页面目前提供英文正文。代码签名与标识符不随界面语言变化。',
-        title: '文档',
-        desc: '类 Word 的富文本编辑器，支持文档统计、富文本链接、段落样式、表格、列表、页眉页脚和评论批注。',
-      },
-      slides: {
-        title: '演示文稿',
-        desc: '类 PowerPoint 的幻灯片编辑器，支持可编辑 SmartArt、图表、表格设计，以及跨平台一致的 Canvas2D 渲染。',
-      },
-      bases: {
-        title: '多维表格',
-        desc: '面向业务数据的表格化应用。支持字段建模、多视图、记录管理和低代码数据工作流。',
-      },
-      boards: {
-        title: '画板',
-        desc: '面向视觉协作的无限画布，支持图片背景、容器、图形、打印，以及 PNG/JPEG 导出。',
-      },
-      pdf: {
-        title: 'PDF',
-        desc: '创建、编辑、连续浏览和打印包含文字、图片、表格、列表与批注的 PDF 页面。',
-      },
-    },
-    devexp: {
-      title: '为开发者打造',
-      subtitle: '基于微内核 + 插件架构的全栈框架。几分钟即可上手。',
-      step1: {
-        title: '安装',
-        desc: '安装 Web SDK 核心依赖包，支持 npm、yarn 或 pnpm。',
-      },
-      step2: {
-        title: '选择模式',
-        desc: 'Preset 模式通过预设包快速集成；Plugin 模式手动注册插件，实现更精细的控制。',
-      },
-      step3: {
-        title: '配置',
-        desc: '初始化 Web SDK 实例，加载所需插件与本地化资源。',
-      },
-      step4: {
-        title: '渲染',
-        desc: '挂载到 DOM 元素，加载数据并呈现编辑界面。',
-      },
-      preset: {
-        label: 'Preset',
-      },
-      plugin: {
-        label: 'Plugin',
-      },
-      copy: '复制',
-      copied: '已复制',
-    },
-    enterprise: {
-      title: '企业级性能',
-      subtitle: '经生产环境验证的基准测试',
-      metric1: {
-        label: '加载 100 万单元格',
-        suffix: '秒',
-      },
-      metric2: {
-        label: '滚动 600 万单元格',
-        suffix: ' FPS',
-      },
-      metric3: {
-        label: '2 万公式计算',
-        suffix: '秒',
-      },
-      metric4: {
-        label: '并发用户',
-        suffix: '+',
-      },
-      feature1: {
-        title: '高性能',
-        desc: 'Canvas2D 渲染引擎，滚动 600 万单元格保持 50–60 FPS。',
-      },
-      feature2: {
-        title: '公式引擎',
-        desc: '500+ 内置函数，支持自定义函数、数组公式和命名范围。',
-      },
-      feature3: {
-        title: '协作',
-        desc: '基于 OT 算法的实时协作，支持冲突解决。',
-      },
-      feature4: {
-        title: '导入与导出',
-        desc: '支持 xlsx、csv、tsv、docx、pptx、pdf 等常用格式的导入与导出。',
-      },
-      feature5: {
-        title: '打印与 PDF',
-        desc: '支持打印与 PDF 输出，并可将图表等内容导出为图片。',
-      },
-      feature6: {
-        title: '部署',
-        desc: '通过 Server SDK 按需组合后端能力，并在自己的应用中部署。',
-      },
-      feature7: {
-        title: '深色模式',
-        desc: '内置多种主题，并支持深色模式。',
-      },
-      feature8: {
-        title: '插件扩展',
-        desc: '100+ 官方插件，轻松扩展电子表格、文档和演示文稿功能。',
-      },
-      feature9: {
-        title: '国际化',
-        desc: '支持多语言与本地化，轻松适配全球用户。',
-      },
-      feature10: {
-        title: '跨平台',
-        desc: '支持 Web、Node.js 和移动端，一套代码多端运行。',
-      },
-      feature11: {
-        title: '历史记录',
-        desc: '记录每一次编辑，支持撤销、重做和版本回溯。',
-      },
-      feature12: {
-        title: '数据可视化',
-        desc: '透视表、图表、条件格式，让数据一目了然。',
-      },
-    },
-    headless: {
-      title: 'Headless Univer',
-      subtitle: '在服务端处理文档，为 AI 与自动化提供原生支持',
-      feature1: {
-        title: 'Node.js 支持',
-        desc: '在 Node.js 环境中直接运行 headless Univer，无需浏览器。',
-      },
-      feature2: {
-        title: '无 UI 渲染',
-        desc: '排除 UI 插件，专注于数据和计算。',
-      },
-      feature3: {
-        title: '同构架构',
-        desc: '同一套代码在浏览器和服务端复用。',
-      },
-      feature4: {
-        title: 'AI 与自动化',
-        desc: 'LLM 与 Agent 可直接调用 Facade API，实现文档的自动化读写与分析。',
-      },
-    },
-    server: {
-      title: '服务端，也能按需组合',
-      description: 'Server SDK 提供实时协同、文件转换与扩展模块，按需组合并接入你现有的业务系统。',
-      collaboration: {
-        title: '实时协同',
-        description: '为多人编辑接入文档同步与冲突处理，让团队共享同一份内容。',
-      },
-      conversion: {
-        title: '文件转换',
-        description: '在 Office 文件与文档数据之间转换，独立接入或与协同服务组合使用。',
-      },
-      extensions: {
-        title: '协同扩展',
-        description: '按需接入历史记录、评论与 Worktree，扩展协作流程。',
-      },
-      application: {
-        title: '你的业务服务',
-        description: '对接现有身份认证、权限与数据存储，自主部署和管理。',
-      },
-      cta: '阅读 Server SDK 文档',
-    },
-    ecosystem: {
-      title: '通过插件与集成扩展',
-      subtitle: '基于丰富的生态构建',
-      plugins: {
-        title: '插件',
-        desc: '100+ 官方插件，覆盖电子表格、文档、演示文稿、协作等。',
-        cta: '查看插件',
-      },
-      integrations: {
-        title: '集成',
-        desc: 'React、Vue、Angular、Next.js、Astro、Web Components 和原生 JS。',
-        cta: '查看集成',
-      },
-      community: {
-        title: '社区',
-        desc: '在 GitHub 交流集成经验、反馈问题与建议，参与社区讨论。',
-        cta: '在 GitHub 上加入',
-      },
-    },
+    products:
+      '<sheets>电子表格</sheets>、<docs>文档</docs>、<slides>演示文稿</slides>、<bases>多维表格</bases>、<boards>画板</boards>和<pdfs>PDF</pdfs>。',
+    release: 'Univer Office SDK v{version} 已发布',
+    customers: 'Univer Office SDK 为各行业团队与公司赋能，提升工作效率',
     cta: {
       title: '下一代 Office 体验，\n由你创造。',
       description:
         '用 Univer Office SDK 自由组合电子表格、文档与更多 Office 能力，\n让人类与 AI Agent 在你的产品里共同创造。',
       start: '开始构建',
     },
-    features: {
-      conbination: {
-        title: '丰富插件，塑造多元产品',
-      },
-      integration: {
-        title: '随处集成',
-      },
-      performance: {
-        title: '无与伦比的性能',
-      },
-      customizability: {
-        title: '一切皆可定制',
-      },
+    title: 'Univer 开发者文档',
+    search: '搜索指南、API 和示例',
+    start: '快速开始',
+    install: '安装',
+    tryDemo: '试用',
+    close: '关闭试用',
+    enterFullscreen: '进入全屏',
+    exitFullscreen: '退出全屏',
+    layout: '文档布局',
+    modern: '现代',
+    traditional: '传统',
+    integrations: '框架集成',
+    integrateIn: '在 {framework} 中集成',
+    sheets: '电子表格与公式计算',
+    docs: '富文本文档与排版',
+    slides: '幻灯片与演示文稿',
+    bases: '多维表格与数据视图',
+    boards: '白板与思维导图',
+    pdfs: 'PDF 阅读与批注',
+    browseIcons: '浏览全部 {count} 个图标',
+    copyIconImport: '点击图标复制 React 导入语句',
+    serverSummary: '在 Node.js 后端接入实时协同与 Office 文件转换。',
+    aiSummary: '让 Agent 通过 Office CLI 编辑文档，由人审阅和合并修改。',
+    collaboration: '实时协同',
+    exchange: '文件导入导出',
+    history: '版本历史',
+    deployment: '部署指南',
+    operations: '文档读写',
+    review: 'Agent 编辑与审阅',
+    inspection: '视觉检查',
+    examples: '代码示例',
+    formula: '写入公式',
+    formulaHint: 'C2 显示合计值 200，修改 A2 或 B2 后会自动重算。',
+    paragraph: '设置段落样式',
+    paragraphHint: '在当前文档末尾追加一行 18 磅的标题。',
+    snapshot: '导出快照',
+    snapshotHint: '将当前工作簿序列化为 JSON，保存到自己的应用中。',
+    theme: '深色模式',
+    themeHint: '在当前编辑器中切换深浅主题，无需重新创建实例。',
+    projects: '开源项目示例',
+    allProjects: '全部示例',
+    openworkspace: '自托管组织级智能办公空间，集成七款 Office 编辑器与云盘、聊天、会议、邮件、项目及工作流。',
+    officelab: '像 GitHub 仓库一样管理办公文档，让 AI Agent 通过 Worktree 提交 PR，由人审阅差异后合入。',
+    copilot: '在 React 编辑器中接入模型，让用户通过对话提问和修改文件。',
+    cli: '让 Agent 编辑本地 Office 文件，再用浏览器检查改动。',
+    mcpSummary: '让编程 Agent 查询文档和 API，生成编辑器初始化代码。',
+    connect: '接入指南',
+    showcase: {
+      all: '全部演示',
+      embed: '组合嵌入',
+      baseInDoc: '文档内嵌多维表格',
+      boardInSheet: '将画板作为工作表标签',
+      docInBoard: '在画板中放置文档',
+      charts: '数据图表',
+      pie: '饼图与环形图',
+      dateAxis: '分类轴与日期轴',
+      trend: '趋势线与拟合模型',
+      mobile: '移动端',
+      budget: '预算与实际支出对比',
+      notes: '会议纪要',
+      inventory: '库存补货决策',
+      'customization-integration': '定制开发',
+      menu: '自定义菜单',
+      formula: '自定义公式',
+      instances: '多实例隔离',
     },
+    copyMcp: '复制 MCP 服务地址',
   },
   blog: {
     title: '博客',
