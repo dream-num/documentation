@@ -8,12 +8,10 @@ import {
   BracesIcon,
   ChevronRightIcon,
   CloudUploadIcon,
-  ExternalLinkIcon,
   FerrisWheelIcon,
   FilePenLineIcon,
   GitPullRequestIcon,
   HistoryIcon,
-  MenuIcon,
   PaletteIcon,
   ScanEyeIcon,
   ScanSearchIcon,
@@ -25,8 +23,6 @@ import {
 import { getTranslations } from 'next-intl/server'
 import type { Product } from '@/components/home/editors'
 import type { Locale } from '@/i18n/routing'
-import { getPrimaryNavigationLinks } from '@/components/docs-shell/primary-navigation'
-import { GuidesSearch } from '@/components/guides/search'
 import { ClosingCTA } from '@/components/home/closing-cta'
 import { Editors } from '@/components/home/editors'
 import { FacadeExamples } from '@/components/home/facade-examples'
@@ -36,19 +32,12 @@ import { LogoCloud } from '@/components/home/logo-cloud'
 import { ProjectSketch } from '@/components/home/project-sketch'
 import { SdkSketch } from '@/components/home/sdk-sketch'
 import { Showcase } from '@/components/home/showcase'
-import { Logo } from '@/components/logo'
 import { CopyCodeButton } from '@/components/mdx/copy-code-button'
-import { SiteLanguageSwitcher } from '@/components/site/language-switcher'
-import { ThemeSwitcher } from '@/components/theme-switcher'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { SiteFrame } from '@/components/site/frame'
 import { Link } from '@/i18n/navigation'
-import { routing } from '@/i18n/routing'
 import { formatLocalDate } from '@/lib/dayjs'
-import { createGuideNavigation } from '@/lib/guides/navigation'
-import { guideNavigationSource } from '@/lib/guides/navigation-source'
 import { stripLocalePrefix } from '@/lib/locale-path'
 import { getActiveBlogPages } from '@/lib/source'
-import { messagesByLocale } from '@/messages'
 import pkg from '@/package.json'
 import iconCatalog from '@/public/assets/icons/catalog.json'
 
@@ -84,8 +73,6 @@ function OfficeActions({ href, start, showcaseHref }: { href: string; start: str
   )
 }
 
-const sectionClass =
-  'relative scroll-mt-14 before:home-junction before:-top-[5px] before:-left-[5px] after:home-junction after:-top-[5px] after:-right-[5px]'
 const sectionTitleClass = 'text-[1.18rem] leading-[1.45] font-[620] tracking-[-0.035em] max-[600px]:text-[1.1rem]'
 const resourceClass =
   'flex min-h-9 items-center gap-2 text-[0.815rem] font-medium underline-offset-4 hover:underline transition-colors duration-180 hover:text-(--accent-ink) focus-visible:text-(--accent-ink) max-[820px]:min-h-[2.7rem] max-[820px]:py-[0.45rem] max-[820px]:text-[0.8rem] max-[820px]:wrap-anywhere max-[370px]:gap-[0.3rem] max-[370px]:text-[0.75rem] [&_svg]:shrink-0 [&_svg]:stroke-[1.65] [&_svg]:text-(--drawing)'
@@ -158,27 +145,6 @@ export default async function Page({ params }: IProps) {
     )
   }
 
-  const locales = routing.locales.map((locale) => ({
-    displayName: messagesByLocale[locale].common['display-name'],
-    locale,
-  }))
-  const guideNavigation = createGuideNavigation(guideNavigationSource.pageTree[lang], '')
-  const navigationLabels = {
-    blog: t('navigation.blog'),
-    overview: t('navigation.overview'),
-    primary: t('navigation.primary-navigation'),
-    showcase: t('navigation.showcase'),
-    tools: t('navigation.tools'),
-  }
-  const navigation = getPrimaryNavigationLinks(guideNavigation.items, navigationLabels).map(({ text, url }) => ({
-    href: url,
-    label: (
-      <>
-        {text}
-        {url.startsWith('https://') && <ExternalLinkIcon aria-hidden="true" className="ml-1 inline size-3" />}
-      </>
-    ),
-  }))
   const sdks = [
     {
       id: 'server',
@@ -211,64 +177,8 @@ export default async function Page({ params }: IProps) {
   ]
 
   return (
-    <div className="bg-(--paper) text-[0.8125rem] text-(--ink) home-palette [--cell-pad:1.5rem] [--directory-gap:1.5rem] [--hub-offset:32px] [--hub-size:48px] max-[1080px]:[--cell-pad:1rem] max-[1024px]:[--directory-gap:1.25rem] max-[1024px]:[--hub-offset:24px] max-[1024px]:[--hub-size:38px] max-[600px]:[--cell-pad:0.85rem]">
-      <header className="sticky top-0 z-40 border-b border-(--edge) bg-(--paper) demo-moving:[view-transition-name:demo-header]">
-        <div className="mx-auto flex h-[54px] w-(--home-width) items-center gap-4 text-[0.78rem] max-[1080px]:gap-[0.6rem] max-[600px]:h-[3.1rem] max-[600px]:gap-[0.35rem] max-[600px]:text-[0.73rem] [&_a:hover]:text-(--accent-ink)">
-          <Link aria-label={t('navigation.univer-home')} href="/">
-            <Logo className="h-6 w-auto max-[600px]:w-20" />
-          </Link>
-          <nav
-            aria-label={navigationLabels.primary}
-            className="ml-[clamp(0rem,5vw-3.4rem,0.8rem)] flex items-center gap-[clamp(0.85rem,5vw-2.5rem,1.35rem)] font-medium whitespace-nowrap text-(--secondary-ink) max-[1080px]:hidden"
-          >
-            {navigation.map(({ href, label }) => (
-              <Link href={href} key={href}>
-                {label}
-              </Link>
-            ))}
-          </nav>
-          <div className="ml-auto flex min-w-0 items-center">
-            <GuidesSearch
-              lang={lang}
-              triggerClassName="mr-2 w-52 min-w-0 shrink cursor-pointer gap-[0.45rem] border border-(--edge) bg-(--wash) text-[0.76rem] font-normal text-(--secondary-ink) transition-colors hover:border-(--drawing) hover:bg-(--wash) hover:text-(--ink) has-[>svg]:px-0 min-[600px]:has-[>svg]:pr-[0.35rem] min-[600px]:has-[>svg]:pl-[0.6rem] min-[600px]:[&>span]:block min-[600px]:[&>kbd]:block [&>kbd]:border-(--edge) [&>kbd]:bg-(--paper) max-[600px]:mr-0 max-[600px]:w-8 max-[600px]:border-none max-[600px]:bg-transparent max-[600px]:[&_svg]:size-4"
-              triggerLabel={t('home.search')}
-            />
-            <a
-              className="grid size-8 cursor-pointer place-items-center rounded-[5px] text-(--secondary-ink) hover:text-(--accent-ink)"
-              href="https://github.com/dream-num/univer"
-              target="_blank"
-              rel="noreferrer"
-              aria-label="GitHub"
-            >
-              <SiGithub aria-hidden="true" size={16} />
-            </a>
-            <SiteLanguageSwitcher
-              currentLabel={t('navigation.current-locale')}
-              label={t('common.choose-language')}
-              lang={lang}
-              locales={locales}
-            />
-            <ThemeSwitcher label={t('common.choose-theme')} />
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className="hidden size-8 cursor-pointer place-items-center rounded-[5px] text-(--secondary-ink) hover:text-(--accent-ink) max-[1080px]:grid"
-              aria-label={t('navigation.open-site-navigation')}
-            >
-              <MenuIcon size={17} aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              {navigation.map(({ href, label }) => (
-                <DropdownMenuItem key={href} render={<Link href={href} />}>
-                  {label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </header>
-
-      <main>
+    <SiteFrame lang={lang}>
+      <main className="[--directory-gap:1.5rem] [--hub-offset:32px] [--hub-size:48px] max-[1024px]:[--directory-gap:1.25rem] max-[1024px]:[--hub-offset:24px] max-[1024px]:[--hub-size:38px]">
         <header className="home-grid relative isolate px-[20%] pt-[clamp(3.25rem,4.2vw,4.5rem)] pb-25 text-center max-[1024px]:px-[6%] max-[1024px]:pt-[3.4rem] max-[1024px]:pb-21 max-[600px]:px-[1.15rem] max-[600px]:pt-[2.65rem] demo-moving:[view-transition-name:match-element] [&:lang(ko)]:wrap-anywhere [&:lang(ko)]:break-keep">
           <HeroCircuit />
           <span
@@ -302,13 +212,13 @@ export default async function Page({ params }: IProps) {
           <OfficeActions href="/overview" start={t('office.start')} showcaseHref={showcaseHref} />
         </header>
         <div className="relative mx-auto mt-(--directory-gap) w-(--home-width) border-x border-t border-(--edge) before:absolute before:bottom-[calc(100%-3px)] before:left-1/2 before:h-[calc(var(--directory-gap)+var(--hub-offset)-var(--hub-size)/2+4px)] before:w-[7px] before:-translate-x-1/2 before:[background:radial-gradient(circle_at_50%_calc(100%-3.5px),var(--paper)_1.5px,var(--drawing)_2.5px,transparent_3.5px),linear-gradient(var(--edge),var(--edge))_top_center/1px_calc(100%-4px)_no-repeat]">
-          <section className={sectionClass} id="web" aria-labelledby="web-title">
+          <section className="home-section" id="web" aria-labelledby="web-title">
             <SectionHeading id="web-title" title="Web SDK" href="/overview/get-started" label={t('home.start')} />
             <Editors />
           </section>
           {sdks.map(({ id, title, summary, items }) => (
             <section
-              className={`${sectionClass} group/sdk border-b border-(--edge) pt-6 pr-[calc(var(--sketch-size)+var(--cell-pad)+0.75rem)] pb-[1.1rem] pl-(--cell-pad) [--sketch-size:min(33%,21rem)] max-[1080px]:[--sketch-size:30%] max-[1024px]:pt-[1.1rem] max-[1024px]:pr-(--cell-pad) max-[1024px]:pb-[0.8rem] max-[1024px]:[--sketch-size:min(36%,14rem)] demo-moving:[view-transition-name:match-element]`}
+              className="group/sdk home-section border-b border-(--edge) pt-6 pr-[calc(var(--sketch-size)+var(--cell-pad)+0.75rem)] pb-[1.1rem] pl-(--cell-pad) [--sketch-size:min(33%,21rem)] max-[1080px]:[--sketch-size:30%] max-[1024px]:pt-[1.1rem] max-[1024px]:pr-(--cell-pad) max-[1024px]:pb-[0.8rem] max-[1024px]:[--sketch-size:min(36%,14rem)] demo-moving:[view-transition-name:match-element]"
               key={id}
               id={id}
               aria-labelledby={`${id}-title`}
@@ -346,7 +256,7 @@ export default async function Page({ params }: IProps) {
             </section>
           ))}
           <section
-            className={`${sectionClass} flex items-center justify-between gap-6 border-b border-(--edge) px-(--cell-pad) py-5 max-[800px]:flex-col max-[800px]:items-start max-[800px]:gap-3 demo-moving:[view-transition-name:match-element]`}
+            className="home-section flex items-center justify-between gap-6 border-b border-(--edge) px-(--cell-pad) py-5 max-[800px]:flex-col max-[800px]:items-start max-[800px]:gap-3 demo-moving:[view-transition-name:match-element]"
             id="icons"
             aria-labelledby="icons-title"
           >
@@ -382,7 +292,7 @@ export default async function Page({ params }: IProps) {
             <IconSamples />
           </section>
           <section
-            className={`${sectionClass} flex items-center gap-9 border-b border-(--edge) bg-(--wash) px-(--cell-pad) py-4 max-[1080px]:gap-4 max-[820px]:block demo-moving:[view-transition-name:match-element]`}
+            className="home-section flex items-center gap-9 border-b border-(--edge) bg-(--wash) px-(--cell-pad) py-4 max-[1080px]:gap-4 max-[820px]:block demo-moving:[view-transition-name:match-element]"
             id="tools"
             aria-labelledby="tools-title"
           >
@@ -403,15 +313,11 @@ export default async function Page({ params }: IProps) {
               ))}
             </ul>
           </section>
-          <section
-            className={`${sectionClass} border-b border-(--edge)`}
-            id="showcase"
-            aria-labelledby="showcase-title"
-          >
+          <section className="home-section border-b border-(--edge)" id="showcase" aria-labelledby="showcase-title">
             <SectionHeading id="showcase-title" title="Showcase" href={showcaseHref} label={t('home.showcase.all')} />
             <Showcase lang={lang} href={showcaseHref} />
           </section>
-          <section className={`${sectionClass} border-b border-(--edge)`} id="facade" aria-labelledby="facade-title">
+          <section className="home-section border-b border-(--edge)" id="facade" aria-labelledby="facade-title">
             <SectionHeading
               id="facade-title"
               title="Facade API"
@@ -421,7 +327,7 @@ export default async function Page({ params }: IProps) {
             <FacadeExamples lang={lang} />
           </section>
           <section
-            className={`${sectionClass} flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-(--edge) px-(--cell-pad) py-5 demo-moving:[view-transition-name:match-element]`}
+            className="home-section flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-(--edge) px-(--cell-pad) py-5 demo-moving:[view-transition-name:match-element]"
             id="sdk-mcp"
             aria-labelledby="mcp-title"
           >
@@ -447,11 +353,7 @@ export default async function Page({ params }: IProps) {
               <CopyCodeButton code={mcpUrl} label={t('home.copyMcp')} />
             </div>
           </section>
-          <section
-            className={`${sectionClass} border-b border-(--edge)`}
-            id="examples"
-            aria-labelledby="examples-title"
-          >
+          <section className="home-section border-b border-(--edge)" id="examples" aria-labelledby="examples-title">
             <SectionHeading
               id="examples-title"
               title={t('home.projects')}
@@ -493,11 +395,7 @@ export default async function Page({ params }: IProps) {
             </ul>
           </section>
           {posts.length > 0 && (
-            <section
-              className={`${sectionClass} border-b border-(--edge)`}
-              id="articles"
-              aria-labelledby="articles-title"
-            >
+            <section className="home-section border-b border-(--edge)" id="articles" aria-labelledby="articles-title">
               <SectionHeading id="articles-title" title={t('blog.recent')} href="/blog" label={t('navigation.blog')} />
               <ol className="divide-y divide-(--edge) border-t border-(--edge) demo-moving:[view-transition-name:match-element]">
                 {posts.map(({ url, data }) => (
@@ -532,15 +430,6 @@ export default async function Page({ params }: IProps) {
           <OfficeActions href="/overview/get-started" start={t('home.cta.start')} showcaseHref={showcaseHref} />
         </ClosingCTA>
       </main>
-
-      <footer className="mx-auto flex min-h-[4.8rem] w-(--home-width) items-center gap-[1.2rem] border-t border-(--edge) text-xs text-(--secondary-ink) max-[600px]:gap-[0.7rem] max-[600px]:text-[0.68rem] demo-moving:[view-transition-name:match-element] [&>a]:flex [&>a]:items-center [&>a]:gap-1 [&>a:hover]:text-(--accent-ink) [&>span]:mr-auto">
-        <span>© {new Date().getFullYear()} DreamNum Co., Ltd.</span>
-        <Link href="/overview/mcp">MCP</Link>
-        <Link href="/blog/rss.xml">RSS</Link>
-        <a href="https://github.com/dream-num/univer">
-          GitHub <ArrowUpRightIcon size={13} aria-hidden="true" />
-        </a>
-      </footer>
-    </div>
+    </SiteFrame>
   )
 }

@@ -92,6 +92,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
 
   const [activeIndex, setActiveIndex] = useState(0)
   const [showBackToTop, setShowBackToTop] = useState(false)
+  const [mobileExpanded, setMobileExpanded] = useState(false)
   const [manualExpanded, setManualExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [collapsedActiveUrl, setCollapsedActiveUrl] = useState<string | null>(null)
 
@@ -348,7 +349,12 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
         isHoveringRef.current = false
       }}
     >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
+      <div
+        className={clsx(
+          'flex items-center justify-between gap-2',
+          compact ? 'relative max-md:min-h-11 md:mb-2.5' : 'mb-2.5',
+        )}
+      >
         <div className="flex min-w-0 items-center gap-1.5">
           {headings.length > 0 ? (
             <svg aria-hidden="true" className="size-3.5 shrink-0 -rotate-90" height="14" viewBox="0 0 16 16" width="14">
@@ -390,6 +396,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
             aria-hidden={!showBackToTop}
             className={clsx(
               'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-[color,opacity,background-color] duration-200 hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+              compact && 'max-md:hidden',
               showBackToTop ? 'opacity-100' : 'pointer-events-none opacity-0',
             )}
             onClick={handleBackToTop}
@@ -400,10 +407,31 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
             <span>{t('docs.toc.back-to-top')}</span>
           </button>
         ) : null}
+        {compact && sections.length > 0 && (
+          <button
+            aria-controls={baseId}
+            aria-expanded={mobileExpanded}
+            aria-label={t('docs.toc.title')}
+            className="absolute inset-0 flex cursor-pointer items-center justify-end text-muted-foreground md:hidden"
+            onClick={() => setMobileExpanded(!mobileExpanded)}
+            type="button"
+          >
+            <ChevronRightIcon
+              aria-hidden="true"
+              className={clsx('size-4 motion-safe:transition-transform', mobileExpanded && 'rotate-90')}
+            />
+          </button>
+        )}
       </div>
 
       {sections.length > 0 ? (
-        <ol className={clsx(compact ? 'space-y-1' : 'space-y-1.5')}>
+        <ol
+          id={baseId}
+          className={clsx(
+            compact ? 'space-y-1 max-md:pb-4' : 'space-y-1.5',
+            compact && !mobileExpanded && 'max-md:hidden',
+          )}
+        >
           {sections.map((section, sectionIndex) => {
             const hasChildren = section.children.length > 0
             const isActiveSection = sectionIndex === activeSectionIndex
