@@ -1,77 +1,149 @@
 ---
-title: "댓글과 검토 토론"
-description: "셀, 텍스트, 레코드, 요소에 질문을 연결하고 답글과 해결 상태로 검토 결론을 추적합니다."
+title: "댓글과 검토 스레드"
+description: "셀, 텍스트, 요소 또는 레코드에 토론을 고정하고 답글, 첨부 파일, 반응으로 협업하거나 PDF 페이지에 주석을 남깁니다."
 icon: MessageSquare
 ---
 
-댓글은 내용 옆에 토론을 유지. 작성자는 값, 단락, 또는 그래픽에 대한 질문을 제기 할 수 있으며, 같은 스레드에 대한 답변 및 다른 참가자는 상황에 맞는 추가, 그래서 토론은 외부 채팅 도구로 확산되지 않습니다.
+댓글 기능을 사용하면 피드백을 외부 채팅 도구에 흩어 두지 않고 검토 중인 콘텐츠 바로 옆에 토론을 연결해 유지할 수 있습니다. Sheets, Docs, Slides, Relational Table, Canvases는 Univer의 스레드 댓글 시스템을 함께 사용하며, PDF는 영구 저장되는 페이지 주석을 제공합니다.
+
+## 앵커와 스레드 저장소가 분리되는 방식 [#architecture]
+
+Univer는 콘텐츠를 편집해도 토론이 끊어지지 않도록 각 댓글 스레드를 두 부분으로 나누어 처리합니다.
+
+- **앵커는 문서 Unit 내부에 유지됩니다**: 각 스레드는 셀 범위, Docs 텍스트 범위 데코레이션, 요소 또는 레코드 ID, 페이지 좌표 등 콘텐츠 모델 내부의 대상에 바인딩됩니다. 로컬 편집이나 협업 OT를 통해 행, 열 또는 주변 텍스트가 변경되면 앵커도 콘텐츠와 함께 이동합니다. Docs에서 댓글이 달린 텍스트가 삭제되면, 스레드는 명시적으로 삭제되기 전까지 사이드바에서 분리된 상태(`"Original text unavailable"`)로 남아 있으며 실행 취소 시 자동으로 다시 연결됩니다.
+- **스레드 데이터는 분리되어 관리됩니다**: 루트 댓글, 답글, 첨부 파일, 이모지 반응, 해결 상태는 로컬 단독 사용 시 Unit 리소스 내부에 저장되며, 협업 배포 환경에서는 Server SDK의 **Comment Service**가 독립적으로 관리합니다. 이때 댓글 읽기와 쓰기는 전용 HTTP 라우트를 사용하고 실시간 업데이트는 문서의 협업 Room을 통해 브로드캐스트됩니다.
+
+<Mermaid chart={"flowchart LR\n    U[\"문서 Unit (Web SDK)\"] --> A[\"앵커<br/>셀 · 텍스트 범위 · ID · 좌표\"]\n    U --> T[\"스레드<br/>답글 · 첨부 파일 · 반응 · 상태\"]\n    A -->|\"로컬 편집 / OT\"| US[\"Unit 스냅샷<br/>콘텐츠 및 앵커\"]\n    T -->|\"단독 사용\"| US\n    T -->|\"협업 환경\"| CS[\"Server SDK Comment Service<br/>전용 HTTP 라우트 및 DB\"]\n    CS -.->|\"실시간 푸시\"| U"} />
 
 ## 질문에서 결론까지 [#review-workflow]
 
-1. **자주 묻는 질문**는 세포, 선택된 원본, 기록, 성분, 또는 페이지 위치에. 닻은 내용에 참고를 점에 유지합니다.
-2. **스레드에서 토론**: 루트 댓글과 답글로 구성되며 각각 작성자, 타임스탬프 및 콘텐츠를 포함합니다. 참여자는 텍스트 답글, 첨부 전용 댓글, 원래 댓글로 이동할 수 있는 인용 링크가 포함된 지정 답글, 이모지 반응을 게시할 수 있습니다.
-3. **해결 또는 재개**는 변화를 만들기 후에 실을 뀁니다. 따옴표가 요구될 때 실을 재개하십시오; 이전 토론은 intact 남아 있습니다.
+스레드 댓글을 지원하는 모든 제품에서 토론은 동일한 수명 주기를 따릅니다.
 
-주석 패널 필터는 모든, 해결되지 않거나 스레드를 해결하거나 현재 사용자와 관련된 토론에 의해. 스레드를 해결하지 않습니다; 결정은 검토를 위해 사용할 수 있습니다.
+- **루트 댓글과 답글**: 콘텐츠에 고정된 스레드를 시작한 뒤, 일반 텍스트나 서식 있는 텍스트가 포함된 타임스탬프 답글로 대화를 이어갑니다.
+- **지정 답글과 첨부 파일**: `replyToCommentId`를 통해 스레드 내 특정 댓글을 인용해 답글을 달고 원본 댓글로 이동하는 탐색 기능을 사용할 수 있으며, `attachments`에 리소스 ID 배열을 전달할 수 있습니다. `attachments`가 비어 있지 않다면 텍스트를 비워 두는 것(`''`)도 허용됩니다.
+- **이모지 반응**: `setCommentReactionAsync()` 및 `getCommentReactionsAsync()`로 현재 사용자 기준의 이모지 반응을 토글하고 조회할 수 있으며, `univerAPI.Event.CommentReactionsChanged`를 통해 실시간 업데이트를 수신할 수 있습니다. 구성된 데이터 소스가 반응을 지원하지 않는 경우 두 메서드 모두 `{ supported: false }`를 반환합니다.
+- **해결, 다시 열기 및 필터링**: 수정 사항이 확인되면 `resolveCommentAsync()`로 스레드를 해결 처리하고, 필요할 때 `resolved: false`를 전달해 이전 기록을 그대로 유지한 채 스레드를 다시 열 수 있습니다. 댓글 패널은 전체, 미해결, 해결됨 또는 현재 사용자와 관련된 토론으로 필터링할 수 있습니다.
+- **댓글 전용 권한(`UnitAction.Comment`)**: 댓글 권한은 문서 편집 권한(`UnitAction.Edit`)과 독립적입니다. 서버 측 인가가 뒷받침되면 `UnitAction.Edit` 없이 `UnitAction.Comment`만 부여받은 검토자도 읽기 전용 콘텐츠에서 Docs 텍스트 범위 댓글 데코레이션을 포함한 앵커 토론을 생성하고 관리할 수 있습니다. 자세한 내용은 [권한 및 인가](/overview/features/shared/permissions)를 참고하세요.
 
 ## 제품별 댓글과 주석 [#product-comments]
 
-스크린 샷은 영어로 단일 Northstar 시작 프로젝트를 사용합니다. 그들은 실제 편집기에서 Facade API를 통해 캡처하여 프론트 엔드 의견과 주석을 표시합니다. 이미지를 클릭하면 확대됩니다.
+스레드 댓글은 다섯 개 제품 전반에서 하나의 핵심 모델을 공유하며, 선택적 Pro 플러그인을 통해 부동 이미지, 차트, 도형까지 댓글 기능을 확장할 수 있습니다. PDF는 답글 스레드나 해결 상태가 없는 별도의 페이지 주석 모델을 사용합니다.
+
+<div className="[&_table]:min-w-180">
+
+| 제품 | 지원 앵커 | 진입 Facade 메서드 | 가이드 |
+| --- | --- | --- | --- |
+| Sheets | 셀 범위; 선택적으로 이미지, 차트 및 도형 | `range.addCommentAsync()`, 이미지·차트·도형의 경우 `createCommentAsync()` | [Sheets 댓글](/guides/sheets/features/comments) |
+| Docs | 텍스트 범위(삭제 시 분리 상태로 전환); 선택적으로 이미지 및 차트 | `textRange.createCommentAsync()`, 이미지·차트의 경우 `createCommentAsync()` | [Docs 댓글](/guides/docs/features/comments) |
+| Slides | 페이지 요소 또는 정규화된 페이지 좌표 및 도형 | `slide.createElementCommentAsync()`, `slide.createPositionCommentAsync()`, `element.createCommentAsync()`, `shape.createCommentAsync()` | [Slides 댓글](/guides/slides/features/comments) |
+| Relational Table | 비즈니스 레코드 ID(Grid, Kanban, Gallery, Calendar, Gantt 보기 간 공유) | `record.createCommentAsync()` | [Relational Table 댓글](/guides/bases/features/thread-comment) |
+| Canvases | 캔버스 요소 또는 보드 좌표 및 도형 | `board.createElementCommentAsync()`, `board.createPositionCommentAsync()`, `shape.createCommentAsync()` | [Canvases 댓글](/guides/boards/features/comments) |
+| PDF | 영구 페이지 주석: 강조, 밑줄, 취소선, 물결선 및 잉크 | `page.insertAnnotation()` | [PDF 주석](/guides/pdfs/features/core/annotations-and-native-text) |
+
+</div>
+
+이미지, 차트 또는 도형 Facade 핸들에 직접 댓글을 달려면 호스트 기능과 함께 해당하는 Pro 연동 플러그인([`@univerjs-pro/sheets-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-drawing-thread-comment), [`@univerjs-pro/sheets-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-chart-thread-comment), [`@univerjs-pro/docs-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-drawing-thread-comment), [`@univerjs-pro/docs-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-chart-thread-comment) 또는 [`@univerjs-pro/shape-thread-comment`](/reference/packages/plugins/univerjs-pro/shape-thread-comment))을 등록하세요.
+
+아래 스크린샷은 영문 Northstar 출시 프로젝트를 공통으로 사용하며 실제 편집기에서 Facade API를 통해 캡처했습니다. 이미지를 클릭하면 전체 크기로 볼 수 있습니다.
 
 ### Sheets [#sheets]
 
-단일 셀에 고정 된 토론은 검토자가 예측, 비용 세부 사항 또는 예산 번호 옆에 직접 승인을 확인 할 수 있습니다. 예를 들어 여러 스레드, 연속 replies의 실행 및 해결 된 섹션을 보여줍니다. 세포 의견은 `range.addCommentAsync()`를 통해 추가됩니다. 이미지, 차트 및 모양에 대한 의견은 해당 도면 구성 통합이 필요합니다.
+예산 수치, 예측 가정 또는 승인 셀에 직접 토론을 연결하고, 필요에 따라 포함된 차트, 이미지 및 도형까지 댓글을 확장할 수 있습니다.
 
-![Sheets 댓글: 출시 예산, 셀 위치, 검토자 답글, 해결된 토론](/assets/features/comments/sheets.png)
+![Sheets 댓글: 출시 예산, 앵커 셀, 검토자 답글 및 해결된 토론](/assets/features/comments/sheets.png)
 
-[제품 통합 및 API](/guides/sheets/features/comments)
+[Sheets 통합 및 API](/guides/sheets/features/comments)
 
 ### Docs [#docs]
 
-계약 조항, 제안 문구 또는 출시일을 검토할 때 텍스트 범위를 선택하고 댓글을 추가하세요. 댓글 카드는 인용된 텍스트를 유지하며, 댓글 데코레이션은 주변 텍스트가 변경되는 동안에도 앵커를 유지합니다. 댓글 전용 권한(`UnitAction.Comment`)을 사용하면 검토자가 문서 편집 권한 없이도 텍스트 범위에 고정된 댓글을 추가하고 관리할 수 있습니다. 댓글이 달린 텍스트가 삭제되더라도 토론은 명시적으로 삭제될 때까지 댓글 사이드바에 분리된 스레드("Original text unavailable")로 남아 계속 접근할 수 있으며, 실행 취소 시 자동으로 다시 연결됩니다. 이 예시는 출시일, 지표 정의 및 기존 워크플로 교체를 다룹니다. `document.getTextRange(...).createCommentAsync()`를 호출하세요.
+특정 계약 조항, 사양 또는 본문 선택 영역에 피드백을 고정할 수 있으며, 각 카드에 인용된 문구가 유지되고 댓글 전용 모드에서도 깔끔하게 검토할 수 있습니다.
 
-![Docs 댓글: 출시 개요, 텍스트 인용, 세 개의 검토 스레드](/assets/features/comments/docs.png)
+![Docs 댓글: 출시 개요, 인용된 텍스트 및 세 개의 검토 토론](/assets/features/comments/docs.png)
 
-[제품 통합 및 API](/guides/docs/features/comments)
+[Docs 통합 및 API](/guides/docs/features/comments)
 
 ### Slides [#slides]
 
-코멘트는 슬라이드에 단일 요소 또는 무료 위치를 대상으로 할 수 있습니다. 요소 의견은 텍스트 박스, 이미지, 차트 및 기타 개체에 대한 안정적인 ID를 참조합니다. 위치 코멘트는 정상화 된 페이지 좌표를 사용합니다. 예를 들어 발사 대상 및 레이아웃에 대해 논의합니다. `slide.createElementCommentAsync()` 및 `slide.createPositionCommentAsync()`를 호출하십시오.
+안정적인 요소 ID를 사용해 특정 차트, 텍스트 상자 또는 도형에 대해 논의하거나, 정규화된 페이지 좌표를 사용해 슬라이드 어디에나 피드백을 남길 수 있습니다.
 
-![Slides 댓글: 출시 검토, 요소 위치, 여러 검토자의 답글](/assets/features/comments/slides.png)
+![Slides 댓글: 출시 검토, 요소 앵커 및 여러 검토자의 답글](/assets/features/comments/slides.png)
 
-[제품 통합 및 API](/guides/slides/features/comments)
+[Slides 통합 및 API](/guides/slides/features/comments)
 
 ### Relational Table [#bases]
 
-댓글 참조 기록 ID, 그래서 토론은 눈에 보이는 행 번호보다 사업 기록에 묶여있다. 그들은 handoffs, 고객 후속 및 수용 리뷰에 사용됩니다. 발사 추적기는 소유자 토론, 종료 승인 및 기록 옆에 댓글 표시를 보여줍니다. `record.createCommentAsync()` 전화.
+토론이 화면에 표시되는 행 위치가 아니라 비즈니스 레코드 ID에 연결되므로, Grid, Kanban, Gallery, Calendar, Gantt 보기 간을 전환해도 스레드가 동기화된 상태로 유지됩니다.
 
-![Relational Table 댓글: 출시 레코드, 댓글 표시, 업무 인계 토론](/assets/features/comments/bases.png)
+![Relational Table 댓글: 출시 레코드, 댓글 표시 및 업무 인계 토론](/assets/features/comments/bases.png)
 
-[제품 통합 및 API](/guides/bases/features/thread-comment)
+[Relational Table 통합 및 API](/guides/bases/features/thread-comment)
 
 ### Canvases [#boards]
 
-코멘트는 모양과 같은 요소에 붙어있을 수 있습니다, 또는 특정 보드 위치에 메모로 왼쪽. 요소 의견은 개체를 참조; 위치 코멘트는 보드 좌표를 유지. 예를 들어 고객 연구, 엔지니어링 핸드 오프, 및 상황에 대한 실행 위험에 대해 논의합니다. `board.createElementCommentAsync()` 및 `board.createPositionCommentAsync()`를 호출합니다.
+개체 ID를 기준으로 도형이나 다이어그램 노드에 댓글을 고정하거나, 기획 및 디자인 검토 중 명시적인 캔버스 좌표에 메모를 남길 수 있습니다.
 
-![Canvases 댓글: 컬러 출시 흐름, 요소 및 위치 댓글, 답글](/assets/features/comments/boards.png)
+![Canvases 댓글: 컬러 출시 워크플로, 요소 및 위치 앵커, 답글](/assets/features/comments/boards.png)
 
-[제품 통합 및 API](/guides/boards/features/comments)
+[Canvases 통합 및 API](/guides/boards/features/comments)
 
 ### PDF: 페이지 주석 [#pdfs]
 
-PDF는 현재 페이지 주석을 제공합니다: 강조, 밑줄, 파업, 스쿼시 라인, 그리고 잉크. 이들은 persistable PDF 주석 개체이며, 위의 스레드에서 분리되는 것은 replies 및 해상도를 지원합니다. 예를 들어 출시 날짜를 강조하고, 표 수용 기준을 표시하고, 오래된 승인 단계를 교차합니다. `page.insertAnnotation()`를 호출하십시오.
+문서 검토 워크플로에 맞춘 영구 강조 표시, 밑줄, 취소선, 물결선 및 잉크 스트로크로 PDF 페이지에 주석을 남길 수 있습니다.
 
-![PDF 주석: 출시 검토 문서의 강조, 밑줄, 취소선, 잉크](/assets/features/comments/pdfs.png)
+![PDF 주석: 출시 검토 문서의 강조 표시, 밑줄, 취소선 및 잉크](/assets/features/comments/pdfs.png)
 
-[제품 통합 및 API](/guides/pdfs/features/core/annotations-and-native-text)
+[PDF 주석 및 API](/guides/pdfs/features/core/annotations-and-native-text)
 
-## 통합 방법 [#integration]
+## 통합 [#integration]
 
-**프런트엔드**: 해당 제품의 댓글 및 UI 플러그인을 등록하고 공유 및 제품별 댓글 `/facade` 진입점을 가져옵니다. 제품별 메서드는 앵커를 설정하며, `replyCommentAsync()`, `updateCommentAsync()`, `resolveCommentAsync()` 같은 공유 API가 `replyToCommentId`를 통한 지정 답글과 `attachments`를 포함해 이후 토론 작업을 처리합니다. 스레드를 다시 열려면 `resolved: false`를 전달하세요. `getCommentReactionsAsync()` 및 `setCommentReactionAsync()`로 이모지 반응을 조회하고 업데이트하며, `Event.CommentReactionsChanged`를 통해 실시간 반응 업데이트를 수신할 수 있습니다. 호스트 애플리케이션은 `@univerjs/thread-comment-ui`의 UI 사용자 정의 슬롯을 통해 데스크톱 댓글 인터페이스를 사용자 지정할 수도 있습니다. PDF는 별도의 주석 API를 사용합니다.
+### 프런트엔드 플러그인 및 Facade API
 
-**공유 토론**: 코멘트 서비스 추가, 코멘트 Endpoint 및 핵심 협력과 함께 독립적 인 데이터베이스 어댑터, 다음 원격 frontend 데이터 소스를 구성합니다. 주요 문서는 앵커를 유지, 컨텐츠로 변경; 댓글 서비스 상점 텍스트, 답글 및 해상도 상태, 그리고 문서 룸에 댓글 업데이트 게시. [댓글 패키지](/server/collaboration/packages#thread-comment) 및 [댓글 예](/server/collaboration/examples#comments)를 참조하십시오.
+공유 플러그인인 `@univerjs/thread-comment` 및 `@univerjs/thread-comment-ui`와 함께 제품별 댓글 플러그인(모바일 환경이 대상인 경우 Unit을 열기 전에 모바일 UI 변형 등록)을 등록하고, 두 `/facade` 진입점을 모두 가져옵니다. 제품별 헬퍼 메서드는 앵커를 생성하고, `univerAPI`는 제품 공통 조회, 답글, 수정, 해결, 삭제, 첨부 파일 및 반응 처리를 담당합니다.
 
-댓글 권한은 콘텐츠를 편집 할 수있는 권한에서 별도로 구성 할 수 있습니다. 응용 ID 및 서버 측 승인의 경우 [권한 및 권한](/overview/features/shared/permissions)를 참조하십시오.
+`univerAPI.getComments()`는 로컬에 로드된 스레드만 읽는 반면, `univerAPI.listCommentsAsync()`는 구성된 데이터 소스에 이미 알려진 스레드를 동기화합니다(서버에 있는 모든 스레드를 새로 탐색하지는 않습니다).
+
+```ts
+import '@univerjs/thread-comment/facade'
+
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  // 첨부 파일과 함께 기존 댓글을 참조하는 지정 답글 작성
+  await univerAPI.replyCommentAsync({
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: 'Verified against the updated launch budget.',
+    attachments: ['budget-checklist'],
+  })
+
+  // 루트 댓글의 이모지 반응 토글
+  await univerAPI.setCommentReactionAsync({
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+    emoji: '👍',
+    active: true,
+  })
+}
+
+// 후속 조치가 필요할 때 해결된 스레드를 다시 열기
+// await univerAPI.resolveCommentAsync({ unitId, subUnitId, commentId, resolved: false })
+```
+
+### 데스크톱 UI 사용자 지정
+
+`UniverThreadCommentUIPlugin`을 사용하는 데스크톱 호스트 애플리케이션은 [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots)가 내보내는 7개의 호스트 UI 확장 슬롯에 `univerAPI.registerComponent()`로 React 컴포넌트를 등록하여 댓글 카드, 첨부 파일 푸터, 링크 렌더링, 항목 메뉴, 스레드 헤더 및 편집기 도구 모음을 교체하거나 확장할 수 있습니다.
+
+### Server SDK를 사용한 공유 토론
+
+여러 사용자 간에 토론을 영구 저장하고 실시간으로 전파하려면 핵심 협업 서버 및 브라우저 데이터 소스와 Server SDK의 댓글 확장을 함께 구성하세요.
+
+- **서버 설정**: `collabEndpoint`와 함께 `UniverCommentService`, `UniverCommentEndpoint` 및 영속성 댓글 데이터베이스 어댑터(`SQLiteCommentDatabaseAdapter` 또는 `PostgresCommentDatabaseAdapter`)를 등록합니다. 자세한 내용은 [스레드 댓글 서버 아키텍처](/server/collaboration/extensions/comments)를 참고하세요.
+- **브라우저 데이터 소스**: `@univerjs-pro/thread-comment-datasource`에서 `UniverThreadCommentDataSourcePlugin`을 등록하고, 문서를 로드하기 전에 `UserManagerService.setCurrentUser()`를 호출한 뒤 댓글 및 사용자 목록 엔드포인트를 노출합니다.
+- **권한 부여**: `commentService` 미들웨어에서 읽기, 쓰기, 반응, 해결 및 삭제를 문서 편집 권한과 독립적으로 보호하고, 읽기 전용 검토자가 댓글을 고정할 수 있도록 허용하는 경우 핵심 협업 미들웨어에서 `isCommentOnlyChangeset()`을 사용하세요.
+
+자세한 내용은 [댓글 확장 패키지](/server/collaboration/packages#thread-comment), [Server SDK 스레드 댓글 가이드](/server/collaboration/extensions/comments) 및 실행 가능한 [댓글 예제](/server/collaboration/examples#comments)를 참고하세요.
 
 [모든 기능으로 돌아가기](/overview/features)
