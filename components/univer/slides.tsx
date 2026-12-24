@@ -1,6 +1,7 @@
 'use client'
 
 import ChartUIEnUS from '@univerjs-pro/chart-ui/locale/en-US'
+import EngineChartEnUS from '@univerjs-pro/engine-chart/locale/en-US'
 import { replaceSmartArtTextContent, ShapeFillEnum } from '@univerjs-pro/engine-shape'
 import ShapeEditorUIEnUS from '@univerjs-pro/shape-editor-ui/locale/en-US'
 import { UniverSlidesPlugin } from '@univerjs-pro/slides'
@@ -12,6 +13,7 @@ import { UniverSlidesTableMobileUIPlugin, UniverSlidesTableUIPlugin } from '@uni
 import SlidesTableUIEnUS from '@univerjs-pro/slides-table-ui/locale/en-US'
 import { UniverSlidesMobileUIPlugin, UniverSlidesUIPlugin } from '@univerjs-pro/slides-ui'
 import SlidesUIEnUS from '@univerjs-pro/slides-ui/locale/en-US'
+import SlidesEnUS from '@univerjs-pro/slides/locale/en-US'
 import { BooleanNumber, mergeLocales, UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { useCallback } from 'react'
@@ -29,7 +31,15 @@ import '@univerjs-pro/slides/facade'
 import '@univerjs-pro/slides-chart/facade'
 import '@univerjs-pro/slides-table/facade'
 
-const locales = mergeLocales(ShapeEditorUIEnUS, SlidesUIEnUS, ChartUIEnUS, SlidesChartUIEnUS, SlidesTableUIEnUS)
+const locales = mergeLocales(
+  ShapeEditorUIEnUS,
+  SlidesEnUS,
+  SlidesUIEnUS,
+  EngineChartEnUS,
+  ChartUIEnUS,
+  SlidesChartUIEnUS,
+  SlidesTableUIEnUS,
+)
 
 export default function SlidesDemo() {
   const seedSlides = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {

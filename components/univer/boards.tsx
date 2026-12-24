@@ -14,6 +14,8 @@ import { UniverBoardsLatexUIPlugin } from '@univerjs-pro/boards-latex-ui'
 import { BoardViewportService, UniverBoardsMobileUIPlugin, UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
 import BoardsUIEnUS from '@univerjs-pro/boards-ui/locale/en-US'
 import { ShapeFillEnum, ShapeLineTypeEnum, ShapeTextWrapType, ShapeTypeEnum } from '@univerjs-pro/engine-shape'
+import InkUIEnUS from '@univerjs-pro/ink-ui/locale/en-US'
+import ShapeEditorUIEnUS from '@univerjs-pro/shape-editor-ui/locale/en-US'
 import { BooleanNumber, HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { IRenderManagerService } from '@univerjs/engine-render'
@@ -24,7 +26,7 @@ import { palette as c, workshop } from './workshop'
 import '@univerjs-pro/boards-ui/lib/index.css'
 import '@univerjs-pro/boards/facade'
 
-const locales = mergeLocales(BoardsUIEnUS)
+const locales = mergeLocales(ShapeEditorUIEnUS, InkUIEnUS, BoardsUIEnUS)
 
 export default function BoardsDemo() {
   const seedBoard = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
