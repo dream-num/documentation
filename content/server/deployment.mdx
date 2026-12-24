@@ -1,46 +1,56 @@
 ---
 icon: Boxes
 title: Deployment guide
-description: Choose a deployment shape for a Server SDK application by scale, from one machine to a separate import and export node and multiple collaboration nodes.
+description: "Choose a deployment shape for a Server SDK application by scale: single machine, dedicated import and export node, or multiple nodes."
 ---
 
-A Server SDK application can adopt different deployment shapes based on its capability mix and concurrency scale. Deployment only determines how many nodes run that same module assembly.
+A Server SDK application can adopt different deployment shapes based on its capability mix and concurrency scale, evolving from a single process to dedicated import/export nodes and multi-node scaling.
 
-| Shape                                                 | Collaboration | Import and export | Recommended scale                                     |
-| ----------------------------------------------------- | ------------- | ----------------- | ----------------------------------------------------- |
-| [Single machine](#single-machine)                     | One node      | Same node         | Local applications, development, a few internal users |
-| [Split import and export](#split-import-and-export)   | One node      | Separate node     | Multi-user online service within one node's capacity  |
-| [Multiple nodes](#multiple-collaboration-nodes)       | Several nodes | Separate node     | Beyond one node's capacity, or node failover          |
+| Shape                                                       | Collaboration | Import and export                       | Recommended scale                                                |
+| ----------------------------------------------------------- | ------------- | --------------------------------------- | ---------------------------------------------------------------- |
+| [Single machine](#single-machine)                           | One node      | Same node                               | Local applications, development, a few internal users            |
+| [Dedicated import and export node](#separate-exchange)      | One node      | Separate node                           | Multi-user online service within one collaboration node capacity |
+| [Multiple nodes](#multi-node)                               | Several nodes | Intake nodes + independent Worker scale | Beyond single-node capacity, or node failover                    |
 
-For single-node sizing, compare your document size, number of simultaneous editors, and submission frequency with the measurements in [Collaboration performance test report](/server/collaboration/performance).
+For single-node sizing, see [Collaboration performance test report](/server/collaboration/performance) for editing load and [Import and export performance report](/server/import-export/performance) for conversion latency and memory baselines.
 
 ## Single machine
 
 All components run in a single Node.js process, and the browser connects to that process directly.
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"Browser\"]) --> App[\"Collaboration + Exchange\"]\n    App --> DB[(\"Database\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"Browser\"]) --> App[\"Collaboration + Exchange\"]\n    App --> DB[(\"Database\")]\n    App --> Storage[(\"File storage\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
 - The Database Adapter implements the `IDatabaseAdapter` contract. See [Database Adapters](/server/collaboration/database-adapters).
-- Import and export are provided by Exchange Service and File Service. See [Office import and export](/server/collaboration/extensions/exchange).
+- Import and export are provided by Exchange Service and File Service. See [Office import and export](/server/collaboration/extensions/exchange) and [File storage](/server/collaboration/extensions/file-storage).
 - Conversion is CPU-bound, so a large file slows collaboration.
 
 Move import and export to a separate node when conversions begin to affect collaboration latency, or when the service must remain responsive for many users.
 
-## Split import and export
+## Dedicated import and export node [#separate-exchange]
 
-Import and export run on a dedicated node while collaboration remains on a single node. The gateway routes the two kinds of requests separately, and both sides use the same database.
+Import/export and file services run on a dedicated node while collaboration remains on a single node. The gateway routes the two kinds of requests separately, and both sides use the same database.
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"Browser\"]) --> Gateway[\"Gateway\"]\n    Gateway -->|\"Collaboration requests\"| Node[\"Collaboration node\"]\n    Gateway -->|\"Import and export requests\"| Exchange[\"Import and export node\"]\n    Node --> DB[(\"Database\")]\n    Exchange --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"Browser\"]) --> Gateway[\"Gateway\"]\n    Gateway -->|\"Collaboration requests\"| Node[\"Collaboration node\"]\n    Gateway -->|\"Import/export & file requests\"| Exchange[\"Import and export node\"]\n    Node --> DB[(\"Database\")]\n    Exchange --> DB\n    Exchange --> Storage[(\"File storage\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
-The import and export node assembles the Database Adapter, a `UniverCollabService`, File Service, and Exchange Service, and then works directly with the database. The injection points are the same as on a single machine. Both nodes point File Service at the same file storage, and both install the same authorization Middleware on `UniverCollabService`.
+The import and export node assembles the Database Adapter, `UniverCollabService`, File Service, and Exchange Service, works directly with the database and file storage, and installs the same authorization Middleware on `UniverCollabService` as the collaboration node.
 
-A single node's concurrency capacity is bounded by CPU and memory. Move to multiple nodes when that capacity is exceeded, or when failover is required.
+A single node's concurrency capacity is bounded by CPU and memory. Move to [multiple nodes](#multi-node) when that capacity is exceeded, or when failover is required.
 
-## Multiple collaboration nodes
+## Multiple nodes [#multi-node]
 
-Several collaboration nodes run the same code against the same database. A pub/sub adapter relays Rooms, Presence, and broadcasts between the nodes, and a ticket store shares Session Tickets. `@univerjs-pro/collaboration-cluster-redis` provides the Redis implementation. Every node uses the same License, which covers the number of running nodes; see [collaboration nodes](/server/collaboration/license#nodes). For a reference implementation, see [Multi-node](/server/collaboration/examples#multi-node).
+Multi-node production deployments split into three independent process tiers by workload profile and fault domain: **collaboration nodes**, **import/export nodes**, and **independent Exchange Workers**, so real-time editing, file transfers, and native conversions scale independently.
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"Browser\"]) --> Gateway[\"Gateway\"]\n    subgraph Nodes[\"Collaboration nodes\"]\n        direction TB\n        A[\"Node A\"]\n        B[\"Node B\"]\n    end\n    Gateway -->|\"Collaboration requests\"| A\n    Gateway --> B\n    subgraph Exchange[\"Import and export nodes\"]\n        direction TB\n        X1[\"Node A\"]\n        X2[\"Node B\"]\n    end\n    Gateway -->|\"Import and export requests\"| X1\n    Gateway --> X2\n    A --- PubSub[(\"Pub/sub + ticket store\")]\n    B --- PubSub\n    A --> DB[(\"Database\")]\n    B --> DB\n    X1 --> DB\n    X2 --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Callout title="Runnable example">
+
+Run `pnpm example:multi-node` in [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) to launch a multi-node example with PostgreSQL + S3 (RustFS), Redis, RabbitMQ, Nginx, and all three process tiers via Docker Compose. See [Collaboration examples · Multi-node](/server/collaboration/examples#multi-node).
+
+</Callout>
+
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"Browser\"]) --> Gateway[\"Gateway\"]\n    subgraph Collab[\"Collaboration nodes × N\"]\n        A[\"Collab node A\"]\n        B[\"Collab node B\"]\n    end\n    subgraph Exchange[\"Import/export nodes × N\"]\n        EA[\"Intake node A\"]\n        EB[\"Intake node B\"]\n    end\n    subgraph Workers[\"Exchange Workers × N\"]\n        W1[\"Worker 1\"]\n        W2[\"Worker 2\"]\n    end\n    subgraph Storage[\"Shared storage\"]\n        DB[(\"Database\")]\n        Obj[(\"Object storage\")]\n    end\n    Gateway -->|\"Collaboration requests\"| Collab\n    Gateway -->|\"Import/export & file requests\"| Exchange\n    Collab --- PubSub[(\"Pub/sub + ticket store\")]\n    Collab --> Storage\n    Exchange -->|\"Enqueue\"| MQ[(\"Job queue\")]\n    MQ -->|\"Consume\"| Workers\n    Exchange --> Storage\n    Workers --> Storage\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+
+### Collaboration nodes [#multi-node-collab]
+
+Several collaboration nodes run the same code to serve real-time collaboration and page requests. Use `@univerjs-pro/collaboration-database-postgres-s3` to store metadata in PostgreSQL and offload large Sheet blocks to object storage. A pub/sub adapter relays Rooms, Presence, and broadcasts between nodes, and a ticket store shares Session Tickets; `@univerjs-pro/collaboration-cluster-redis` provides the Redis implementation. Every node uses the same License, which covers the number of running nodes; see [collaboration nodes](/server/collaboration/license#nodes).
 
 Each collaboration node passes the Redis pub/sub adapter and ticket store to the Endpoint. The rest of the assembly is unchanged:
 
@@ -58,6 +68,16 @@ const ticketStore = new RedisSessionTicketStore({ client });
 const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
 ```
 
+### Import and export nodes [#multi-node-exchange]
+
+Separate HTTP intake and format conversion into two independent process tiers, scaled by request concurrency and queue depth respectively:
+
+- **Import/export nodes (intake tier)**: mount `UniverFileEndpoint` and decoupled `UniverExchangeService` to handle file uploads/downloads, authorization, persisting tasks to a shared task store (`IExchangeTaskStore`), and publishing plain JSON jobs to a message queue. The gateway round-robins requests and can apply dedicated upload size limits and timeouts.
+- **Exchange Workers (execution tier)**: run `ExchangeJobRunner` to consume the queue and execute native conversions. Set consumer concurrency to `1` per process and scale out replicas by queue depth for process-level OOM isolation.
+- **Message queue selection**: use a dedicated message queue to decouple intake from conversion; choose managed queues such as AWS SQS on public clouds, or RabbitMQ / BullMQ on a dedicated persistent Redis instance when self-hosting.
+
+In environments running only a database and file storage, replicated import/export nodes can also run conversions in-process while sharing a `taskStore` so any node can serve task polling. See [Office import and export · Horizontal scaling](/server/collaboration/extensions/exchange#scaling) for the comparison, architecture diagram, and assembly code.
+
 ## Going further
 
-One very large document slows down requests for small documents on the same node. Split the node pools by document size and let the gateway route large documents to a dedicated pool. The routing key is still the unit ID, and every pool shares the database and pub/sub.
+One very large document slows down requests for small documents on the same node. For collaboration, split node pools by document size and let the gateway route large documents to a dedicated pool by unit ID (all pools share the database and pub/sub). For decoupled import/export, route jobs to dedicated Worker queues by application rules or file metadata.

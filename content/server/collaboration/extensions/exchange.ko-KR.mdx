@@ -1,27 +1,28 @@
 ---
 icon: ArrowRightLeft
 title: Office 가져오기 및 내보내기
-description: 협업 환경에서 Office / PDF 가져오기·내보내기의 비동기 아키텍처와 Middleware 경계를 이해하고 프런트엔드·백엔드를 연동합니다.
+description: 협업 환경에서 Office / PDF 가져오기·내보내기의 비동기 아키텍처, Middleware 경계, 수평 확장 방식을 이해하고 프런트엔드·백엔드를 연동합니다.
 ---
 
 Office 가져오기 및 내보내기 모듈은 [핵심 협업](/server/collaboration/quick-start)과 [파일 스토리지](/server/collaboration/extensions/file-storage)가 연동된 애플리케이션에 서버 측 형식 변환 기능을 제공합니다. 사용자가 Excel, Word, PowerPoint 또는 PDF 파일을 업로드하면 곧바로 협업 Unit을 생성할 수 있고, 다중 사용자 편집 후에는 서버에 저장된 버전을 기준으로 다시 해당 형식으로 내보낼 수 있습니다. Exchange 서버 패키지는 `@univerjs-pro/exchange-node`를 기반으로 구축되었으며 File 서버 패키지와 함께 **Apache-2.0** 라이선스로 오픈 소스 공개되어 있습니다(소스는 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 참고). 지원 제품 및 형식 매트릭스는 [가져오기 및 내보내기 개요](/server/import-export#supported-formats)를 참고하세요.
 
 <Callout title="빠른 경로">
 
-- **실행 가능한 예제**: [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)에서 `pnpm example:exchange`를 실행해 Office 파일의 비동기 가져오기 및 내보내기를 로컬에서 체험할 수 있습니다.
+- **단일 노드 예제**: [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange)에서 `pnpm example:exchange`를 실행해 Office 파일의 비동기 가져오기 및 내보내기를 로컬에서 체험할 수 있습니다.
+- **다중 노드 예제**: [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node)에서 `pnpm example:multi-node`를 실행해 PostgreSQL + S3 + Redis + RabbitMQ 및 독립 Exchange Worker로 구성된 3계층 다중 노드 예제를 체험할 수 있습니다.
 - **연동 단계**: 원리를 이미 이해했다면 [연동 단계](#integration)로 바로 이동해 서버 조립, 권한 설정 및 브라우저 연동을 확인할 수 있습니다.
 
 </Callout>
 
 ## 아키텍처와 경계 [#architecture]
 
-Exchange는 핵심 협업, 파일 스토리지와 동일한 서버 프로세스에서 실행됩니다. Node Transport를 공유하고 File Service를 통해 원본 파일과 내보내기 결과물을 읽고 쓰며, Collaboration Service로 협업 Unit을 생성·조회하고, 내부적으로 `@univerjs-pro/exchange-node`를 호출해 형식 변환을 수행합니다.
+기본적으로 Exchange는 핵심 협업, 파일 스토리지와 동일한 서버 프로세스에서 실행됩니다. Node Transport를 공유하고 File Service를 통해 원본 파일과 내보내기 결과물을 읽고 쓰며, Collaboration Service로 협업 Unit을 생성·조회하고, 내부적으로 `@univerjs-pro/exchange-node`를 호출해 형식 변환을 수행합니다.
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"브라우저<br/>업로드 · 작업 · 다운로드\"]\n\n    subgraph Server[\"애플리케이션 서버 (동일 프로세스)\"]\n        direction LR\n        Transport[\"Node Transport<br/>인증 · 라우팅\"]\n\n        subgraph Endpoints[\"Endpoint 계층\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 계층\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>exchange-node 호출\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"협업 편집\"| CE\n        Transport -->|\"작업 생성 · 폴링\"| EE\n        Transport -->|\"파일 업로드 · 다운로드\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Unit 생성 / 읽기\"| CS\n        ES -.->|\"원본 · 결과물 읽기·쓰기\"| FS\n    end\n\n    subgraph Storage[\"영속성 계층\"]\n        CDB[(\"Core Adapter<br/>권위 문서 및 변경 집합\")]\n        FDB[(\"Metadata + Blob<br/>파일 메타데이터 및 본문\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
-1. **비동기 작업 모델과 인메모리 상태**: 가져오기 또는 내보내기 작업을 생성할 때 서버는 요청 단계에서 매개변수 검증, 출처 확인 및 Middleware를 완료한 뒤 즉시 `taskID`를 반환하고, 실제 형식 변환은 백그라운드에서 수행합니다(검증에 실패하면 작업이 생성되지 않습니다). 클라이언트는 폴링을 통해 진행 상태와 결과를 확인합니다. 기본 `UniverExchangeService`는 작업 상태를 단일 프로세스 메모리에 보관하므로(종료 상태 작업은 1시간 유지), 다중 복제본 독립 배포 시에는 동일 작업에 대한 라우팅 고정(sticky routing)을 유지하거나 오픈 소스 코드를 기반으로 공유 작업 저장소로 교체해야 합니다.
-2. **File 및 핵심 Service 의존, 내보내기는 저장된 버전 기준**: 가져오기 시 File Service에서 업로드된 원본 파일을 읽어 변환한 뒤 핵심 Service로 새 Unit을 생성합니다(문서 내장 이미지와 첨부 파일은 자동으로 분리되어 File Service에 저장됩니다). 내보내기 시에는 핵심 Service에서 저장된 버전을 읽어 변환한 결과를 File Service에 기록하고 클라이언트가 서명 링크로 다운로드할 수 있게 합니다. Sheets의 경우 XLSX, CSV 및 TSV로 내보낼 때 `@univerjs-pro/exchange-node`를 통해 수식을 재계산하므로, 내보낸 파일에 동적 배열/스필 결과를 포함한 완전한 계산 결과가 포함됩니다. 작업이 종료 상태에 도달하면 임시 입력 파일은 자동으로 정리됩니다.
-3. **일괄 라이선스 검증 및 고부하 분리**: 내보내기 상용 라이선스와 월간 할당량은 `@univerjs-pro/exchange-node`에서 일괄 검증합니다(HTTP 인터페이스는 이를 `@univerjs/protocol`의 `ErrorCode`로 매핑합니다). 형식 변환은 CPU 집약적 작업이므로 부하가 큰 환경에서는 가져오기·내보내기를 독립 노드로 분리할 수 있습니다([내보내기 라이선스 및 할당량](/server/import-export/license) 및 [배포 가이드](/server/deployment) 참고).
+1. **비동기 작업과 유한 대기열**: 가져오기 또는 내보내기 작업을 생성할 때 서버는 요청 단계에서 매개변수 검증, 출처 확인 및 Middleware를 완료한 뒤 즉시 `taskID`를 반환하고, 실제 형식 변환은 백그라운드에서 수행되며 클라이언트는 폴링으로 결과를 조회합니다(검증에 실패하면 작업이 생성되지 않습니다). 기본적으로 프로세스 내 유한 동시성과 대기열로 변환을 실행하며, 가득 차면 새 작업을 거부합니다.
+2. **File 및 핵심 Service 의존, 내보내기는 저장된 버전 기준**: 가져오기 시 File Service에서 업로드된 원본 파일을 읽어 변환한 뒤 핵심 Service로 새 Unit을 생성합니다(문서 내장 이미지와 첨부 파일은 자동으로 분리되어 File Service에 저장됩니다). 내보내기 시에는 핵심 Service에서 저장된 버전을 읽어 변환한 결과를 File Service에 기록하고 클라이언트가 서명 링크로 다운로드할 수 있게 합니다. 작업이 종료 상태에 도달하면 임시 입력 파일은 자동으로 정리됩니다.
+3. **수평 확장 및 통합 라이선스**: `UniverExchangeService`는 단일 노드 내장 실행에서 다중 노드 공유 작업 저장소(고정 라우팅 불필요) 및 서비스와 독립 Exchange Worker 분리 배포로 확장할 수 있습니다([수평 확장](#scaling) 및 [배포 가이드](/server/deployment) 참고). 내보내기 상용 라이선스와 월간 할당량은 `@univerjs-pro/exchange-node`에서 일괄 검증하며 HTTP 엔드포인트가 이를 `@univerjs/protocol`의 `ErrorCode`로 매핑합니다([내보내기 라이선스 및 할당량](/server/import-export/license) 참고).
 
 ## 라우트와 Middleware [#middleware]
 
@@ -32,12 +33,12 @@ Exchange는 핵심 협업, 파일 스토리지와 동일한 서버 프로세스�
 | HTTP 라우트 | Middleware Action | 용도 및 정책 핵심 |
 | --- | --- | --- |
 | `POST /universer-api/exchange/:type/import` | `import` | 가져오기 작업 생성 전 실행. 가져오기 권한과 속도 제한 검증. `sourceUnitID`(문서 첨부 파일 참조 기반 가져오기)가 전달된 경우 원본 Unit에 대한 호출자의 읽기 권한 추가 검증 |
-| `POST /universer-api/exchange/:type/export` | `export` | 내보내기 작업 생성 전 실행. `unitID` 내보내기는 이미 핵심 `readUnitData`를 거쳐 문서를 읽었으며, 여기서 내보내기 권한이나 속도 제한 추가 검증 가능. `jsonID` 내보내기는 `context.snapshot`으로 디코딩된 스냅샷 제공 |
+| `POST /universer-api/exchange/:type/export` | `export` | 내보내기 작업 생성 전 실행. `request.unitID` 또는 디코딩된 스냅샷의 `unitID`에 대한 내보내기 권한 및 속도 제한 검증. `jsonID` 내보내기는 `context.snapshot`으로 디코딩된 스냅샷 제공 |
 | `GET /universer-api/exchange/task/:taskID` | — | 작업 진행 상태 및 결과 조회. Service가 작업 생성자 본인만 조회할 수 있도록 제한하며 그 외 호출자에게는 `TASK_NOT_FOUND` 반환 |
 
 </div>
 
-가져오기 작업이 백그라운드에서 새 Unit을 생성할 때는 핵심 `collabService`의 `createUnit` Middleware를 추가로 거칩니다. `unitID` 내보내기는 핵심 `collabService`의 `readUnitData` Middleware를 먼저 거치며, 원본 파일 업로드와 내보내기 결과물 다운로드는 `fileService`의 `upload` / `signUrl` / `download` Middleware를 거칩니다. 세 지점에서 애플리케이션의 동일한 ACL을 재사용하면 완전한 권한 경계를 구성할 수 있습니다.
+원본 파일 업로드와 내보내기 결과물 다운로드는 `fileService`의 `upload` / `signUrl` / `download` Middleware를 거치며, 작업이 백그라운드(또는 독립 Exchange Worker)에서 협업 Unit을 생성하거나 읽을 때는 여전히 `collabService`의 `createUnit` / `readUnitData` Middleware를 거칩니다. 세 지점에서 애플리케이션의 동일한 ACL을 재사용하면 완전한 권한 경계를 구성할 수 있습니다.
 
 ## 연동 단계 [#integration]
 
@@ -70,13 +71,13 @@ transport.register(fileEndpoint);
 transport.register(exchangeEndpoint);
 ```
 
-- **PDF 지원 및 업로드 제한**: PDF 변환이 필요하면 `@univerjs-pro/exchange-pdf-node-binding`을 추가로 설치하고 서버 진입점에서 `import "@univerjs-pro/exchange-node/pdf"`를 실행합니다. 파일 업로드 크기 제한(`maxUploadBytes`), 타임아웃(`uploadTimeoutMs`) 및 PostgreSQL / S3 운영 스토리지 설정은 모두 [파일 스토리지](/server/collaboration/extensions/file-storage#integration)의 `UniverFileEndpoint`와 `UniverFileService`에서 일괄 설정합니다.
+- **PDF, License 및 업로드 제한**: PDF 변환이 필요하면 변환을 실행하는 프로세스(단일 노드 서버 또는 독립 Exchange Worker)에 `@univerjs-pro/exchange-pdf-node-binding`을 추가로 설치하고 진입점에서 `import "@univerjs-pro/exchange-node/pdf"`를 실행합니다. 내보내기 License(`UNIVER_LICENSE` / `UNIVER_LICENSE_KEY`) 역시 동일한 변환 프로세스에 구성합니다. 파일 업로드 크기 제한(`maxUploadBytes`), 타임아웃(`uploadTimeoutMs`) 및 PostgreSQL / S3 운영 스토리지 설정은 [파일 스토리지](/server/collaboration/extensions/file-storage#integration)에서 일괄 설정합니다.
 - **WebP 이미지**: 문서에 WebP 이미지가 포함된 경우 사용자 정의 스토리지 또는 프록시 MIME 허용 목록에서 `image/webp`를 허용하는지 확인하세요.
-- **종료 해제 순서**: 종료 시에는 조립 순서의 역순으로 해제합니다. 먼저 `transport`를 비운 뒤 `exchangeService`를 해제하고, 마지막으로 의존 대상인 `fileService`와 핵심 서비스를 해제하세요.
+- **종료 해제 순서**: 종료 시에는 조립 순서의 역순으로 해제합니다. 먼저 `transport`를 비운 뒤 `exchangeService`를 해제하고, 마지막으로 의존 대상인 `fileService`와 핵심 서비스를 해제하세요. 인자 없이 `dispose()`를 호출하면 진행 중인 변환을 즉시 중단합니다. 운영 종료 시 `timeoutMs`를 전달해 진행 중인 작업이 완료될 때까지 대기하세요:
 
 ```ts
 await transport.dispose();
-await exchangeService.dispose();
+await exchangeService.dispose({ timeoutMs: 30_000 });
 await fileService.dispose();
 ```
 
@@ -103,11 +104,16 @@ exchangeService.use("import", async (context, next) => {
 });
 
 exchangeService.use("export", async (context, next) => {
-  if (
-    "unitID" in context.request &&
-    !(await acl.canExport(context.userID, context.request.unitID))
-  ) {
-    throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+  if ("unitID" in context.request) {
+    if (!(await acl.canExport(context.userID, context.request.unitID))) {
+      throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+    }
+  } else {
+    // jsonID는 클라이언트가 업로드하며, snapshot.unitID는 서버에 저장되지 않은 로컬 문서를 가리킬 수 있음
+    const snapshotUnitID = context.snapshot?.snapshot.unitID;
+    if (snapshotUnitID && !(await acl.canExportIfExists(context.userID, snapshotUnitID))) {
+      throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+    }
   }
   await next();
 });
@@ -153,3 +159,106 @@ if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
 - **사용자 정의 라우트, 폴링 타임아웃 및 OLE 첨부 파일**: [브라우저 설정 및 OLE 첨부 파일](/server/import-export/browser)을 참고하세요. 문서에 이미지나 첨부 파일이 포함된 경우 [파일 스토리지 브라우저 연동](/server/collaboration/extensions/file-storage#web-file-storage)도 함께 완료해야 합니다.
 - **내보내기 할당량 및 오류 처리**: `IExchangeService.requestState$`를 구독하고 `ErrorCode`에 따라 라이선스 또는 할당량 오류를 처리하는 방법은 [내보내기 라이선스 및 할당량](/server/import-export/license#export-errors)을 참고하세요.
 - **기타 제품 및 전체 예제**: Docs, Slides, Boards, Bases, PDFs의 플러그인과 Facade 진입점은 [가져오기 및 내보내기 지원 형식](/server/import-export#supported-formats) 하단의 제품 가이드를, 전체 상호 작용 구현은 [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)를 참고하세요.
+
+## 수평 확장 [#scaling]
+
+`UniverExchangeService`는 부하에 따라 단계적으로 확장할 수 있는 세 가지 배포 형태를 지원합니다(협업 노드와의 전체 토폴로지는 [배포 가이드](/server/deployment) 참고).
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| 배포 형태 | 조립 방식 | 적합한 환경 |
+| --- | --- | --- |
+| 단일 노드 내장(기본값) | `new UniverExchangeService({ collabService, fileService })` | 개발, 테스트 및 경량 단일 노드 애플리케이션 |
+| 다중 노드 공유 저장소 | 각 노드에 공유 `taskStore`(`IExchangeTaskStore`) 주입 | 메시지 큐를 도입하지 않고 고정 라우팅 없이 운영할 다중 복제본 애플리케이션 |
+| 서비스와 Worker 분리 | Service: `{ fileService, taskStore, dispatcher }`; Worker: `new ExchangeJobRunner(...)` | 대용량 파일, 높은 동시성, OOM 격리 및 독립 확장이 필요한 운영 환경 |
+
+</div>
+
+### 다중 노드 공유 저장소
+
+PostgreSQL이나 Redis 등으로 `IExchangeTaskStore`를 구현한 공유 영속 `taskStore`를 각 노드에 주입하고 모든 노드가 동일한 File 스토리지를 가리키도록 구성합니다. 고정 라우팅 없이 임의의 노드가 `getTask`를 처리할 수 있으며, 대기 중인 작업은 요청을 접수한 노드에서 로컬로 실행됩니다.
+
+```ts
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+
+// `taskStore`는 애플리케이션이 구현한 공유 `IExchangeTaskStore`이며 나머지 조립은 단일 노드와 동일합니다
+const exchangeService = new UniverExchangeService({
+  collabService,
+  fileService,
+  taskStore,
+});
+```
+
+### 서비스와 Worker 분리
+
+동시성이 높거나 대용량 파일을 다루는 경우 HTTP 요청 접수와 형식 변환을 두 종류의 독립 프로세스로 분리합니다. Exchange Service 노드는 HTTP 요청을 받아 검증, 인증 및 작업 저장을 완료한 뒤 순수 JSON `ExchangeJob`을 메시지 큐에 적재하고, 독립 **Exchange Worker** 프로세스가 큐를 소비해 실행 임대(execution lease) 하에 변환을 수행합니다(각 작업당 최대 1회 실행). PostgreSQL + Redis + RabbitMQ + S3 실행 예제는 [Multi-node](/server/collaboration/examples#multi-node)를 참고하세요.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"브라우저<br/>업로드 · 폴링 · 다운로드\"]\n    Service[\"Exchange Service × N<br/>검증 · 인증 · 배분\"]\n    MQ[(\"메시지 큐<br/>ExchangeJob\")]\n    Worker[\"Exchange Worker × N<br/>ExchangeJobRunner<br/>변환 · PDF · License\"]\n    TS[(\"Task Store<br/>작업 상태 · 임대\")]\n    Storage[(\"공유 스토리지<br/>Core DB · File Storage\")]\n\n    Browser <-->|\"HTTP\"| Service\n    Service -->|\"큐 적재\"| MQ\n    MQ -->|\"소비\"| Worker\n    Service -->|\"생성 / 조회\"| TS\n    Worker -->|\"할당 · 갱신 · 완료\"| TS\n    Service -.->|\"업로드 확인\"| Storage\n    Worker -->|\"Unit · 파일 읽기/쓰기\"| Storage"} />
+
+**1. Exchange Service 노드**(요청 접수 및 작업 배분 전용):
+
+```ts
+import {
+  UniverExchangeService,
+  type ExchangeJob,
+  type IExchangeJobDispatcher,
+} from "@univerjs-pro/collaboration-exchange-service";
+
+// `fileService`, `taskStore` 및 메시지 큐 클라이언트 `queue`(BullMQ, SQS, PG 큐 등)는 애플리케이션이 제공
+const dispatcher: IExchangeJobDispatcher = {
+  async dispatch(job: ExchangeJob) {
+    await queue.publish("exchange-jobs", JSON.stringify(job));
+  },
+};
+
+const exchangeService = new UniverExchangeService({
+  fileService,
+  taskStore,
+  dispatcher,
+});
+```
+
+**2. Exchange Worker 프로세스**(변환을 수행하는 독립 컨슈머):
+
+```ts
+import { ExchangeJobRunner, type ExchangeJob } from "@univerjs-pro/collaboration-exchange-service";
+
+// `collabService`, `fileService`, `taskStore`는 협업/접수 노드와 동일한 데이터베이스 및 객체 스토리지를 가리킴
+const runner = new ExchangeJobRunner({
+  collabService,
+  fileService,
+  taskStore,
+});
+
+// Worker OS 프로세스당 소비 동시성을 1로 설정하고 복제본으로 수평 확장(RabbitMQ 컨슈머 예제는 examples/multi-node 참고)
+const consumer = queue.consume(
+  "exchange-jobs",
+  async (message) => {
+    const job = parseExchangeJob(message.body);
+    if (!job) {
+      await message.nack({ requeue: false });
+      return;
+    }
+    try {
+      await runner.run(job);
+      await message.ack();
+    } catch {
+      await message.nack({ requeue: false });
+    }
+  },
+  { concurrency: 1 },
+);
+
+process.once("SIGTERM", async () => {
+  await consumer.stop(); // 새 메시지 수신을 중단하되 진행 중 작업의 ack를 위해 채널 유지
+  await runner.dispose({ timeoutMs: 30_000 });
+  await consumer.close(); // 진행 중 메시지 처리와 ack가 끝난 뒤 채널 종료
+});
+```
+
+운영 적용 시 주의사항:
+
+- **메시지 큐 선정 및 격리**: 단일 프리페치(`prefetch = 1`), 수동 확인(manual ack) 및 데드 레터 큐(DLQ)를 지원하는 독립 메시지 큐로 작업을 전달합니다. 퍼블릭 클라우드에서는 AWS SQS를, 자체 호스팅 환경에서는 RabbitMQ 또는 독립 영속 Redis + BullMQ를 권장합니다.
+- **프로세스 간 `customData` 전달**: 분리 모드에서는 순수 JSON 필드만 저장하세요. 허용 목록으로 필드를 필터링하려면 양쪽에 사용자 정의 `contextCodec`을 구성하세요([Middleware와 Event](/server/collaboration/middleware-and-events) 참고).
+- **프로세스 격리 및 메모리 회수**: 분리 모드에서 각 **Exchange Worker** 프로세스의 소비 동시성을 `1`로 설정하면 프로세스 경계에서 대용량 파일 OOM을 격리하고, 유휴 시점에 RSS 임계값이나 처리 작업 수에 따라 우아하게 종료·재시작해 네이티브 고수위 메모리를 회수할 수 있습니다. 내장 모드는 현재 서비스 프로세스 내에서 동시 실행됩니다. 워크로드를 분리해야 할 때는 `dispatcher`에서 비즈니스 규칙이나 파일 메타데이터를 기준으로 서로 다른 큐 풀로 라우팅하세요. 지연 시간, 메모리 및 풀 사이징 기준은 [가져오기/내보내기 성능 테스트 보고서](/server/import-export/performance)를 참고하세요.
+- **전체 SPI 및 고급 옵션**: `IExchangeTaskStore` 계약, 임대 설정 및 Direct Service API는 `@univerjs-pro/collaboration-exchange-service` 패키지 README와 TypeScript 타입 정의를 참고하세요.

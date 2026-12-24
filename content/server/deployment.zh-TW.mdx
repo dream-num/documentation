@@ -1,46 +1,56 @@
 ---
 icon: Boxes
 title: 部署指引
-description: 依規模為 Server SDK 應用選擇部署形態：單機、拆分匯入匯出、多協同節點。
+description: 依規模為 Server SDK 應用選擇部署形態：單機、獨立匯入匯出節點、多節點。
 ---
 
-Server SDK 應用可按能力組合與並行規模採用不同部署形態。部署只決定同一套模組組裝執行在多少個節點上。
+Server SDK 應用可按能力組合與並行規模採用不同部署形態，從單程序合布逐步演進到獨立匯入匯出與多節點擴展。
 
 | 形態 | 協同 | 匯入匯出 | 建議規模 |
 | --- | --- | --- | --- |
 | [單機](#單機) | 一個節點 | 同一節點 | 本機應用、開發測試、少量內部使用者 |
-| [拆分匯入匯出](#拆分匯入匯出) | 一個節點 | 獨立節點 | 多人線上服務，單節點容量以內 |
-| [多節點](#多協同節點) | 多個節點 | 獨立節點 | 超出單節點容量，或需要故障轉移 |
+| [獨立匯入匯出節點](#separate-exchange) | 一個節點 | 獨立節點 | 多人線上服務，單協同節點容量以內 |
+| [多節點](#multi-node) | 多個節點 | 受理節點 + 獨立 Worker 擴展 | 超出單節點容量，或需要故障轉移 |
 
-估算單一節點容量時，可依文件大小、同時編輯人數和提交頻率，對照[協同效能測試報告](/server/collaboration/performance)的結果。
+估算單一節點容量時，協同編輯負載可參考[協同效能測試報告](/server/collaboration/performance)，檔案轉換延遲與記憶體基線可參考[匯入匯出效能測試報告](/server/import-export/performance)。
 
 ## 單機
 
 所有元件執行在一個 Node.js 程序中，瀏覽器直接連線該程序。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"瀏覽器\"]) --> App[\"協同 + 匯入匯出\"]\n    App --> DB[(\"資料庫\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"瀏覽器\"]) --> App[\"協同 + 匯入匯出\"]\n    App --> DB[(\"資料庫\")]\n    App --> Storage[(\"檔案儲存\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
 - Database Adapter 實作 `IDatabaseAdapter` 契約，見 [資料庫配接器](/server/collaboration/database-adapters)。
-- 匯入匯出由 Exchange Service 和 File Service 提供，見 [Office 匯入匯出](/server/collaboration/extensions/exchange)。
+- 匯入匯出由 Exchange Service 和 File Service 提供，見 [Office 匯入匯出](/server/collaboration/extensions/exchange) 與 [檔案儲存](/server/collaboration/extensions/file-storage)。
 - 轉換屬於 CPU 密集型操作，大檔案會拖慢協同。
 
 當轉換開始影響協同延遲，或服務需要為大量使用者保持響應時，將匯入匯出拆分到獨立節點。
 
-## 拆分匯入匯出
+## 獨立匯入匯出節點 [#separate-exchange]
 
-匯入匯出執行在獨立節點上，協同仍執行在單個節點上。閘道器分別路由兩類請求，兩邊連線同一個資料庫。
+匯入匯出與檔案服務執行在獨立節點上，協同仍執行在單個節點上。閘道器分別路由兩類請求，兩邊連線同一個資料庫。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"瀏覽器\"]) --> Gateway[\"閘道\"]\n    Gateway -->|\"協同請求\"| Node[\"協同節點\"]\n    Gateway -->|\"匯入匯出請求\"| Exchange[\"匯入匯出節點\"]\n    Node --> DB[(\"資料庫\")]\n    Exchange --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"瀏覽器\"]) --> Gateway[\"閘道\"]\n    Gateway -->|\"協同請求\"| Node[\"協同節點\"]\n    Gateway -->|\"匯入匯出 / 檔案請求\"| Exchange[\"匯入匯出節點\"]\n    Node --> DB[(\"資料庫\")]\n    Exchange --> DB\n    Exchange --> Storage[(\"檔案儲存\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
-匯入匯出節點組裝 Database Adapter、`UniverCollabService`、File Service 和 Exchange Service，並直接存取資料庫；注入點與單機部署相同。兩類節點都將 File Service 指向同一份檔案儲存，並在 `UniverCollabService` 上安裝同一套權限 Middleware。
+匯入匯出節點組裝 Database Adapter、`UniverCollabService`、File Service 和 Exchange Service，直接存取資料庫與檔案儲存，並在 `UniverCollabService` 上安裝與協同節點一致的權限 Middleware。
 
-單節點的並行承載能力受 CPU 與記憶體限制。容量不足或需要故障切換時，擴展為多節點。
+單節點的並行承載能力受 CPU 與記憶體限制。容量不足或需要故障切換時，擴展為[多節點](#multi-node)。
 
-## 多協同節點
+## 多節點 [#multi-node]
 
-多個協同節點執行同一份程式碼，連線同一個資料庫。pub/sub adapter 在節點之間中繼 Room、Presence 和廣播，ticket store 共享 Session Ticket，Redis 實現由 `@univerjs-pro/collaboration-cluster-redis` 提供。所有節點使用同一份許可證，許可證須覆蓋實際執行的節點數，見[協同節點](/server/collaboration/license#nodes)。參考實現見 [Multi-node](/server/collaboration/examples#multi-node)。
+多節點生產環境按負載特徵與故障域拆分為三層獨立程序：**協同節點**、**匯入匯出節點**與**獨立 Exchange Worker**，讓即時編輯、檔案傳輸與原生轉換各自獨立擴縮容。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"瀏覽器\"]) --> Gateway[\"閘道\"]\n    subgraph Nodes[\"協同節點\"]\n        direction TB\n        A[\"節點 A\"]\n        B[\"節點 B\"]\n    end\n    Gateway -->|\"協同請求\"| A\n    Gateway --> B\n    subgraph Exchange[\"匯入匯出節點\"]\n        direction TB\n        X1[\"節點 A\"]\n        X2[\"節點 B\"]\n    end\n    Gateway -->|\"匯入匯出請求\"| X1\n    Gateway --> X2\n    A --- PubSub[(\"pub/sub + ticket store\")]\n    B --- PubSub\n    A --> DB[(\"資料庫\")]\n    B --> DB\n    X1 --> DB\n    X2 --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Callout title="可執行範例">
+
+在 [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) 執行 `pnpm example:multi-node`，透過 Docker Compose 啟動包含 PostgreSQL + S3（RustFS）、Redis、RabbitMQ、Nginx 與三層節點的多節點範例，說明見[協同範例 · Multi-node](/server/collaboration/examples#multi-node)。
+
+</Callout>
+
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"瀏覽器\"]) --> Gateway[\"閘道\"]\n    subgraph Collab[\"協同節點 × N\"]\n        A[\"協同節點 A\"]\n        B[\"協同節點 B\"]\n    end\n    subgraph Exchange[\"匯入匯出節點 × N\"]\n        EA[\"受理節點 A\"]\n        EB[\"受理節點 B\"]\n    end\n    subgraph Workers[\"Exchange Worker × N\"]\n        W1[\"Worker 1\"]\n        W2[\"Worker 2\"]\n    end\n    subgraph Storage[\"共享儲存\"]\n        DB[(\"資料庫\")]\n        Obj[(\"物件儲存\")]\n    end\n    Gateway -->|\"協同請求\"| Collab\n    Gateway -->|\"匯入匯出 / 檔案請求\"| Exchange\n    Collab --- PubSub[(\"pub/sub + ticket store\")]\n    Collab --> Storage\n    Exchange -->|\"入佇列\"| MQ[(\"訊息佇列\")]\n    MQ -->|\"消費\"| Workers\n    Exchange --> Storage\n    Workers --> Storage\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+
+### 協同節點 [#multi-node-collab]
+
+多個協同節點執行同一份程式碼，負責即時協同與頁面請求，建議透過 `@univerjs-pro/collaboration-database-postgres-s3` 將中繼資料存入 PostgreSQL、大型 Sheet block 存入物件儲存。pub/sub adapter 在節點之間中繼 Room、Presence 和廣播，ticket store 共享 Session Ticket，Redis 實現由 `@univerjs-pro/collaboration-cluster-redis` 提供。所有節點使用同一份許可證，許可證須覆蓋實際執行的節點數，見[協同節點](/server/collaboration/license#nodes)。
 
 每個協同節點將 Redis 的 pub/sub adapter 和 ticket store 傳給 Endpoint，其餘組裝不變：
 
@@ -58,6 +68,16 @@ const ticketStore = new RedisSessionTicketStore({ client });
 const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
 ```
 
+### 匯入匯出節點 [#multi-node-exchange]
+
+將 HTTP 受理與格式轉換拆為兩層獨立程序，分別按請求並行度與佇列深度擴展：
+
+- **匯入匯出節點（受理層）**：掛載 `UniverFileEndpoint` 與分離模式的 `UniverExchangeService`，負責檔案上傳下載、請求鑑權、寫入共享任務儲存（`IExchangeTaskStore`）並將純 JSON 作業推入訊息佇列。閘道器按輪詢分發請求，並可獨立設定上傳體積上限與逾時。
+- **Exchange Worker（執行層）**：執行 `ExchangeJobRunner` 消費訊息佇列並執行原生格式轉換，建議單程序並行數設為 `1`、按佇列深度水平擴展副本以獲得程序級 OOM 隔離。
+- **訊息佇列選型**：使用獨立訊息佇列解耦受理與轉換，公有雲可選 AWS SQS 等託管佇列，自託管建議 RabbitMQ 或獨立持久化 Redis + BullMQ。
+
+在僅部署資料庫與檔案儲存的環境中，多副本匯入匯出節點也可透過共享 `taskStore` 在程序內執行轉換，由任意節點回應任務查詢。三種擴展形態的對比、架構細節與組裝程式碼見 [Office 匯入匯出 · 橫向擴展](/server/collaboration/extensions/exchange#scaling)。
+
 ## 進一步
 
-一個特別大的文件會拖慢同一節點上小文件的請求。可以按文件大小劃分節點池，由閘道器將大文件路由到專門的節點池。路由鍵仍然是 unit ID，各節點池共用資料庫和 pub/sub。
+一個特別大的文件會拖慢同一節點上小文件的請求。協同節點可以按文件大小劃分節點池，由閘道器按 unit ID 將大文件路由到專門的節點池，各池共用資料庫和 pub/sub；匯入匯出在分離 Worker 模式下也可按業務規則或檔案中繼資料將作業路由到不同的佇列池。

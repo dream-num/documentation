@@ -1,27 +1,28 @@
 ---
 icon: ArrowRightLeft
 title: Import et export Office
-description: Découvrez l’architecture asynchrone et les Middleware de l’import-export Office / PDF collaboratif, puis connectez backend et frontend.
+description: Découvrez l’architecture asynchrone, les Middleware et la mise à l’échelle horizontale de l’import-export Office / PDF collaboratif, puis complétez l’intégration.
 ---
 
 Le module d’import et export Office apporte la conversion de formats côté serveur aux applications déjà reliées au [cœur collaboratif](/server/collaboration/quick-start) et au [stockage de fichiers](/server/collaboration/extensions/file-storage) : un fichier Excel, Word, PowerPoint ou PDF téléversé devient directement une Unit collaborative, puis peut être réexporté vers son format cible à partir de la version confirmée sur le serveur après édition multi-utilisateurs. Les paquets serveur Exchange s’appuient sur `@univerjs-pro/exchange-node` et sont open source sous licence **Apache-2.0** aux côtés des paquets File dans [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) ; la matrice des produits et formats pris en charge figure dans [Vue d’ensemble de l’import et export](/server/import-export#supported-formats).
 
 <Callout title="Accès rapide">
 
-- **Exemple exécutable** : exécutez `pnpm example:exchange` dans [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) pour tester localement l’import et l’export asynchrones de fichiers Office.
+- **Exemple mono-nœud** : exécutez `pnpm example:exchange` dans [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) pour tester localement l’import et l’export asynchrones de fichiers Office.
+- **Exemple multi-nœuds** : exécutez `pnpm example:multi-node` dans [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) pour découvrir l’exemple multi-nœuds en trois niveaux avec PostgreSQL + S3 + Redis + RabbitMQ et Exchange Workers indépendants.
 - **Étapes d’intégration** : si vous connaissez déjà le principe, passez directement aux [étapes d’intégration](#integration) pour voir l’assemblage côté serveur, la configuration des autorisations et l’intégration côté navigateur.
 
 </Callout>
 
 ## Architecture et frontières [#architecture]
 
-Exchange s’exécute dans le même processus serveur que le cœur collaboratif et le stockage de fichiers : il partage le Node Transport, lit et écrit les fichiers sources et produits via File Service, crée ou lit les Units collaboratives via Collaboration Service, et délègue la conversion de format à `@univerjs-pro/exchange-node`.
+Par défaut, Exchange s’exécute dans le même processus serveur que le cœur collaboratif et le stockage de fichiers : il partage le Node Transport, lit et écrit les fichiers sources et produits via File Service, crée ou lit les Units collaboratives via Collaboration Service, et délègue la conversion de format à `@univerjs-pro/exchange-node`.
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navigateur<br/>Upload · Tâches · Téléch.\"]\n\n    subgraph Server[\"Serveur applicatif (même processus)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routage\"]\n\n        subgraph Endpoints[\"Couche Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Couche Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>Appelle exchange-node\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"Édition collaborative\"| CE\n        Transport -->|\"Création · Suivi tâches\"| EE\n        Transport -->|\"Upload · Téléchargement\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"Créer / lire Unit\"| CS\n        ES -.->|\"Fichiers sources et produits\"| FS\n    end\n\n    subgraph Storage[\"Couche persistance\"]\n        CDB[(\"Core Adapter<br/>Documents et changesets\")]\n        FDB[(\"Metadata + Blob<br/>Métadonnées et binaires\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
-1. **Modèle de tâches asynchrones et état en mémoire** : à la création d’une tâche d’import ou d’export, le serveur exécute la validation des paramètres, le contrôle d’origine et les Middleware pendant la requête, puis renvoie immédiatement un `taskID` ; la conversion s’exécute en arrière-plan et le client interroge la progression et le résultat par polling (un échec de validation ne crée aucune tâche). Par défaut, `UniverExchangeService` conserve l’état des tâches en mémoire locale au processus (les tâches terminées sont gardées 1 heure) ; en déploiement multi-instances indépendantes, assurez l’affinité de routage par tâche ou remplacez le stockage des tâches par un stockage partagé à partir du code source open source.
-2. **Dépendance envers File et Core Service ; export sur version confirmée** : à l’import, Exchange lit le fichier téléversé depuis File Service, le convertit puis crée une nouvelle Unit via le Core Service (les images et pièces jointes incorporées sont automatiquement extraites et enregistrées dans File Service) ; à l’export, il lit la version confirmée depuis le Core Service et écrit le résultat dans File Service pour que le client obtienne un lien de téléchargement. Pour Sheets, les exportations vers XLSX, CSV et TSV recalculent les formules via `@univerjs-pro/exchange-node`, garantissant que les fichiers exportés incluent des résultats calculés complets, y compris les résultats de matrices dynamiques et de déversement. Les fichiers d’entrée temporaires sont nettoyés automatiquement lorsque la tâche atteint un état final.
-3. **Contrôle unifié des licences et isolation sous forte charge** : la licence commerciale d’export et le quota mensuel sont vérifiés de manière centralisée par `@univerjs-pro/exchange-node` (l’interface HTTP les mappe vers les `ErrorCode` de `@univerjs/protocol`). La conversion étant gourmande en CPU, vous pouvez isoler l’import-export sur des nœuds dédiés à forte charge (voir [Licence et quotas d’exportation](/server/import-export/license) et [Guide de déploiement](/server/deployment)).
+1. **Tâches asynchrones et file bornée** : à la création d’une tâche d’import ou d’export, le serveur exécute la validation des paramètres, le contrôle d’origine et les Middleware pendant la requête, puis renvoie immédiatement un `taskID` ; la conversion s’exécute en arrière-plan et le client interroge le résultat par polling (un échec de validation ne crée aucune tâche). Par défaut, les conversions s’exécutent dans le processus avec une concurrence et une file bornées, en rejetant les nouvelles tâches en cas de saturation.
+2. **Dépendance envers File et Core Service ; export sur version confirmée** : à l’import, Exchange lit le fichier téléversé depuis File Service, le convertit puis crée une nouvelle Unit via le Core Service (les images et pièces jointes incorporées sont automatiquement extraites et enregistrées dans File Service) ; à l’export, il lit la version confirmée depuis le Core Service et écrit le résultat dans File Service pour que le client obtienne un lien de téléchargement. Les fichiers d’entrée temporaires sont nettoyés automatiquement lorsque la tâche atteint un état final.
+3. **Mise à l’échelle horizontale et licences unifiées** : `UniverExchangeService` évolue d’une exécution intégrée sur un seul nœud vers un stockage partagé des tâches multi-nœuds (sans affinité de routage) puis vers un déploiement découplé Exchange Service + Exchange Workers indépendants (voir [Mise à l’échelle horizontale](#scaling) et [Guide de déploiement](/server/deployment)). La licence commerciale d’export et le quota mensuel sont vérifiés de manière centralisée par `@univerjs-pro/exchange-node` et mappés par les endpoints HTTP vers les `ErrorCode` de `@univerjs/protocol` (voir [Licence et quotas d’exportation](/server/import-export/license)).
 
 ## Routes et Middleware [#middleware]
 
@@ -32,12 +33,12 @@ Exchange s’exécute dans le même processus serveur que le cœur collaboratif 
 | Route HTTP | Middleware Action | Rôle et points d’attention |
 | --- | --- | --- |
 | `POST /universer-api/exchange/:type/import` | `import` | Exécuté avant la création d’une tâche d’import ; vérifie les droits d’import et la limitation de débit ; si `sourceUnitID` est fourni (import par référence d’une pièce jointe de document), vérifie aussi le droit de lecture de l’appelant sur l’Unit source |
-| `POST /universer-api/exchange/:type/export` | `export` | Exécuté avant la création d’une tâche d’export ; un export par `unitID` passe d’abord par `readUnitData` sur le cœur et permet d’ajouter un contrôle d’export ou de débit ; un export par `jsonID` fournit l’instantané décodé dans `context.snapshot` |
+| `POST /universer-api/exchange/:type/export` | `export` | Exécuté avant la création d’une tâche d’export ; vérifie les droits d’export et la limitation de débit pour `request.unitID` ou le `unitID` de l’instantané décodé ; un export par `jsonID` fournit l’instantané décodé via `context.snapshot` |
 | `GET /universer-api/exchange/task/:taskID` | — | Consulte la progression et le résultat d’une tâche ; le Service n’autorise que le créateur de la tâche, tout autre appelant recevant `TASK_NOT_FOUND` |
 
 </div>
 
-Lorsqu’une tâche d’import crée la nouvelle Unit en arrière-plan, elle traverse le Middleware `createUnit` du `collabService` principal ; un export par `unitID` traverse d’abord `readUnitData` sur `collabService` ; le téléversement du fichier source et le téléchargement du fichier exporté traversent les Middleware `upload` / `signUrl` / `download` de `fileService`. Réutilisez la même ACL applicative sur ces trois services pour obtenir une frontière d’autorisation complète.
+Le téléversement du fichier source et le téléchargement du fichier exporté traversent les Middleware `upload` / `signUrl` / `download` de `fileService` ; lorsqu’une tâche crée ou lit une Unit collaborative en arrière-plan (ou dans un Exchange Worker indépendant), elle traverse toujours les Middleware `createUnit` / `readUnitData` de `collabService`. Réutilisez la même ACL applicative sur ces trois services pour obtenir une frontière d’autorisation complète.
 
 ## Étapes d’intégration [#integration]
 
@@ -70,13 +71,13 @@ transport.register(fileEndpoint);
 transport.register(exchangeEndpoint);
 ```
 
-- **Prise en charge PDF et limites de téléversement** : pour convertir des fichiers PDF, installez en complément `@univerjs-pro/exchange-pdf-node-binding` et exécutez `import "@univerjs-pro/exchange-node/pdf"` dans le point d’entrée serveur ; la taille maximale de téléversement (`maxUploadBytes`), le délai maximal (`uploadTimeoutMs`) ainsi que le stockage de production PostgreSQL / S3 se configurent centralement sur `UniverFileEndpoint` et `UniverFileService` dans [Stockage de fichiers](/server/collaboration/extensions/file-storage#integration).
+- **PDF, licence et limites de téléversement** : pour convertir des fichiers PDF, installez `@univerjs-pro/exchange-pdf-node-binding` et exécutez `import "@univerjs-pro/exchange-node/pdf"` dans le processus qui effectue la conversion (serveur mono-nœud ou Exchange Worker indépendant) ; configurez également `UNIVER_LICENSE` et `UNIVER_LICENSE_KEY` dans ce même processus de conversion. La taille maximale de téléversement (`maxUploadBytes`), le délai maximal (`uploadTimeoutMs`) ainsi que le stockage de production PostgreSQL / S3 sont configurés centralement dans [Stockage de fichiers](/server/collaboration/extensions/file-storage#integration).
 - **Images WebP** : si les documents contiennent des images WebP, assurez-vous que toute liste blanche MIME de stockage personnalisé ou de proxy autorise `image/webp`.
-- **Ordre de libération à l’arrêt** : libérez dans l’ordre inverse de l’assemblage — d’abord `transport`, puis `exchangeService`, et enfin `fileService` et le Core Service dont il dépend :
+- **Ordre de libération à l’arrêt** : libérez dans l’ordre inverse de l’assemblage — drainez d’abord `transport`, puis libérez `exchangeService`, et enfin ses dépendances `fileService` et le Core Service. Un appel à `dispose()` sans argument interrompt immédiatement les conversions en cours ; passez `timeoutMs` lors d’un arrêt en production pour attendre la fin des tâches en cours :
 
 ```ts
 await transport.dispose();
-await exchangeService.dispose();
+await exchangeService.dispose({ timeoutMs: 30_000 });
 await fileService.dispose();
 ```
 
@@ -103,11 +104,16 @@ exchangeService.use("import", async (context, next) => {
 });
 
 exchangeService.use("export", async (context, next) => {
-  if (
-    "unitID" in context.request &&
-    !(await acl.canExport(context.userID, context.request.unitID))
-  ) {
-    throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+  if ("unitID" in context.request) {
+    if (!(await acl.canExport(context.userID, context.request.unitID))) {
+      throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+    }
+  } else {
+    // jsonID est téléversé par le client ; snapshot.unitID peut désigner un document local absent du serveur
+    const snapshotUnitID = context.snapshot?.snapshot.unitID;
+    if (snapshotUnitID && !(await acl.canExportIfExists(context.userID, snapshotUnitID))) {
+      throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+    }
   }
   await next();
 });
@@ -153,3 +159,106 @@ if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
 - **Routes personnalisées, délai de suivi et pièces jointes OLE** : consultez [Configuration du navigateur et pièces jointes OLE](/server/import-export/browser) ; si les documents contiennent des images ou pièces jointes, complétez également l’[intégration navigateur du stockage de fichiers](/server/collaboration/extensions/file-storage#web-file-storage).
 - **Quotas d’export et gestion des erreurs** : écoutez `IExchangeService.requestState$` et traitez les erreurs de licence ou de quota selon `ErrorCode` ; voir [Licence et quotas d’exportation](/server/import-export/license#export-errors).
 - **Autres produits et exemple complet** : pour les plugins et points d’entrée Facade de Docs, Slides, Boards, Bases et PDFs, reportez-vous aux guides produit sous [Formats pris en charge](/server/import-export#supported-formats) ainsi qu’à l’exemple complet [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts).
+
+## Mise à l’échelle horizontale [#scaling]
+
+`UniverExchangeService` prend en charge trois modes de déploiement qui évoluent avec la charge (voir [Guide de déploiement](/server/deployment) pour la topologie complète aux côtés des nœuds de collaboration) :
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| Mode | Assemblage | Cas d’usage |
+| --- | --- | --- |
+| Mono-nœud intégré (par défaut) | `new UniverExchangeService({ collabService, fileService })` | Développement, tests et applications mono-nœud légères |
+| Multi-nœuds avec stockage partagé | Injecter un `taskStore` (`IExchangeTaskStore`) partagé sur chaque nœud | Applications multi-réplicas sans affinité de routage ni file de messages |
+| Service et Workers découplés | Service : `{ fileService, taskStore, dispatcher }` ; Worker : `new ExchangeJobRunner(...)` | Fichiers volumineux, forte concurrence, isolation OOM et mise à l’échelle indépendante |
+
+</div>
+
+### Multi-nœuds avec stockage partagé
+
+Injectez un `taskStore` persistant partagé (par exemple basé sur PostgreSQL ou Redis implémentant `IExchangeTaskStore`) et pointez tous les nœuds vers le même stockage de fichiers. N’importe quel nœud peut répondre à `getTask` sans affinité de routage, tandis que les tâches en file continuent de s’exécuter sur le nœud qui a reçu la requête :
+
+```ts
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+
+// `taskStore` est votre `IExchangeTaskStore` partagé ; le reste de l’assemblage reste identique au mode mono-nœud
+const exchangeService = new UniverExchangeService({
+  collabService,
+  fileService,
+  taskStore,
+});
+```
+
+### Service et Workers découplés
+
+En cas de forte concurrence ou de fichiers volumineux, séparez la réception HTTP et la conversion de formats dans deux types de processus indépendants : les nœuds Exchange Service reçoivent les requêtes HTTP, effectuent la validation, l’autorisation et l’enregistrement des tâches, puis publient des charges utiles JSON pures `ExchangeJob` dans la file de messages ; des processus **Exchange Worker** indépendants consomment la file et exécutent les conversions sous bail d’exécution (exécution au plus une fois par tâche). Voir [Multi-node](/server/collaboration/examples#multi-node) pour un exemple exécutable avec PostgreSQL + Redis + RabbitMQ + S3.
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navigateur<br/>Upload · Suivi · Téléch.\"]\n    Service[\"Exchange Service × N<br/>Validation · Auth · Dispatch\"]\n    MQ[(\"File de messages<br/>ExchangeJob\")]\n    Worker[\"Exchange Worker × N<br/>ExchangeJobRunner<br/>Conversion · PDF · Licence\"]\n    TS[(\"Task Store<br/>État des tâches · Bail\")]\n    Storage[(\"Stockage partagé<br/>Core DB · File Storage\")]\n\n    Browser <-->|\"HTTP\"| Service\n    Service -->|\"Mise en file\"| MQ\n    MQ -->|\"Consommation\"| Worker\n    Service -->|\"Création / Lecture\"| TS\n    Worker -->|\"Prise · Renouvellement · Fin\"| TS\n    Service -.->|\"Vérifier l’upload\"| Storage\n    Worker -->|\"Lire/écrire Units et fichiers\"| Storage"} />
+
+**1. Nœud Exchange Service** (réception et distribution uniquement) :
+
+```ts
+import {
+  UniverExchangeService,
+  type ExchangeJob,
+  type IExchangeJobDispatcher,
+} from "@univerjs-pro/collaboration-exchange-service";
+
+// `fileService`, `taskStore` et le client de file `queue` (BullMQ, SQS, file PG, etc.) sont fournis par l’application
+const dispatcher: IExchangeJobDispatcher = {
+  async dispatch(job: ExchangeJob) {
+    await queue.publish("exchange-jobs", JSON.stringify(job));
+  },
+};
+
+const exchangeService = new UniverExchangeService({
+  fileService,
+  taskStore,
+  dispatcher,
+});
+```
+
+**2. Processus Exchange Worker** (consommateur indépendant exécutant les conversions) :
+
+```ts
+import { ExchangeJobRunner, type ExchangeJob } from "@univerjs-pro/collaboration-exchange-service";
+
+// `collabService`, `fileService` et `taskStore` pointent vers la même base de données et le même stockage objet que les nœuds de collaboration et de réception
+const runner = new ExchangeJobRunner({
+  collabService,
+  fileService,
+  taskStore,
+});
+
+// Réglez la concurrence à 1 par processus OS Worker et évoluez par réplicas (voir examples/multi-node pour un consommateur RabbitMQ)
+const consumer = queue.consume(
+  "exchange-jobs",
+  async (message) => {
+    const job = parseExchangeJob(message.body);
+    if (!job) {
+      await message.nack({ requeue: false });
+      return;
+    }
+    try {
+      await runner.run(job);
+      await message.ack();
+    } catch {
+      await message.nack({ requeue: false });
+    }
+  },
+  { concurrency: 1 },
+);
+
+process.once("SIGTERM", async () => {
+  await consumer.stop(); // Arrête de tirer de nouveaux messages tout en gardant le canal ouvert pour les ack
+  await runner.dispose({ timeoutMs: 30_000 });
+  await consumer.close(); // Attend la fin des gestionnaires et des ack en cours avant de fermer le canal
+});
+```
+
+Points d’attention en production :
+
+- **Choix et isolation de la file de messages** : utilisez une file de messages dédiée pour les tâches, prenant en charge le préchargement unitaire (`prefetch = 1`), l’acquittement manuel et une file de lettres mortes (DLQ) ; en cloud public, AWS SQS convient, et en auto-hébergement RabbitMQ ou un Redis persistant dédié avec BullMQ sont recommandés.
+- **`customData` inter-processus** : ne stockez que des champs JSON simples en mode découplé ; configurez un `contextCodec` personnalisé aux deux extrémités pour filtrer les champs par liste blanche (voir [Middleware et Event](/server/collaboration/middleware-and-events)).
+- **Isolation de processus et recyclage mémoire** : en mode découplé, fixer la concurrence de consommation de chaque processus **Exchange Worker** à `1` permet d’isoler les OOM liés aux fichiers volumineux au niveau du processus et de redémarrer proprement les Workers pendant les périodes d’inactivité selon un seuil RSS ou un nombre de tâches afin de libérer la mémoire pic des allocateurs natifs ; en mode intégré, les conversions s’exécutent en parallèle dans le processus serveur courant. Pour isoler différentes charges, routez les tâches vers des files dédiées dans `dispatcher` selon vos règles métier ou les métadonnées des fichiers ; voir [Rapport de tests de performance d’import/export](/server/import-export/performance) pour les repères de latence, de mémoire et de dimensionnement des pools.
+- **SPI complet et options avancées** : consultez le README du paquet `@univerjs-pro/collaboration-exchange-service` et ses définitions TypeScript pour le contrat `IExchangeTaskStore`, la configuration des baux et l’API Direct Service.

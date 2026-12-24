@@ -1,46 +1,56 @@
 ---
 icon: Boxes
 title: デプロイガイド
-description: 規模に応じて Server SDK アプリケーションのデプロイ形態を選びます。単一マシン、インポートとエクスポートの分離、複数の共同編集ノード。
+description: 規模に応じて Server SDK アプリケーションのデプロイ形態を選びます。単一マシン、独立したインポート／エクスポートノード、複数ノード。
 ---
 
-Server SDK アプリケーションは、機能の組み合わせと同時接続規模に応じて異なるデプロイ形態を選択できます。デプロイ形態が決めるのは、同じモジュール構成をいくつのノードで稼働させるかだけです。
+Server SDK アプリケーションは、機能の組み合わせと同時接続規模に応じて異なるデプロイ形態を選択でき、単一プロセス構成から独立したインポート／エクスポートノードや複数ノード構成へと段階的に拡張できます。
 
 | 形態 | 共同編集 | インポートとエクスポート | 推奨規模 |
 | --- | --- | --- | --- |
 | [単一マシン](#単一マシン) | 1 ノード | 同じノード | ローカルアプリケーション、開発とテスト、少数の社内ユーザー |
-| [インポートとエクスポートの分離](#インポートとエクスポートの分離) | 1 ノード | 独立ノード | 複数ユーザー向けのオンラインサービス、1 ノードの容量内 |
-| [複数ノード](#複数の共同編集ノード) | 複数ノード | 独立ノード | 1 ノードの容量を超える場合、またはノードのフェイルオーバーが必要な場合 |
+| [独立したインポート／エクスポートノード](#separate-exchange) | 1 ノード | 独立ノード | 複数ユーザー向けのオンラインサービス、1 共同編集ノードの容量内 |
+| [複数ノード](#multi-node) | 複数ノード | 受付ノード + 独立 Worker 拡張 | 1 ノードの容量を超える場合、またはノードのフェイルオーバーが必要な場合 |
 
-単一ノードの容量を見積もるには、ドキュメントのサイズ、同時編集者数、編集頻度を [共同編集の性能テストレポート](/server/collaboration/performance) の測定条件と比較してください。
+単一ノードの容量を見積もる際、共同編集負荷は[共同編集の性能テストレポート](/server/collaboration/performance)を、ファイル変換のレイテンシとメモリ基準値は[インポート／エクスポートの性能テストレポート](/server/import-export/performance)を参照してください。
 
 ## 単一マシン
 
 単一のNode.jsプロセスで実行されるすべてのコンポーネントおよびブラウザは、そのプロセスに直接接続します。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"ブラウザー\"]) --> App[\"共同編集 + Exchange\"]\n    App --> DB[(\"データベース\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"ブラウザー\"]) --> App[\"共同編集 + Exchange\"]\n    App --> DB[(\"データベース\")]\n    App --> Storage[(\"ファイルストレージ\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
 - Database Adapter は `IDatabaseAdapter` の契約を実装します。[データベースアダプター](/server/collaboration/database-adapters)を参照してください。
-- インポートとエクスポートは Exchange Service と File Service によって提供されます。[Office インポート・エクスポート](/server/collaboration/extensions/exchange)を参照してください。
+- インポートとエクスポートは Exchange Service と File Service によって提供されます。[Office インポート・エクスポート](/server/collaboration/extensions/exchange) および [ファイルストレージ](/server/collaboration/extensions/file-storage) を参照してください。
 - 変換はCPU-boundなので、大きめのファイルが連携を遅くします。
 
 変換がコラボレーションレイテンシーに影響を及ぼすか、多くのユーザーに対してサービスが応答しなくなったときに、インポートとエクスポートを別のノードに移動します。
 
-## インポートとエクスポートの分離
+## 独立したインポート／エクスポートノード [#separate-exchange]
 
-コラボレーションが単一のノードに残っている間、専用のノードでインポートとエクスポートを実行します。ゲートウェイは2種類のリクエストを別々にルーティングし、両側は同じデータベースを使用します。
+インポート／エクスポートとファイルサービスを独立したノードで実行し、共同編集は引き続き単一ノードで実行します。ゲートウェイが 2 種類のリクエストをそれぞれルーティングし、両側が同じデータベースに接続します。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"ブラウザー\"]) --> Gateway[\"ゲートウェイ\"]\n    Gateway -->|\"共同編集リクエスト\"| Node[\"共同編集ノード\"]\n    Gateway -->|\"インポート/エクスポートリクエスト\"| Exchange[\"インポート/エクスポートノード\"]\n    Node --> DB[(\"データベース\")]\n    Exchange --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"ブラウザー\"]) --> Gateway[\"ゲートウェイ\"]\n    Gateway -->|\"共同編集リクエスト\"| Node[\"共同編集ノード\"]\n    Gateway -->|\"インポート/エクスポート / ファイルリクエスト\"| Exchange[\"インポート/エクスポートノード\"]\n    Node --> DB[(\"データベース\")]\n    Exchange --> DB\n    Exchange --> Storage[(\"ファイルストレージ\")]\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
 
-インポートとエクスポートノードは、データベースアダプタ、`UniverCollabService`、File Service、Exchange Serviceを組み立て、データベースと直接連携します。インジェクションポイントは、単一のマシンと同じです。両方のノードは、同じファイルストレージでFile Serviceを指し、両方のノードは`UniverCollabService`上で同じ認可ミドルウェアをインストールします。
+インポート／エクスポートノードは Database Adapter、`UniverCollabService`、File Service、Exchange Service を組み立て、データベースとファイルストレージに直接アクセスし、`UniverCollabService` 上に共同編集ノードと同じ権限 Middleware をインストールします。
 
-単一ノードの同時処理能力は CPU とメモリによって制限されます。容量が不足する場合やフェイルオーバーが必要な場合は、複数ノード構成へ拡張してください。
+単一ノードの同時処理能力は CPU とメモリによって制限されます。容量が不足する場合やフェイルオーバーが必要な場合は、[複数ノード](#multi-node)構成へ拡張してください。
 
-## 複数の共同編集ノード
+## 複数ノード [#multi-node]
 
-複数のコラボレーションノードは同じデータベースに対して同じコードを実行します。パブ/サブアダプタは、ノード間でルーム、プレゼンス、および放送を中継し、チケットストアはセッションチケットを共有します。 `@univerjs-pro/collaboration-cluster-redis`は、Redisの実装を提供します。すべてのノードは、実行ノードの数をカバーする同じライセンスを使用します。 [コラボレーションノード](/server/collaboration/license#nodes)を参照してください。参照実装については、[マルチノード](/server/collaboration/examples#multi-node)をご覧ください。
+複数ノードの本番環境では、負荷特性と障害ドメインに応じて **共同編集ノード**、**インポート／エクスポートノード**、**独立 Exchange Worker** の 3 層の独立プロセスに分離し、リアルタイム編集、ファイル転送、ネイティブ変換をそれぞれ個別にスケーリングします。
 
-<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12}}}%%\nflowchart LR\n    Browser([\"ブラウザー\"]) --> Gateway[\"ゲートウェイ\"]\n    subgraph Nodes[\"共同編集ノード\"]\n        direction TB\n        A[\"ノード A\"]\n        B[\"ノード B\"]\n    end\n    Gateway -->|\"共同編集リクエスト\"| A\n    Gateway --> B\n    subgraph Exchange[\"インポート/エクスポートノード\"]\n        direction TB\n        X1[\"ノード A\"]\n        X2[\"ノード B\"]\n    end\n    Gateway -->|\"インポート/エクスポートリクエスト\"| X1\n    Gateway --> X2\n    A --- PubSub[(\"pub/sub + ticket store\")]\n    B --- PubSub\n    A --> DB[(\"データベース\")]\n    B --> DB\n    X1 --> DB\n    X2 --> DB\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+<Callout title="実行可能なサンプル">
+
+[examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) で `pnpm example:multi-node` を実行すると、PostgreSQL + S3（RustFS）、Redis、RabbitMQ、Nginx、および 3 層ノードを含む複数ノード構成を Docker Compose で起動できます。詳細は[共同編集のサンプル · Multi-node](/server/collaboration/examples#multi-node)を参照してください。
+
+</Callout>
+
+<Mermaid chart={"%%{init: {\"themeVariables\": {\"fontSize\": \"14px\"}, \"flowchart\": {\"nodeSpacing\": 24, \"rankSpacing\": 40, \"padding\": 12, \"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser([\"ブラウザー\"]) --> Gateway[\"ゲートウェイ\"]\n    subgraph Collab[\"共同編集ノード × N\"]\n        A[\"共同編集ノード A\"]\n        B[\"共同編集ノード B\"]\n    end\n    subgraph Exchange[\"インポート/エクスポートノード × N\"]\n        EA[\"受付ノード A\"]\n        EB[\"受付ノード B\"]\n    end\n    subgraph Workers[\"Exchange Worker × N\"]\n        W1[\"Worker 1\"]\n        W2[\"Worker 2\"]\n    end\n    subgraph Storage[\"共有ストレージ\"]\n        DB[(\"データベース\")]\n        Obj[(\"オブジェクトストレージ\")]\n    end\n    Gateway -->|\"共同編集リクエスト\"| Collab\n    Gateway -->|\"インポート/エクスポート / ファイルリクエスト\"| Exchange\n    Collab --- PubSub[(\"pub/sub + ticket store\")]\n    Collab --> Storage\n    Exchange -->|\"キュー投入\"| MQ[(\"メッセージキュー\")]\n    MQ -->|\"消費\"| Workers\n    Exchange --> Storage\n    Workers --> Storage\n    classDef default rx:8,ry:8,stroke-width:1px\n    classDef actor fill:transparent,stroke:none\n    class Browser actor"} />
+
+### 共同編集ノード [#multi-node-collab]
+
+複数の共同編集ノードが同一のコードを実行してリアルタイム共同編集とページリクエストを処理します。`@univerjs-pro/collaboration-database-postgres-s3` を用いてメタデータを PostgreSQL に、大規模な Sheet block をオブジェクトストレージに保存する構成を推奨します。pub/sub アダプターがノード間で Room、Presence、ブロードキャストを中継し、ticket store が Session Ticket を共有します。Redis 実装は `@univerjs-pro/collaboration-cluster-redis` が提供します。すべてのノードは稼働ノード数をカバーする同一のライセンスを使用します（[共同編集ノード](/server/collaboration/license#nodes)を参照）。
 
 各コラボレーションノードは、Redis pub/sub アダプターとチケットストアをエンドポイントに渡します。アセンブリの残りの部分は変更されません。
 
@@ -58,6 +68,16 @@ const ticketStore = new RedisSessionTicketStore({ client });
 const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
 ```
 
+### インポート／エクスポートノード [#multi-node-exchange]
+
+HTTP リクエストの受付と形式変換を 2 層の独立プロセスに分離し、リクエストの同時実行数とキュー深度に応じてそれぞれ個別にスケールします。
+
+- **インポート／エクスポートノード（受付層）**：`UniverFileEndpoint` と分離モードの `UniverExchangeService` をマウントし、ファイルのアップロード／ダウンロード、リクエスト認可、共有タスクストア（`IExchangeTaskStore`）への書き込み、および純粋な JSON ジョブのメッセージキューへの投入を担当します。ゲートウェイはラウンドロビンでリクエストを振り分け、アップロードサイズ上限やタイムアウトを独立して設定できます。
+- **Exchange Worker（実行層）**：`ExchangeJobRunner` を実行してメッセージキューを消費し、ネイティブ形式変換を行います。プロセス単位の OOM 分離を得るため、1 プロセスあたりの同時実行数を `1` に設定し、キュー深度に応じてレプリカを水平スケールすることを推奨します。
+- **メッセージキューの選定**：受付と変換を疎結合するために独立したメッセージキューを使用します。パブリッククラウドでは AWS SQS などのマネージドキュー、セルフホスト環境では RabbitMQ または独立した永続化 Redis + BullMQ を推奨します。
+
+データベースとファイルストレージのみをデプロイする環境では、複数レプリカのインポート／エクスポートノードが共有 `taskStore` を通じてプロセス内で変換を実行し、任意のノードからタスク照会に応答する構成も選択できます。3 つのスケーリング形態の比較、アーキテクチャ詳細、組み立てコードは [Office インポート・エクスポート · 水平スケーリング](/server/collaboration/extensions/exchange#scaling) を参照してください。
+
 ## さらに先へ
 
-1つの非常に大きな文書は、同じノード上の小さな文書のリクエストを遅くします。 ノードプールを文書サイズで分割し、ゲートウェイは大きな文書を専用のプールにルーティングします。 ルーティングキーはユニットIDであり、すべてのプールはデータベースとパブ/サブを共有します。
+1 つの非常に大きなドキュメントは、同じノード上の小さなドキュメントのリクエストを遅くします。共同編集ノードはドキュメントサイズごとにノードプールを分割し、ゲートウェイが unit ID に基づいて大きなドキュメントを専用プールへルーティングできます（各プールはデータベースと pub/sub を共有します）。分離 Worker 構成のインポート／エクスポートでも、業務ルールやファイルメタデータに応じてジョブを別のキュープールへ振り分けられます。

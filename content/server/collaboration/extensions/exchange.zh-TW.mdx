@@ -1,27 +1,28 @@
 ---
 icon: ArrowRightLeft
 title: Office 匯入匯出
-description: 了解協同場景下 Office / PDF 匯入匯出的非同步架構與 Middleware 邊界，完成前後端對接。
+description: 了解協同場景下 Office / PDF 匯入匯出的非同步架構、Middleware 邊界與橫向擴展方式，完成前後端對接。
 ---
 
 Office 匯入匯出模組為已接入[核心協同](/server/collaboration/quick-start)與[檔案儲存](/server/collaboration/extensions/file-storage)的應用提供伺服器端格式轉換能力：使用者上傳 Excel、Word、PowerPoint 或 PDF 等檔案可直接產生協同 Unit，多人編輯後再按伺服器端已保存版本匯出回對應格式。Exchange 伺服器端套件基於 `@univerjs-pro/exchange-node` 建構，與 File 伺服器端套件一同以 **Apache-2.0** 協定開源（原始碼見 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)）；支援的產品與格式矩陣見[匯入與匯出概覽](/server/import-export#supported-formats)。
 
 <Callout title="快速路徑">
 
-- **可執行範例**：在 [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 執行 `pnpm example:exchange`，本機體驗 Office 檔案非同步匯入與匯出。
+- **單機範例**：在 [examples/exchange](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/exchange) 執行 `pnpm example:exchange`，本機體驗 Office 檔案非同步匯入與匯出。
+- **多節點範例**：在 [examples/multi-node](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/multi-node) 執行 `pnpm example:multi-node`，體驗 PostgreSQL + S3 + Redis + RabbitMQ 與獨立 Exchange Worker 的三層多節點範例。
 - **接入步驟**：已了解原理可直接跳至[接入步驟](#integration)，檢視伺服器端組裝、權限設定與瀏覽器端對接。
 
 </Callout>
 
 ## 架構與邊界 [#architecture]
 
-Exchange 與核心協同、檔案儲存執行在同一伺服器端程序中：共用 Node Transport，透過 File Service 讀寫原檔案與匯出結果，透過 Collaboration Service 建立或讀取協同 Unit，並在底層呼叫 `@univerjs-pro/exchange-node` 執行格式轉換。
+預設情況下，Exchange 與核心協同、檔案儲存執行在同一伺服器端程序中：共用 Node Transport，透過 File Service 讀寫原檔案與匯出結果，透過 Collaboration Service 建立或讀取協同 Unit，並在底層呼叫 `@univerjs-pro/exchange-node` 執行格式轉換。
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>上傳 · 任務 · 下載\"]\n\n    subgraph Server[\"業務伺服器端（同一程序）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認證 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            EE[\"Exchange<br/>Endpoint\"]\n            FE[\"File<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            ES[\"Exchange Service<br/>呼叫 exchange-node\"]\n            FS[\"File<br/>Service\"]\n        end\n\n        Transport -->|\"協同編輯\"| CE\n        Transport -->|\"任務建立 · 輪詢\"| EE\n        Transport -->|\"檔案上傳 · 下載\"| FE\n        CE --> CS\n        EE --> ES\n        FE --> FS\n        ES -.->|\"建立 / 讀取 Unit\"| CS\n        ES -.->|\"讀寫原檔案與產物\"| FS\n    end\n\n    subgraph Storage[\"持久化層\"]\n        CDB[(\"Core Adapter<br/>權威文件與變更集\")]\n        FDB[(\"Metadata + Blob<br/>檔案中繼資料與內容\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    FS --> FDB"} />
 
-1. **非同步任務模型與記憶體狀態**：建立匯入或匯出任務時，伺服器端在請求階段完成參數校驗、來源核驗與 Middleware 後立即回傳 `taskID`，格式轉換在背景執行，用戶端透過輪詢取得進度與結果（校驗失敗不會建立任務）。預設 `UniverExchangeService` 將任務狀態保存在單程序記憶體中（終態任務保留 1 小時），多副本獨立部署時需保持同一任務的路由黏性，或基於開源原始碼替換為共享任務儲存。
-2. **依賴 File 與核心 Service，匯出讀取已保存版本**：匯入時從 File Service 讀取上傳原檔案，轉換後透過核心 Service 建立新 Unit（文件內嵌圖片與附件會自動拆分存入 File Service）；匯出時從核心 Service 讀取已保存版本，轉換結果寫入 File Service 供用戶端簽發連結下載。對於 Sheets，匯出為 XLSX、CSV 與 TSV 時會透過 `@univerjs-pro/exchange-node` 重新計算公式，確保匯出檔案包含完整的計算結果（包含動態陣列／溢位結果）。任務進入終態後會自動清理暫存輸入檔案。
-3. **統一授權校驗與高負載拆分**：匯出商業授權與月度配額由 `@univerjs-pro/exchange-node` 統一校驗（HTTP 介面將其映射為 `@univerjs/protocol` 的 `ErrorCode`）。格式轉換屬於 CPU 密集型任務，高負載場景可將匯入匯出拆分為獨立節點（見[匯出授權與配額](/server/import-export/license)與[部署指引](/server/deployment)）。
+1. **非同步任務與有界排隊**：建立匯入或匯出任務時，伺服器端在請求階段完成參數校驗、來源核驗與 Middleware 後立即回傳 `taskID`，格式轉換在背景執行，用戶端透過輪詢取得結果（校驗失敗不會建立任務）。預設在程序內以有界並行與佇列執行轉換，滿載時拒絕新任務。
+2. **依賴 File 與核心 Service，匯出讀取已保存版本**：匯入時從 File Service 讀取上傳原檔案，轉換後透過核心 Service 建立新 Unit（文件內嵌圖片與附件會自動拆分存入 File Service）；匯出時從核心 Service 讀取已保存版本，轉換結果寫入 File Service 供用戶端簽發連結下載。任務進入終態後會自動清理暫存輸入檔案。
+3. **橫向擴展與統一授權**：`UniverExchangeService` 支援從單節點內建演進到多節點共享儲存（免黏性路由）以及服務與獨立 Exchange Worker 分離部署（詳見[橫向擴展](#scaling)與[部署指引](/server/deployment)）。匯出商業授權與月度配額由 `@univerjs-pro/exchange-node` 統一校驗，HTTP 介面將其映射為 `@univerjs/protocol` 的 `ErrorCode`（見[匯出授權與配額](/server/import-export/license)）。
 
 ## 路由與 Middleware [#middleware]
 
@@ -32,12 +33,12 @@ Exchange 與核心協同、檔案儲存執行在同一伺服器端程序中：�
 | HTTP 路由 | Middleware Action | 用途與策略要點 |
 | --- | --- | --- |
 | `POST /universer-api/exchange/:type/import` | `import` | 建立匯入任務前執行；校驗匯入權限與限流；傳入 `sourceUnitID`（按文件附件引用匯入）時補充校驗呼叫者對來源 Unit 的讀取權限 |
-| `POST /universer-api/exchange/:type/export` | `export` | 建立匯出任務前執行；`unitID` 匯出已先經核心 `readUnitData` 讀取文件，可補充校驗匯出權限或限流；`jsonID` 匯出透過 `context.snapshot` 提供解碼後的快照 |
+| `POST /universer-api/exchange/:type/export` | `export` | 建立匯出任務前執行；校驗 `request.unitID` 或解碼後快照中的 `unitID` 權限與限流；`jsonID` 匯出透過 `context.snapshot` 提供解碼後的快照 |
 | `GET /universer-api/exchange/task/:taskID` | — | 查詢任務進度與結果；Service 僅允許任務建立者本人查詢，其他呼叫者收到 `TASK_NOT_FOUND` |
 
 </div>
 
-匯入任務在背景建立新 Unit 時會繼續經過核心 `collabService` 的 `createUnit` Middleware；`unitID` 匯出時會先經過核心 `collabService` 的 `readUnitData` Middleware；原檔案上傳與匯出產物下載經過 `fileService` 的 `upload` / `signUrl` / `download` Middleware。三處重用應用同一套 ACL 即可形成完整權限邊界。
+原檔案上傳與匯出產物下載經過 `fileService` 的 `upload` / `signUrl` / `download` Middleware；任務在背景（或獨立 Exchange Worker 中）建立或讀取協同 Unit 時，仍會經過 `collabService` 的 `createUnit` / `readUnitData` Middleware。三處重用應用同一套 ACL 即可形成完整權限邊界。
 
 ## 接入步驟 [#integration]
 
@@ -70,13 +71,13 @@ transport.register(fileEndpoint);
 transport.register(exchangeEndpoint);
 ```
 
-- **PDF 支援與上傳限制**：需要轉換 PDF 時額外安裝 `@univerjs-pro/exchange-pdf-node-binding` 並在伺服器端入口執行 `import "@univerjs-pro/exchange-node/pdf"`；檔案上傳體積（`maxUploadBytes`）、逾時（`uploadTimeoutMs`）以及 PostgreSQL / S3 生產儲存設定均在[檔案儲存](/server/collaboration/extensions/file-storage#integration)的 `UniverFileEndpoint` 與 `UniverFileService` 中統一設定。
+- **PDF、License 與上傳限制**：需要轉換 PDF 時，在執行轉換的程序（單節點服務或獨立 Exchange Worker）中額外安裝 `@univerjs-pro/exchange-pdf-node-binding` 並在入口執行 `import "@univerjs-pro/exchange-node/pdf"`；匯出 License（`UNIVER_LICENSE` / `UNIVER_LICENSE_KEY`）同樣設定在執行轉換的程序中。檔案上傳體積（`maxUploadBytes`）、逾時（`uploadTimeoutMs`）以及 PostgreSQL / S3 生產儲存設定均在[檔案儲存](/server/collaboration/extensions/file-storage#integration)中統一設定。
 - **WebP 圖片**：若文件包含 WebP 圖片，請確保任何自訂儲存或代理伺服器的 MIME 白名單皆允許 `image/webp`。
-- **停機釋放順序**：停機時按與組裝相反的順序釋放，先排空 `transport`，再釋放 `exchangeService`，最後釋放其依賴的 `fileService` 與核心服務：
+- **停機釋放順序**：停機時按與組裝相反的順序釋放，先排空 `transport`，再釋放 `exchangeService`，最後釋放其依賴的 `fileService` 與核心服務。無參數呼叫 `dispose()` 會立即中止在途轉換；生產停機傳入 `timeoutMs` 等待在途任務完成：
 
 ```ts
 await transport.dispose();
-await exchangeService.dispose();
+await exchangeService.dispose({ timeoutMs: 30_000 });
 await fileService.dispose();
 ```
 
@@ -103,11 +104,16 @@ exchangeService.use("import", async (context, next) => {
 });
 
 exchangeService.use("export", async (context, next) => {
-  if (
-    "unitID" in context.request &&
-    !(await acl.canExport(context.userID, context.request.unitID))
-  ) {
-    throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+  if ("unitID" in context.request) {
+    if (!(await acl.canExport(context.userID, context.request.unitID))) {
+      throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+    }
+  } else {
+    // jsonID 由用戶端上傳，snapshot.unitID 可能指向尚未入庫的本機文件，僅在服務端存在該 Unit 時校驗
+    const snapshotUnitID = context.snapshot?.snapshot.unitID;
+    if (snapshotUnitID && !(await acl.canExportIfExists(context.userID, snapshotUnitID))) {
+      throw new CollabError("PERMISSION_DENIED", "Export is not allowed");
+    }
   }
   await next();
 });
@@ -153,3 +159,106 @@ if (exported) univerAPI.downloadFile(exported, unitId, ExchangeFormat.XLSX);
 - **自訂路由、輪詢逾時與 OLE 附件**：見[瀏覽器設定與 OLE 附件](/server/import-export/browser)；文件含圖片或附件時需同時完成[檔案儲存瀏覽器端對接](/server/collaboration/extensions/file-storage#web-file-storage)。
 - **匯出配額與錯誤處理**：監聽 `IExchangeService.requestState$` 並按 `ErrorCode` 處理授權或配額報錯，見[匯出授權與配額](/server/import-export/license#export-errors)。
 - **其他產品與完整範例**：Docs、Slides、Boards、Bases 和 PDFs 的外掛與 Facade 入口見[匯入與匯出支援格式](/server/import-export#supported-formats)下方的產品指南；完整互動參考 [examples/exchange/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/exchange/web/main.ts)。
+
+## 橫向擴展 [#scaling]
+
+`UniverExchangeService` 支援三種部署形態，可隨負載逐步演進（與協同節點的整體拓撲見[部署指引](/server/deployment)）：
+
+<div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:last-child]:min-w-52">
+
+| 部署形態 | 組裝方式 | 適用場景 |
+| --- | --- | --- |
+| 單節點內建（預設） | `new UniverExchangeService({ collabService, fileService })` | 開發測試、輕量單機應用 |
+| 多節點共享儲存 | 為每個節點注入共享 `taskStore`（`IExchangeTaskStore`） | 多副本應用，希望免黏性路由且不引入訊息佇列 |
+| 服務與 Worker 分離 | Service 傳 `{ fileService, taskStore, dispatcher }`；Worker 建立 `ExchangeJobRunner` | 大檔案、高並行、需要 OOM 隔離與獨立擴縮容的生產環境 |
+
+</div>
+
+### 多節點共享儲存
+
+為每個節點注入同一個持久化 `taskStore`（如基於 PostgreSQL 或 Redis 實作 `IExchangeTaskStore`）並共用同一份 File 儲存，任意節點均可回應 `getTask`，無需黏性路由；排隊中的作業仍在受理節點本機執行：
+
+```ts
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+
+// `taskStore` 為應用實作的共享 `IExchangeTaskStore`；其餘組裝與單節點一致
+const exchangeService = new UniverExchangeService({
+  collabService,
+  fileService,
+  taskStore,
+});
+```
+
+### 服務與 Worker 分離
+
+高並行或大檔案場景下，將 HTTP 受理與格式轉換拆到兩類獨立程序：Exchange Service 節點接收 HTTP 請求，完成校驗、鑑權與任務落庫，將純 JSON `ExchangeJob` 推入訊息佇列；獨立 **Exchange Worker** 程序消費佇列並按執行租約執行轉換（每個任務最多執行一次）。PostgreSQL + Redis + RabbitMQ + S3 可執行範例見 [Multi-node](/server/collaboration/examples#multi-node)。
+
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"瀏覽器<br/>上傳 · 輪詢 · 下載\"]\n    Service[\"Exchange Service × N<br/>校驗 · 鑑權 · 派發\"]\n    MQ[(\"訊息佇列<br/>ExchangeJob\")]\n    Worker[\"Exchange Worker × N<br/>ExchangeJobRunner<br/>轉換 · PDF · License\"]\n    TS[(\"Task Store<br/>任務狀態 · 租約\")]\n    Storage[(\"共享儲存<br/>Core DB · File Storage\")]\n\n    Browser <-->|\"HTTP\"| Service\n    Service -->|\"入佇列\"| MQ\n    MQ -->|\"消費\"| Worker\n    Service -->|\"寫入 / 查詢\"| TS\n    Worker -->|\"認領 · 續租 · 終態\"| TS\n    Service -.->|\"核驗上傳\"| Storage\n    Worker -->|\"讀寫 Unit 與檔案\"| Storage"} />
+
+**1. Exchange Service 節點**（僅受理請求並派發作業）：
+
+```ts
+import {
+  UniverExchangeService,
+  type ExchangeJob,
+  type IExchangeJobDispatcher,
+} from "@univerjs-pro/collaboration-exchange-service";
+
+// `fileService`、`taskStore` 與訊息佇列用戶端 `queue`（BullMQ、SQS、PG 佇列等）由應用提供
+const dispatcher: IExchangeJobDispatcher = {
+  async dispatch(job: ExchangeJob) {
+    await queue.publish("exchange-jobs", JSON.stringify(job));
+  },
+};
+
+const exchangeService = new UniverExchangeService({
+  fileService,
+  taskStore,
+  dispatcher,
+});
+```
+
+**2. Exchange Worker 程序**（獨立部署、消費佇列並執行轉換）：
+
+```ts
+import { ExchangeJobRunner, type ExchangeJob } from "@univerjs-pro/collaboration-exchange-service";
+
+// `collabService`、`fileService`、`taskStore` 指向與協同/受理節點相同的資料庫與物件儲存
+const runner = new ExchangeJobRunner({
+  collabService,
+  fileService,
+  taskStore,
+});
+
+// 單 Worker 程序消費並行數設為 1，透過多副本橫向擴展（完整 RabbitMQ 消費實作見 examples/multi-node）
+const consumer = queue.consume(
+  "exchange-jobs",
+  async (message) => {
+    const job = parseExchangeJob(message.body);
+    if (!job) {
+      await message.nack({ requeue: false });
+      return;
+    }
+    try {
+      await runner.run(job);
+      await message.ack();
+    } catch {
+      await message.nack({ requeue: false });
+    }
+  },
+  { concurrency: 1 },
+);
+
+process.once("SIGTERM", async () => {
+  await consumer.stop(); // 停止拉取新訊息，保留通道等待在途 ack
+  await runner.dispose({ timeoutMs: 30_000 });
+  await consumer.close(); // 等待在途處理與 ack 完成後關閉通道
+});
+```
+
+生產落地要點：
+
+- **訊息佇列選型與隔離**：使用獨立訊息佇列承載作業，支援單筆預取（`prefetch = 1`）、手動確認與死信佇列（DLQ）；公有雲可選 AWS SQS，自託管建議 RabbitMQ 或獨立持久化 Redis + BullMQ。
+- **跨程序 `customData`**：分離模式下只寫入純 JSON 欄位；需按白名單裁剪欄位時，在兩端同時設定 `contextCodec`（通用原則見 [Middleware 與 Event](/server/collaboration/middleware-and-events)）。
+- **程序隔離與記憶體回收**：分離模式下將每個 **Exchange Worker** 程序消費並行數設為 `1`，可在程序邊界隔離大檔案 OOM，並在空閒視窗按 RSS 閾值或任務批數優雅退出重啟以回收原生高水位記憶體；內建模式則在目前服務程序內並行執行。需要隔離不同負載時，可在 `dispatcher` 中結合業務規則或檔案中繼資料路由至不同佇列池；耗時、記憶體與池規格參考見[匯入匯出效能測試報告](/server/import-export/performance)。
+- **完整 SPI 與進階設定**：`IExchangeTaskStore` 契約、租約設定與直接 Service API 見 `@univerjs-pro/collaboration-exchange-service` 套件 README 與 TypeScript 類型定義。
