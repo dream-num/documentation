@@ -109,6 +109,7 @@ const zhTWMessages = {
       'data-validation': '資料驗證',
       drawing: '圖片',
       filter: '篩選',
+      'filter-view': '篩選檢視',
       'find-replace': '尋找與取代',
       'hyper-link': '超連結',
       note: '註解',

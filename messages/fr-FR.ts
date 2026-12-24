@@ -113,6 +113,7 @@ const frFRMessages = {
       'data-validation': 'Validation des données',
       drawing: 'Images',
       filter: 'Filtre',
+      'filter-view': 'Vues filtrées',
       'find-replace': 'Rechercher et remplacer',
       'hyper-link': 'Hyperliens',
       note: 'Notes',
