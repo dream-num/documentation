@@ -14,6 +14,9 @@ Fields define the schema of a Base table. Each field has a type, a configuration
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | Limit the files that the attachment picker offers. |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | Maximum attachment size, in bytes. |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | Upload an attachment and return its metadata. |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | Remote directory provider for paginated Person and Group search and ID resolution. Omit to use static `personOptions` and `groupOptions`. |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | Searches one page of visible people or groups matching `kind`, `query`, `offset`, `limit`, and optional `signal`. |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | Resolves saved member `ids` for `kind` without enumerating unrelated directory entries. |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | The people that the Person picker offers. |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | Stable ID that identifies this option. |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | Name displayed in the picker. |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### People and groups
 
-Pass the picker candidates through the `personOptions` and `groupOptions` options of the Bases UI plugin. Each item has `id`, `name`, and an optional `avatar`. These options control only what the pickers display; login and access permissions remain the responsibility of the application.
+For small static lists, pass picker candidates through the `personOptions` and `groupOptions` options of `UniverBasesUIPlugin`. Each item has `id`, `name`, and an optional `avatar`.
+
+For large or permission-scoped directories, supply a `peopleProvider` (`IBasePeopleProvider`) instead of preloading every user or group. The picker calls `searchPeople()` on demand with `{ kind, query, offset, limit, signal }` and calls `resolvePeople()` with `{ kind, ids, signal }` to hydrate display names and avatars for saved IDs without enumerating the full directory.
+
+You can pass `peopleProvider` when registering `UniverBasesUIPlugin` or update it at runtime through `univerAPI.getBaseUI().setPeopleProvider(provider)` (for example when the signed-in viewer changes). Pass `undefined` to restore static `personOptions` and `groupOptions`:
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// Configure during plugin registration
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// Or switch at runtime (pass undefined to fall back to static options)
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+These options control only what the pickers display and resolve; authentication and access permissions remain the responsibility of the host application.
 
 ## Field types
 

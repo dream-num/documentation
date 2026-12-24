@@ -23,17 +23,29 @@ description: Univer エディターを共同編集サービスに接続し、複
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | ビルトインの衝突回復通知を表示します。 |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | リモート共同編集者のカーソル色を上書きします。`undefined` の場合は組み込みのカラーパレットにフォールバックします。 |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | リモート共同編集者の Sheets/Docs カーソルラベルを上書きします（同期・非同期の両方に対応）。`undefined` の場合はメンバーのデフォルト名にフォールバックします。 |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverSheetsCollaborationPreset } from '@univerjs/preset-sheets-collaboration'
 
-const collaborationPreset = UniverSheetsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverSheetsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
 
-const collaborationPreset = UniverDocsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverDocsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 デフォルトでは、UI は、理由を名前付ける矛盾した通知を示しています。 キャッシュクリーンアップが成功した後に通知が再ロードされ、クリーンアップが失敗した場合に再試行されます。 アプリケーション内の回復フローを実行するには、既存の初期化で `enableDefaultConflictUI: false` を設定し、イベントを直接処理します。
@@ -74,18 +86,25 @@ univer.registerPlugin(UniverCollaborationClientPlugin, {
 
 これらのオプションを既存のクライアント登録に追加し、ソケットとエンドポイントの設定を維持します。 シートとDocsのコラボレーションプリセットは、200 msのバッチ遅延を使用し、承認のタイムアウトオプションを露出させないため、これらのタイムアウトをカスタマイズするにはプラグインモードが必要です。
 
-### 競合復旧の通知 [#client-conflict-notices]
+### 競合復旧の通知とリモートカーソル [#client-conflict-notices]
 
 `UniverCollaborationClientUIPlugin`
 
 | <span data-config-options="">オプション</span> | 型 | 既定値 | 動作 |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | ビルトインの衝突回復通知を表示します。 |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | リモート共同編集者のカーソル色を上書きします。`undefined` の場合は組み込みのカラーパレットにフォールバックします。 |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | リモート共同編集者の Sheets/Docs カーソルラベルを上書きします（同期・非同期の両方に対応）。`undefined` の場合はメンバーのデフォルト名にフォールバックします。 |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverCollaborationClientUIPlugin } from '@univerjs-pro/collaboration-client-ui'
 
-univer.registerPlugin(UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false })
+univer.registerPlugin(UniverCollaborationClientUIPlugin, {
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ## 同じドキュメントの作成と表示
@@ -126,6 +145,33 @@ if (!workbook) throw new Error('Document could not be loaded')
 インポートしたファイルを複数人で共同編集するには、変換後のデータから共同編集ドキュメントを作成します。詳細は [Office インポート・エクスポート](/server/collaboration/extensions/exchange)を参照してください。コメントと履歴はそれぞれ専用のプラグイン、サーバー側サービス、権限が必要であり、[共同編集の拡張モジュール](/server/collaboration/extensions)に従って組み込みます。
 
 [シート](/guides/sheets/features/edit-history)、[ドキュメント](/guides/docs/features/edit-history)、[スライド](/guides/slides/features/edit-history), [ボード](/guides/boards/features/edit-history)および[ベース](/guides/bases/features/edit-history)ガイドを参照してください。 [PDF の履歴](/guides/pdfs/features/edit-history)は、今日カバーするものを参照してください。
+
+### プログラムによるバージョン履歴 [#web-history]
+
+`@univerjs-pro/edit-history/facade` をインポートすると、`univerAPI.getUnitHistory(unitId, query?)` で履歴ページの一覧を取得し、`univerAPI.restoreUnitRevision(unitId, revision)` で読み込み済みの共同編集ユニットを過去のリビジョンへ復元できます。復元を実行すると新しいサーバーリビジョンが作成され、置換後のユニットが同期を完了するまでローカル編集がブロックされます。また、この操作は元に戻す・やり直しできないため、完了後にユニットの Facade を再取得してください。サーバー側で復元がコミットされた後にローカルユニットの再読み込みが失敗した場合、`restoreUnitRevision()` は `committedRevision` を保持した `RevisionRestoreReloadError` をスローするため、ホスト側は処理を続行する前にユニットを再読み込みできます。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const page = await univerAPI.getUnitHistory(unitId)
+if (page.hasMore) {
+  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+}
+
+try {
+  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+} catch (error) {
+  if (error instanceof RevisionRestoreReloadError) {
+    // 続行する前に error.committedRevision と同期するためユニットを再読み込み
+    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
+  } else {
+    throw error
+  }
+}
+```
+
+詳細は [FUniver.getUnitHistory](/reference/facade/univer#getunithistory)、[FUniver.restoreUnitRevision](/reference/facade/univer#restoreunitrevision)、および[バージョン履歴](/server/collaboration/extensions/history#web-history)を参照してください。
 
 ## 同期状態と再送 [#sync-status]
 

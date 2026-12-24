@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### Uso
 
-`UniverDocsCollaborationPreset` ya incluye la historia UI y los plugins que depende. Mantenga el editor existente y la configuración de licencia. Si el preset ya está registrado, actualice ese registro en lugar de registrar el preset o los plugins de historia por segunda vez.
+`UniverDocsCollaborationPreset` ya incluye la historia UI y los plugins que depende. Mantenga el editor existente y la configuración de licencia. Si el preset ya está registrado, actualice ese registro en lugar de registrar el preset o los plugins de historia por segunda vez. Este preset también incluye `@univerjs-pro/edit-history/facade` y acepta `getCollabCursorColor` y `getCollabCursorName` para `UniverCollaborationClientUIPlugin`.
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -139,6 +139,48 @@ Abrir la historia del menú del editor y seleccionar una versión para inspeccio
 Para verificar la integración, editar párrafos, formatear o tablas, esperar la colaboración para confirmar los cambios, luego inspeccionar la lista de historia y el contenido de la versión. Reabrir la aplicación y reiniciar el servicio para confirmar que los datos persisten. Restaurar una versión anterior y confirmar que una sesión en otro navegador recibe el estado restaurado.
 
 Si la lista está vacía, primero compruebe si la historia fue registrada para este documento, luego comprueba el documento ID y la URL del servicio. Si las versiones pueden ser vistas pero la restauración falla, compruebo los permisos de restauración y la conexión de colaboración. La historia de la lectura también requiere autorización, porque las versiones anteriores pueden contener datos que se han borrado.
+
+### Consultar y restaurar mediante Facade [#list-and-restore-facade]
+
+Consulta el historial paginado con `univerAPI.getUnitHistory(unitId, query?)` y restaura una unidad colaborativa a una revisión registrada mediante `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. En modo Plugin, importa `@univerjs-pro/edit-history/facade` (`UniverDocsCollaborationPreset` ya lo incluye).
+
+- **Paginación**: pasa `lastLabel: page.lastLabel` mientras `page.hasMore` sea `true`. También puedes filtrar por `userIds` u `origin` en `query`.
+- **Restauración irreversible**: la llamada debe iniciarse con conexión activa, crea una nueva revisión en el servidor y **no se puede deshacer ni rehacer**; la edición local queda bloqueada mientras se sincroniza la unidad reemplazada.
+- **Volver a obtener Facades**: una restauración exitosa reemplaza la instancia cargada, así que obtén de nuevo las referencias Facade después de restaurar.
+- **Error de recarga**: captura `RevisionRestoreReloadError` de `@univerjs-pro/collaboration`. Cuando se lanza, el servidor ya confirmó `error.committedRevision`; recarga la unidad antes de continuar en lugar de reenviar la restauración.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// Obtén la primera página y pagina con lastLabel cuando hasMore sea true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Vuelve a obtener la Facade de la unidad tras la restauración
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Se requiere recargar la revisión confirmada:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## Comparar snapshots [#compare-snapshots]
 

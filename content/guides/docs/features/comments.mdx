@@ -133,7 +133,7 @@ Configure the [mobile editor](/guides/docs/getting-started/installation#mobile-s
 
 ## Comment Facade [#comment-facade]
 
-Import the shared comment Facade and the product Facade before calling these methods. The product helpers create stable anchors, and the shared API handles replies, updates, resolution, and deletion. `getComments()` reads local state. `listCommentsAsync()` synchronizes threads that are already known through the configured data source; it does not discover every thread on the server.
+Import the shared comment Facade and the product Facade before calling these methods. The product helpers create stable anchors, and the shared API handles replies, updates, resolution, deletion, attachments, and emoji reactions. `getComments()` reads local state. `listCommentsAsync()` synchronizes threads that are already known through the configured data source; it does not discover every thread on the server.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // Attachment-only comments are valid when at least one attachment ID is provided
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+Pass `replyToCommentId` in `replyCommentAsync()` to target a specific root comment or reply within the thread, and pass `attachments` (resource ID strings) when creating, replying to, or updating a comment. Leaving `content` empty (`''`) is allowed whenever `attachments` is non-empty.
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,10 +163,56 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### Emoji reactions [#reactions]
+
+Query and toggle emoji reactions on loaded comments through `getCommentReactionsAsync()` and `setCommentReactionAsync()`, and listen for local or remote reaction changes via `univerAPI.Event.CommentReactionsChanged`:
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+Both reaction methods return `{ supported: false }` when the configured data source does not support reactions. Pass `active: false` to remove the current viewer's reaction.
+
+To customize comment headers, reply attachments, links, item menus, or editor toolbars in the UI, register host UI slots exported by [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui).
+
+## Commenter-only permissions [#commenter-permissions]
+
+Comment actions are governed by `UnitAction.Comment` independently of document text editing (`UnitAction.Edit`):
+
+- Granting `UnitAction.Comment` without `UnitAction.Edit` authorizes pure comment-decoration updates in both the Docs permission controller and `@univerjs-pro/collaboration-service`, allowing commenters to anchor and remove comment highlights on read-only documents.
+- Revoking `UnitAction.Comment` blocks creating or removing document comments even when `UnitAction.Edit` is granted.
+
+## Detached discussions [#detached-discussions]
+
+If the text range that a comment is anchored to is deleted from the document, the thread is not discarded: it remains visible in the comment sidebar with the quote placeholder `"Original text unavailable"` until a user explicitly deletes the thread. Undoing the text deletion re-attaches the comment decoration and restores the original quote automatically.
 
 ## Shared discussions [#shared-discussions]
 

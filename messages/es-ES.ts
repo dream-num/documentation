@@ -115,6 +115,7 @@ const esESMessages = {
       'data-validation': 'Validación de datos',
       drawing: 'Imágenes',
       filter: 'Filtro',
+      'filter-view': 'Vistas de filtro',
       'find-replace': 'Buscar y reemplazar',
       'hyper-link': 'Hipervínculos',
       note: 'Notas',

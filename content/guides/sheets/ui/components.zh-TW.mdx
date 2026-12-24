@@ -66,9 +66,40 @@ univerAPI.registerComponent('MyVue3Component', Vue3Component, {
 })
 ```
 
+為了讓已註冊的 Vue 3 元件能繼承外層 Vue 應用程式上下文（`provide`/`inject`、Pinia、Vue Router、全域元件與指令），並在 React 重新渲染時保留已掛載元件的狀態，請使用 `createVueHost()` 建立 Vue 宿主、將 `host` 傳入 `UniverVue3AdapterPlugin`，並在應用程式元件樹中渲染 `<VueHost />`：
+
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+const containerRef = ref<HTMLDivElement | null>(null)
+let univerInstance: { dispose: () => void } | null = null
+
+onMounted(() => {
+  // 建立 Univer 實例後，將 `host` 傳入 UniverVue3AdapterPlugin
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+  univerInstance = univer
+})
+
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
+</script>
+
+<template>
+  <div ref="containerRef" style="height: 600px" />
+  <VueHost />
+</template>
+```
+
+掛載點可以在 `<VueHost />` 掛載之前先行註冊。請為每個 Vue 元件樹建立一個宿主，並將 `<VueHost />` 渲染在希望自訂元件能夠存取的 Provider 內部。
+
 #### Vue 2.x
 
-Vue 2.x 已停止維護，Univer 目前未提供 Vue 2.x 的 UI 介面卡外掛。可以編寫自定義外掛完成適配，下面的程式碼可作為參考：
+Vue 2.x 已停止維護，Univer 目前未提供 Vue 2.x 的 UI 介面卡外掛。可以編寫自訂外掛完成適配，下面的程式碼可作為參考：
 
 ```typescript title="ui-adapter-vue2.ts"
 import { DependentOn, Inject, Injector, Plugin } from '@univerjs/core'
@@ -195,9 +226,15 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
 })
 ```
 
+註冊 Web Components 時請留意下列介面卡行為：
+
+- **有效的連字號標籤名稱**：`componentKey`（`name`）為必填項（傳入空字串將拋出錯誤），且必須是包含連字號的有效自訂元素標籤名稱（例如 `my-web-component`）。
+- **屬性指派與更新**：Univer 會在 `connectedCallback` 執行前，直接將元件 props 指派為自訂元素上的 DOM 屬性，並就地比對更新 props，不會中斷連線或重新連接元素。
+- **標籤衝突隔離**：若請求的標籤名稱已在 `customElements` 中定義給不同的建構函式，介面卡會將註冊隔離至唯一的後綴標籤名稱下，而不會拋出重複定義錯誤。
+
 ### Angular [#angular]
 
-`@angular/elements` 的 `createCustomElement` 將 Angular 元件包裝為自定義元素。用 Univer 的 Web Component 介面卡註冊該元素後，Angular 元件即可顯示在 Univer 的側邊欄或對話方塊中。
+`@angular/elements` 的 `createCustomElement` 將 Angular 元件包裝為自訂元素。用 Univer 的 Web Component 介面卡註冊該元素後，Angular 元件即可顯示在 Univer 的側邊欄或對話方塊中。
 
 `@angular/elements` 的版本需與 `@angular/core` 一致，`@univerjs/ui-adapter-web-component` 的版本需與其他 Univer 包一致。
 
@@ -237,13 +274,13 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-保留註冊控制代碼和側邊欄控制代碼，不再需要時分別呼叫 `dispose()`。自定義元素在每個應用中只需註冊一次，名稱必須包含連字元，並且不能與 Angular 元件的 selector 相同。
+保留註冊控制代碼和側邊欄控制代碼，不再需要時分別呼叫 `dispose()`。其名稱必須包含連字號，並且不能與 Angular 元件的 selector 相同。若相同的標籤名稱已定義給其他元素建構函式，介面卡會將此註冊隔離至帶後綴的標籤名稱下。
 
 Angular Elements 將輸入對映為元素屬性，將輸出對映為 DOM 的 `CustomEvent` 事件。Univer 的介面卡會設定這些屬性，但不會自動訂閱 Angular 的輸出，需要時由應用自行橋接這些事件。
 
 ## 使用自訂元件
 
-以下方法用於將自定義元件放入 Univer 渲染的位置，從而擴充套件和定製介面。
+以下方法用於將自訂元件放入 Univer 渲染的位置，從而擴充套件與客製化介面。
 
 <Callout type="warning" title="注意事項">
 
@@ -255,7 +292,7 @@ Angular Elements 將輸入對映為元素屬性，將輸出對映為 DOM 的 `Cu
 
 ### 添加自訂選單項目
 
-頂部選單欄（Ribbon）和右鍵選單（Context Menu）都可以承載自定義元件。選單項由外掛註冊，因此新增選單項需要編寫自定義外掛。[新增自定義選單項的最佳實踐](/blog/custom-plugin)可以作為起點。
+頂部選單欄（Ribbon）和右鍵選單（Context Menu）都可以承載自訂元件。選單項由外掛註冊，因此新增選單項需要編寫自訂外掛。[新增自訂選單項的最佳實踐](/blog/custom-plugin)可以作為起點。
 
 ### 替換內建元件
 
@@ -339,11 +376,11 @@ dialog.dispose()
 
 #### 將彈出框附加到儲存格
 
-`FRange.attachPopup` 將自定義彈出框附加到指定的單元格範圍。
+`FRange.attachPopup` 將自訂彈出框附加到指定的儲存格範圍。
 
-- Popup 是依附在單元格上的臨時 DOM 元素，通常用於顯示臨時狀態資訊，不支援持久化儲存。
+- Popup 是依附在儲存格上的臨時 DOM 元素，通常用於顯示臨時狀態資訊，不支援持久化儲存。
 - 方法簽名是 [`FRange.attachPopup(popup: IFCanvasPopup)`](https://docs.univer.ai/reference/facade/range#attachpopup)。
-- Popup 附著在單元格的四邊，被遮擋時會自動調整位置和方向。
+- Popup 附著在儲存格的四邊，被遮擋時會自動調整位置和方向。
 
 ```tsx
 // [!code word:MyCustomPopupComponent]
@@ -369,7 +406,7 @@ disposable.dispose()
 
 #### 附加警告彈出框
 
-`FRange.attachAlertPopup` 在指定範圍的起始單元格上附加警告彈出框。
+`FRange.attachAlertPopup` 在指定範圍的起始儲存格上附加警告彈出框。
 
 ```typescript
 const fWorkbook = univerAPI.getActiveWorkbook()

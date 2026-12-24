@@ -79,6 +79,8 @@ const collaborationPreset = UniverSheetsCollaborationPreset({
 | --- | --- | --- | --- |
 | `universerEndpoint` | `string` | `window.location.origin` | Базовый URL сервера совместной работы. |
 | `univerContainerId` | `string` | `'app'` | DOM ID контейнера редактора. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Настраивает цвет курсора удалённых участников. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Синхронно или асинхронно определяет отображаемое имя курсора. |
 
 Добавьте `collaborationPreset` в массив `presets` существующего вызова `createUniver()` и объедините `CollaborationLocale` с соответствующим входом в локальную строку. Установите `universerEndpoint` на базовый URL сервера и `univerContainerId` к идентификатору контейнера редактора. Предустановленный URL-адрес истории в виде `{universerEndpoint}/universer-api/history`, поэтому используйте режим плагина, когда требуется пользовательский `historyServerUrl` или `viewerPlugins`. Дополнительные службы, описанные выше, остаются необходимыми.
 
@@ -147,6 +149,48 @@ univer.registerPlugin(UniverSheetsHistoryUIPlugin, {
 Чтобы проверить интеграцию, отредактировать значение ячейки, формулу или некоторое форматирование, дождитесь совместной работы, чтобы подтвердить изменение, а затем проверьте список истории и содержание версии. Откройте приложение и перезагрузите сервис, чтобы подтвердить, что все данные сохранились. Восстановите более раннюю версию и подтвердите, что другая сессия браузера получает восстановленное состояние.
 
 Если список пуст, сначала проверьте, была ли история записана для этого документа вообще, затем проверьте идентификатор документа и URL-адрес службы. Если просмотр работает, но восстановление не удается, проверьте разрешения на восстановление и соединение для совместной работы. Чтение истории также требует авторизации, потому что более старые версии могут содержать данные, которые с тех пор были удалены.
+
+### Просмотр и восстановление через Facade [#list-and-restore-facade]
+
+Запрашивайте постраничную историю версий с помощью `univerAPI.getUnitHistory(unitId, query?)` и восстанавливайте совместный документ до записанной ревизии через `univerAPI.restoreUnitRevision(unitId, target.endRevision)`. В режиме плагинов импортируйте `@univerjs-pro/edit-history/facade` (`UniverSheetsCollaborationPreset` уже включает этот вход).
+
+- **Пагинация**: передавайте `lastLabel: page.lastLabel`, пока `page.hasMore` равно `true`. В `query` также доступны фильтры `userIds` и `origin`.
+- **Восстановление без отмены**: вызов должен выполняться при активном подключении, создаёт новую ревизию на сервере и **не поддерживает отмену или повтор**; локальное редактирование блокируется на время синхронизации заменяемого документа.
+- **Повторное получение Facade**: успешное восстановление заменяет загруженный экземпляр документа, поэтому после него необходимо заново получить ссылки Facade.
+- **Обработка ошибки перезагрузки**: перехватывайте `RevisionRestoreReloadError` из `@univerjs-pro/collaboration`. При этой ошибке сервер уже зафиксировал `error.committedRevision` — перезагрузите документ вместо повторного вызова восстановления.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const workbook = univerAPI.getActiveWorkbook()
+if (!workbook) throw new Error('No active unit')
+const unitId = workbook.getId()
+
+// Загрузите первую страницу и листайте через lastLabel, пока hasMore === true
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Заново получите Facade после замены экземпляра
+    const restored = univerAPI.getActiveWorkbook()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('Требуется перезагрузка для зафиксированной ревизии:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## Сравнение снимков [#compare-snapshots]
 

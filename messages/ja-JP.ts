@@ -114,6 +114,7 @@ const jaJPMessages = {
       'data-validation': 'データ検証',
       drawing: '画像',
       filter: 'フィルター',
+      'filter-view': 'フィルタビュー',
       'find-replace': '検索と置換',
       'hyper-link': 'ハイパーリンク',
       note: 'メモ',

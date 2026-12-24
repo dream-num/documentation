@@ -45,11 +45,31 @@ Vue 组件需要通过适配器注册。安装并注册 `@univerjs/ui-adapter-vu
 npm install @univerjs/ui-adapter-vue3
 ```
 
-```typescript
-import { UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+如需让挂载在 Univer 内部的 Vue 组件继承你的 Vue 应用上下文（例如 Pinia、Vue Router、i18n 和 `provide`/`inject`），请使用 `createVueHost()` 创建宿主，将 `host` 传给 `UniverVue3AdapterPlugin`，并在目标 Vue Provider 树内渲染 `<VueHost />`：
 
-univer.registerPlugin(UniverVue3AdapterPlugin)
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+
+onMounted(() => {
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+})
+
+onBeforeUnmount(() => {
+  univer.dispose()
+})
+</script>
+
+<template>
+  <div id="app" style="height: 600px" />
+  <VueHost />
+</template>
 ```
+
+如果省略 `host`（`univer.registerPlugin(UniverVue3AdapterPlugin)`），适配器会直接通过 Vue 独立的 `render()` 将各组件渲染到 Univer 挂载点中，不会继承宿主应用的 Provider。
 
 注册 Vue 组件时，将 `framework` 选项设为 `'vue3'`：
 
@@ -176,7 +196,7 @@ import { UniverWebComponentAdapterPlugin } from '@univerjs/ui-adapter-web-compon
 univer.registerPlugin(UniverWebComponentAdapterPlugin)
 ```
 
-注册 Web Component 时，将 `framework` 选项设为 `'web-component'`：
+注册 Web Component 时，将 `framework` 选项设为 `'web-component'`。`componentKey` 为必填项，且必须是包含连字符的有效自定义元素标签名（省略名称会抛出错误）：
 
 ```tsx
 class WebComponent extends HTMLElement {
@@ -194,6 +214,11 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
   framework: 'web-component',
 })
 ```
+
+Web Component 适配器会自动处理生命周期与 DOM 隔离：
+
+- **标签隔离**：保留 `window.customElements` 中已有的定义。若同一标签名下已注册了其他构造函数，适配器会使用带后缀的隔离标签名（`<name>-univer-<n>`）定义新的构造函数，从而避免多个 Univer 实例或宿主元素发生冲突。
+- **DOM 属性 diff 更新**：初始 props 会在元素挂载到 DOM 之前直接赋值为元素属性（确保首次 `connectedCallback` 能读取到它们）。后续渲染仅写入值发生变化的属性，将已移除的属性重置为 `undefined`，并在插件销毁时移除已挂载的元素。
 
 ### Angular [#angular]
 
@@ -237,7 +262,7 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-保留返回的注册句柄和侧边栏句柄，不再需要时分别调用 `dispose()` 释放。每个应用只注册一次该元素，名称必须包含连字符，并且不能与 Angular 组件的 selector 相同。
+保留返回的注册句柄和侧边栏句柄，不再需要时分别调用 `dispose()` 释放。组件 key 必须包含连字符，并且不能与 Angular 组件的 selector 相同。由于 Web Component 适配器会自动隔离冲突的标签名，多个 Univer 实例可以注册 Angular 自定义元素而不会在 `window.customElements` 上发生冲突。
 
 Angular Elements 将输入映射为元素属性，将输出转换为 DOM 的 `CustomEvent` 事件。Univer 的适配器会设置属性，但不会订阅 Angular 的输出。需要时应由应用自行订阅这些事件。
 

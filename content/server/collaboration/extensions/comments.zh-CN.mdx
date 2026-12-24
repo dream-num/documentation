@@ -4,7 +4,7 @@ title: 批注评论
 description: 了解批注评论的分存架构、实时推送与 Middleware 边界，完成前后端对接。
 ---
 
-Thread Comment 模块为已接入[核心协同](/server/collaboration/quick-start)的文档提供多人批注讨论能力：支持在文档内容上发起评论、回复、编辑、标记解决与删除，并向在线协作者实时推送更新。
+Thread Comment 模块为已接入[核心协同](/server/collaboration/quick-start)的文档提供多人批注讨论能力：支持在文档内容上发起评论、发送直接或定向回复（`replyToCommentID`）、添加文件附件（`attachments`）、切换表情回应（`setCommentReaction`）、编辑、标记解决与删除，并向在线协作者实时推送更新。
 
 <Callout title="快速路径">
 
@@ -17,24 +17,25 @@ Thread Comment 模块为已接入[核心协同](/server/collaboration/quick-star
 
 Thread Comment 与核心协同运行在同一服务端进程中：共用 Node Transport，分别维护独立的 Endpoint、Service 与 Database Adapter，并在 Endpoint 层通过 `roomHost` 复用主协同的在线房间推送评论更新。
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"浏览器<br/>编辑 · 批注\"]\n\n    subgraph Server[\"业务服务端（同一进程）\"]\n        direction LR\n        Transport[\"Node Transport<br/>认证 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 层\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 层\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"协同 · 锚点\"| CE\n        Transport -->|\"评论读写\"| CME\n        CME -.->|\"roomHost 推送\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"持久化层\"]\n        CDB[(\"Core Adapter<br/>文档与评论锚点\")]\n        CMDB[(\"Comment Adapter<br/>评论正文与状态\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"浏览器<br/>编辑 · 批注\"]\n\n    subgraph Server[\"业务服务端（同一进程）\"]\n        direction LR\n        Transport[\"Node Transport<br/>认证 · 路由\"]\n\n        subgraph Endpoints[\"Endpoint 层\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 层\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"协同 · 锚点\"| CE\n        Transport -->|\"评论读写\"| CME\n        CME -.->|\"roomHost 推送\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"持久化层\"]\n        CDB[(\"Core Adapter<br/>文档与评论锚点\")]\n        CMDB[(\"Comment Adapter<br/>正文 · 回应 · 状态\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
 
-1. **正文与锚点分存**：评论正文、回复与解决状态保存在 Comment Adapter；附着在单元格或文本上的评论锚点随文档内容保存在 Core Adapter，因此在插入行列或编辑文本时锚点会自动跟随移动。
+1. **正文与锚点分存**：评论正文、回复（包括 `replyToCommentID`）、附件、表情回应与解决状态保存在 Comment Adapter；附着在单元格或文本上的评论锚点随文档内容保存在 Core Adapter，因此在插入行列或编辑文本时锚点会自动跟随移动。
 2. **复用核心房间推送，断线可恢复**：评论写入成功后，Comment Endpoint 通过 `roomHost`（主 Collaboration Endpoint）向在线成员广播 `comment_update`。实时推送为尽力投递，失败不会回滚已提交的评论，客户端重新拉取列表即可恢复最新状态。
-3. **读写走独立 HTTP 路由，锚点变更走核心协同**：评论的读取、回复、编辑与解决均通过独立 HTTP 接口完成，不经过核心 OT 管线；仅在增删评论锚点时通过核心协同提交文档变更集。
+3. **读写走独立 HTTP 路由，锚点变更走核心协同**：评论的读取、回复、编辑、表情回应与解决均通过独立 HTTP 接口完成，不经过核心 OT 管线；仅在增删评论锚点时通过核心协同提交文档变更集。
 
 ## 路由与 Middleware [#middleware]
 
-`UniverCommentEndpoint` 将 6 条 HTTP 路由映射到 `UniverCommentService` 各自独立的 Middleware 链（未注册 Middleware 时直接执行）：
+`UniverCommentEndpoint` 将 7 条 HTTP 路由映射到 `UniverCommentService` 各自独立的 Middleware 链（未注册 Middleware 时直接执行）：
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
 | HTTP 路由 | Middleware Action | 用途与策略要点 |
 | --- | --- | --- |
 | `GET/POST /universer-api/comment/unit/:unitID/list` | `listComments` | 读取评论列表；检查 Unit 读取权限 |
-| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | 发起评论；检查 Unit 评论权限 |
-| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | 回复评论；检查 Unit 评论权限 |
-| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | 编辑评论；Service 仅允许作者本人编辑，Middleware 补充校验 Unit 评论权限 |
+| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | 发起评论（支持可选 `attachments`）；检查 Unit 评论权限 |
+| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | 回复评论（支持可选定向 `replyToCommentID` 与 `attachments`）；检查 Unit 评论权限 |
+| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | 编辑评论（支持可选更新 `attachments`）；Service 仅允许作者本人编辑，Middleware 补充校验 Unit 评论权限 |
+| `POST /universer-api/comment/unit/:unitID/reaction` | `setCommentReaction` | 在评论或回复上切换表情回应（`emoji` 需非空且不超过 64 个 UTF-16 码元，`active: boolean`）；检查 Unit 评论权限、表情白名单，或拒绝请求以禁用回应 |
 | `POST /universer-api/comment/unit/:unitID/solved` | `setThreadSolved` | 标记解决或重新打开；检查解决/重开权限 |
 | `POST /universer-api/comment/unit/:unitID/delete` | `deleteComment` | 删除评论；`context.target` 已解析 `authorUserID`，结合业务策略校验作者、所有者或管理员 |
 
@@ -69,6 +70,8 @@ const commentDatabase = new SQLiteCommentDatabaseAdapter({
 
 const commentService = new UniverCommentService({
   database: commentDatabase,
+  // 可选：每条评论或回复允许的最大附件 ID 数量（默认值：20）
+  maxAttachmentsPerComment: 20,
   // 可选：将 userID 映射为 @univerjs/protocol 的 IUser 展示资料；省略或失败不影响评论写入
   userProvider: {
     async getUsers(userIDs) {
@@ -88,6 +91,7 @@ transport.register(commentEndpoint);
 ```
 
 - **多节点与测试存储**：多节点部署替换为 `@univerjs-pro/collaboration-comment-database-postgres`（通过 `PostgresCommentDatabaseAdapter.create()` 初始化）；`database` 为必填项，测试场景显式传入 `@univerjs-pro/collaboration-comment-database-memory` 的 `MemoryCommentDatabaseAdapter`。
+- **附件数量限制**：评论和回复支持传入可选的 `attachments`（通过[文件存储](/server/collaboration/extensions/file-storage)保存的文件 ID）。可通过 `UniverCommentServiceOptions.maxAttachmentsPerComment`（默认值为 `20`）控制每条评论或回复允许的最大附件数。
 - **注册与停机顺序**：必须先注册 `collabEndpoint` 再注册 `commentEndpoint`，这样 `transport.dispose()` 逆序释放时会先释放 Comment Endpoint，再释放其 `roomHost`。停机时按与组装相反的顺序释放：
 
 ```ts
@@ -98,7 +102,7 @@ await commentDatabase.dispose();
 
 ### 2. 配置权限 Middleware [#authorization]
 
-Comment 的 6 个 Action 各自维护独立的 Middleware 链（完整映射见[路由与 Middleware](#middleware)）。复用应用 ACL 保护读取、写入与删除：
+Comment 的 7 个 Action 各自维护独立的 Middleware 链（完整映射见[路由与 Middleware](#middleware)）。复用应用 ACL 保护读取、写入、回应与删除：
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -124,6 +128,7 @@ const requireCommentWrite = async (
 commentService.use("addComment", requireCommentWrite);
 commentService.use("replyComment", requireCommentWrite);
 commentService.use("editComment", requireCommentWrite);
+commentService.use("setCommentReaction", requireCommentWrite);
 commentService.use("setThreadSolved", requireCommentWrite);
 
 commentService.use("deleteComment", async (context, next) => {
@@ -137,7 +142,7 @@ commentService.use("deleteComment", async (context, next) => {
 });
 ```
 
-如果允许只读用户发表批注，在核心 `collabService.use("submitChangeset", ...)` 中结合 `@univerjs-pro/collaboration-service` 导出的 `isCommentOnlyChangeset()` 对纯评论锚点变更集放行评论权限；完整 ACL 模式见[身份与权限](/server/collaboration/identity-and-authorization)，Middleware 机制见 [Middleware 与 Event](/server/collaboration/middleware-and-events)。
+如果允许只读用户发表批注，在核心 `collabService.use("submitChangeset", ...)` 中结合 `@univerjs-pro/collaboration-service` 导出的 `isCommentOnlyChangeset(context.request.changeset)` 对纯评论锚点变更集放行评论权限。其参数类型为 `Readonly<IChangeset>`，因此请传入完整的 `context.request.changeset`，而不要只传 `{ mutations }`；该函数既能识别内置的线程评论 mutation，也能识别 Docs 纯评论装饰 mutation（仅添加或移除 `CustomDecorationType.COMMENT` 的 `RichTextEditingMutation`）。完整 ACL 模式见[身份与权限](/server/collaboration/identity-and-authorization)，Middleware 机制见 [Middleware 与 Event](/server/collaboration/middleware-and-events)。
 
 ### 3. 对接浏览器端 [#web-comments]
 
@@ -146,3 +151,52 @@ commentService.use("deleteComment", async (context, next) => {
 - **加载文档前设置当前用户**：调用 `UserManagerService.setCurrentUser()` 写入与服务端一致的 `userID`、名称与头像，供作者展示与“与我有关”筛选使用（详见[身份与权限](/server/collaboration/identity-and-authorization)）。
 - **前端操作按钮显隐**：编辑器中评论功能的可用状态由[浏览器端集成](/server/collaboration/browser-integration#client-configuration)中 `authzUrl` 对应的权限接口控制；这仅用于前端展示，真实授权仍由服务端 Middleware 保证。
 - **各产品前端配置**：Sheets、Docs 等文档类型的安装命令、预设/插件注册、图片与图表评论及 Facade API，见对应产品指南（如 [Sheets 评论](/guides/sheets/features/comments)、[Docs 评论](/guides/docs/features/comments)、[批注与审阅讨论](/overview/features/shared/comments)）及完整示例 [examples/comments/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts)。
+
+## Schema v1 到 v2 迁移 [#migration]
+
+`SQLiteCommentDatabaseAdapter` 和 `PostgresCommentDatabaseAdapter` 要求 comment schema v2。空数据库在启动时会直接初始化为 schema v2；既有的 schema v1 数据库在启动时会被拒绝，而不会自动迁移。
+
+Schema v2 新增了以下结构：
+
+- 可空的 `reply_to_comment_id` 与 `attachments_json`（SQLite）或 `attachments TEXT[]`（PostgreSQL）列。
+- `collaboration_comment_reactions`（SQLite）或 `collaboration.comment_reactions`（PostgreSQL）表。
+
+升级既有的 schema v1 评论数据库：
+
+1. 停止所有向评论数据库写入数据的服务端实例。
+2. 在运行迁移前先备份数据库。
+3. 在启动更新后的服务端之前，为对应适配器运行显式迁移函数。
+
+对于 SQLite，`@univerjs-pro/collaboration-comment-database-sqlite` 提供的 `migrateSQLiteComment({ filename })` 会自动在 `<filename>.comment-v<from>.backup` 创建备份，且绝不会覆盖已存在的备份文件：
+
+```ts
+import { migrateSQLiteComment } from "@univerjs-pro/collaboration-comment-database-sqlite";
+
+await migrateSQLiteComment({
+  filename: "./data/collaboration.sqlite",
+});
+```
+
+对于 PostgreSQL，`@univerjs-pro/collaboration-comment-database-postgres` 提供的 `migratePostgresComment({ pool })` 以事务方式执行——请先做好 PostgreSQL 备份：
+
+```ts
+import { migratePostgresComment } from "@univerjs-pro/collaboration-comment-database-postgres";
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await migratePostgresComment({ pool });
+} finally {
+  await pool.end();
+}
+```
+
+### 自定义 ICommentDatabaseAdapter 契约要求
+
+如果你维护自定义的 `ICommentDatabaseAdapter`，请确保实现覆盖以下契约要求：
+
+- **`setCommentReaction(input, context)`**：在评论和回复上添加或移除表情回应的必需方法。
+- **`createReply`**：接受可选的 `replyToCommentID?: string` 和 `attachments?: readonly string[]`，当目标评论不存在时返回 `{ status: "target-not-found" }`。
+- **`createRoot` 和 `editComment`**：接受可选的 `attachments?: readonly string[]`。在 `editComment` 中，省略 `attachments` 会保留既有附件，传入 `[]` 则清空附件。
+- **`listThreads(input, context)`**：填充按读取者作用域聚合的 `reactions`（包含由 `context.userID` 推导的 `mine: boolean`）、`replyToCommentID` 与 `attachments`。
+- **`deleteComment`**：删除被删回复的表情回应记录，以及删除整个根线程时清除其中所有回复的表情回应记录。

@@ -133,7 +133,7 @@ univer.registerPlugin(UniverThreadCommentDataSourcePlugin) // [!code ++]
 
 ## 評論 Facade [#comment-facade]
 
-呼叫這些方法前，需同時匯入通用評論 Facade 和品類 Facade。品類方法負責建立穩定的錨點，通用 API 負責回覆、修改、解決和刪除。`getComments()` 讀取本地狀態；`listCommentsAsync()` 透過已配置的資料來源同步已知執行緒，但不會發現伺服器端的全部執行緒。
+呼叫這些方法前，需同時匯入通用評論 Facade 和品類 Facade。品類方法負責建立穩定的錨點，通用 API 負責回覆、修改、解決、刪除、附件與表情符號回應。`getComments()` 讀取本地狀態；`listCommentsAsync()` 透過已配置的資料來源同步已知討論串，但不會發現伺服器端的全部討論串。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // 只要提供至少一個附件 ID，即可建立純附件評論
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+在 `replyCommentAsync()` 中傳入 `replyToCommentId` 可針對討論串中的特定主評論或回覆進行定向回覆；建立、回覆或更新評論時可傳入 `attachments`（資源 ID 字串陣列）。只要 `attachments` 非空，即可將 `content` 留空（`''`）。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,10 +163,56 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### 表情符號回應 [#reactions]
+
+透過 `getCommentReactionsAsync()` 與 `setCommentReactionAsync()` 查詢或切換已載入評論的表情符號回應，並透過 `univerAPI.Event.CommentReactionsChanged` 監聽本地或遠端的回應變更：
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+當已設定的資料來源不支援表情符號回應時，兩個方法皆會回傳 `{ supported: false }`。傳入 `active: false` 可移除目前檢視者的回應。
+
+若需自訂評論標題列、回覆附件、連結、項目選單或編輯器工具列，請註冊 [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui) 匯出的宿主 UI 插槽。
+
+## 僅限評論權限 [#commenter-permissions]
+
+評論操作受 `UnitAction.Comment` 控管，獨立於文件文字編輯（`UnitAction.Edit`）之外：
+
+- 在未授予 `UnitAction.Edit` 的情況下授予 `UnitAction.Comment`，會同時在 Docs 權限控制器與 `@univerjs-pro/collaboration-service` 中授權純評論裝飾更新，讓評論者能在唯讀文件上錨定與移除評論高亮。
+- 撤銷 `UnitAction.Comment` 會阻止建立或移除文件評論，即使已授予 `UnitAction.Edit` 亦然。
+
+## 分離討論 [#detached-discussions]
+
+若評論所錨定的文字範圍從文件中被刪除，討論串不會被捨棄：它會保留在評論側欄中，引用預留位置顯示為 `"Original text unavailable"`，直到使用者明確刪除該討論串。復原（Undo）文字刪除動作會自動重新附著評論裝飾並還原原始引用文字。
 
 ## 共享討論 [#shared-discussions]
 
@@ -182,7 +236,7 @@ univer.registerPlugin(UniverDocsDrawingThreadCommentPlugin)
 univer.registerPlugin(UniverDocsChartThreadCommentPlugin)
 ```
 
-開啟 Unit 後，可為其中已有的圖片和圖表新增評論。`getComments()` 返回本地已載入的執行緒；`listCommentsAsync()` 會先同步已知執行緒，再返回同步結果。
+開啟 Unit 後，可為其中已有的圖片和圖表新增評論。`getComments()` 返回本地已載入的討論串；`listCommentsAsync()` 會先同步已知討論串，再返回同步結果。
 
 ```typescript
 const host = univerAPI.getActiveDocument()

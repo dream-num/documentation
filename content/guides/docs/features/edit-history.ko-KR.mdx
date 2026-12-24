@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### 사용법
 
-`UniverDocsCollaborationPreset`는 이미 역사 UI와 플러그인을 포함합니다. 기존 편집기 및 라이센스 설정을 유지하십시오. 미리 설정이 이미 등록되면 사전 설정 또는 역사 플러그인을 등록하는 대신 등록을 업데이트하십시오.
+`UniverDocsCollaborationPreset`는 이미 역사 UI와 플러그인을 포함합니다. 기존 편집기 및 라이센스 설정을 유지하십시오. 미리 설정이 이미 등록되면 사전 설정 또는 역사 플러그인을 등록하는 대신 등록을 업데이트하십시오. 이 프리셋에는 `@univerjs-pro/edit-history/facade`도 포함되어 있으며 `UniverCollaborationClientUIPlugin`의 `getCollabCursorColor` 및 `getCollabCursorName` 옵션도 지원합니다.
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -139,6 +139,48 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 통합, 편집 단락, 포맷, 또는 테이블을 확인하려면, 변경을 확인하기 위해 대기, 다음 역사 목록과 버전 콘텐츠를 검사합니다. 응용 프로그램을 다시 열고 데이터를 인식하는 서비스를 다시 시작합니다. 이전 버전을 복원하고 다른 브라우저에서 세션이 복원 된 상태를받습니다.
 
 목록이 비어있는 경우, 역사가 기록 된지 확인한 후, 문서 ID 및 서비스 URL을 확인하십시오. 버전이 보이지만 복원이 실패하면 복원 권한 및 협업 연결을 확인하십시오. 이전 버전이 삭제 된 데이터를 포함 할 수 있기 때문입니다.
+
+### Facade를 통한 조회 및 복원 [#list-and-restore-facade]
+
+`univerAPI.getUnitHistory(unitId, query?)`로 버전 기록을 페이지 단위로 조회하고 `univerAPI.restoreUnitRevision(unitId, target.endRevision)`로 협업 문서를 프로그래밍 방식으로 복원할 수 있습니다. 플러그인 모드에서는 `@univerjs-pro/edit-history/facade`를 가져와야 합니다(`UniverDocsCollaborationPreset`에는 기본 포함).
+
+- **페이지네이션**: `page.hasMore`가 `true`일 때 `lastLabel: page.lastLabel`을 전달해 다음 페이지를 가져옵니다. `query`에서 `userIds`나 `origin`으로 필터링할 수도 있습니다.
+- **되돌릴 수 없는 복원**: 복원은 온라인 상태에서 시작해야 하며 서버에 새 리비전을 생성합니다. **실행 취소(Undo) 및 다시 실행(Redo)이 불가능**하며, 교체 동기화 중에는 로컬 편집이 차단됩니다.
+- **Facade 재획득**: 복원이 완료되면 로드된 유닛 인스턴스가 교체되므로, 복원 이후 유닛 Facade 참조를 다시 가져와야 합니다.
+- **재로드 실패 처리**: `@univerjs-pro/collaboration`의 `RevisionRestoreReloadError`를 처리하세요. 이 오류가 발생하면 서버에 `error.committedRevision`이 이미 커밋된 상태이므로 복원을 재요청하지 말고 유닛을 다시 로드해야 합니다.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// 첫 페이지를 가져오고 hasMore가 true이면 lastLabel로 다음 페이지 조회
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 복원 완료 후 유닛 Facade 다시 가져오기
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('커밋된 리비전에 대한 재로드가 필요합니다:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## 스냅샷 비교 [#compare-snapshots]
 

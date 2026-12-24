@@ -45,11 +45,31 @@ univerAPI.registerComponent('MyReactComponent', ReactComponent)
 npm install @univerjs/ui-adapter-vue3
 ```
 
-```typescript
-import { UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+如需让挂载在 Univer 内部的 Vue 组件继承你的 Vue 应用上下文（例如 Pinia、Vue Router、i18n 和 `provide`/`inject`），请使用 `createVueHost()` 创建宿主，将 `host` 传给 `UniverVue3AdapterPlugin`，并在目标 Vue Provider 树内渲染 `<VueHost />`：
 
-univer.registerPlugin(UniverVue3AdapterPlugin)
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+
+onMounted(() => {
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+})
+
+onBeforeUnmount(() => {
+  univer.dispose()
+})
+</script>
+
+<template>
+  <div id="app" style="height: 600px" />
+  <VueHost />
+</template>
 ```
+
+如果省略 `host`（`univer.registerPlugin(UniverVue3AdapterPlugin)`），适配器会直接通过 Vue 独立的 `render()` 将各组件渲染到 Univer 挂载点中，不会继承宿主应用的 Provider。
 
 注册 Vue 组件时，将 `framework` 选项设置为 `'vue3'`：
 
@@ -176,7 +196,7 @@ import { UniverWebComponentAdapterPlugin } from '@univerjs/ui-adapter-web-compon
 univer.registerPlugin(UniverWebComponentAdapterPlugin)
 ```
 
-注册 Web Component 时，将 `framework` 选项设置为 `'web-component'`：
+注册 Web Component 时，将 `framework` 选项设置为 `'web-component'`。`componentKey` 为必填项，且必须是包含连字符的有效自定义元素标签名（省略名称会抛出错误）：
 
 ```tsx
 class WebComponent extends HTMLElement {
@@ -194,6 +214,11 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
   framework: 'web-component',
 })
 ```
+
+Web Component 适配器会自动处理生命周期与 DOM 隔离：
+
+- **标签隔离**：保留 `window.customElements` 中已有的定义。若同一标签名下已注册了其他构造函数，适配器会使用带后缀的隔离标签名（`<name>-univer-<n>`）定义新的构造函数，从而避免多个 Univer 实例或宿主元素发生冲突。
+- **DOM 属性 diff 更新**：初始 props 会在元素挂载到 DOM 之前直接赋值为元素属性（确保首次 `connectedCallback` 能读取到它们）。后续渲染仅写入值发生变化的属性，将已移除的属性重置为 `undefined`，并在插件销毁时移除已挂载的元素。
 
 ## 使用自定义组件
 

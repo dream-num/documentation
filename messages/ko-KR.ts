@@ -114,6 +114,7 @@ const koKRMessages = {
       'data-validation': '데이터 유효성 검사',
       drawing: '이미지',
       filter: '필터',
+      'filter-view': '필터 보기',
       'find-replace': '찾기 및 바꾸기',
       'hyper-link': '하이퍼링크',
       note: '메모',

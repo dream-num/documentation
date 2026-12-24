@@ -4,7 +4,7 @@ title: スレッドコメント
 description: スレッドコメントの分離保存アーキテクチャ、リアルタイム配信、Middleware 境界を理解し、サーバーとブラウザーを統合します。
 ---
 
-Thread Comment モジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのドキュメントに複数人でのコメント・ディスカッション機能を提供します。ドキュメント内容に対するコメントの作成、返信、編集、解決済みマーク、削除に対応し、オンライン中の共同編集者へ更新をリアルタイムに配信します。
+Thread Comment モジュールは、[共同編集コア](/server/collaboration/quick-start)を導入済みのドキュメントに複数人でのコメント・ディスカッション機能を提供します。ドキュメント内容に対するコメントの作成、直接または対象指定の返信（`replyToCommentID`）、ファイルの添付（`attachments`）、絵文字リアクションの切り替え（`setCommentReaction`）、編集、解決済みマーク、削除に対応し、オンライン中の共同編集者へ更新をリアルタイムに配信します。
 
 <Callout title="クイックパス">
 
@@ -17,24 +17,25 @@ Thread Comment モジュールは、[共同編集コア](/server/collaboration/q
 
 Thread Comment は共同編集コアと同一のサーバープロセス上で動作します。Node Transport を共有しつつ、それぞれ独立した Endpoint、Service、Database Adapter を持ち、Endpoint 層で `roomHost` を介してメインの共同編集オンライン Room を再利用し、コメント更新を配信します。
 
-<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>編集 · コメント\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集 · アンカー\"| CE\n        Transport -->|\"コメント読み書き\"| CME\n        CME -.->|\"roomHost で配信\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>ドキュメントとアンカー\")]\n        CMDB[(\"Comment Adapter<br/>コメント本文と状態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
+<Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"ブラウザー<br/>編集 · コメント\"]\n\n    subgraph Server[\"業務サーバー（同一プロセス）\"]\n        direction LR\n        Transport[\"Node Transport<br/>認証 · ルーティング\"]\n\n        subgraph Endpoints[\"Endpoint 層\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            CME[\"Comment<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service 層\"]\n            CS[\"Collaboration<br/>Service\"]\n            CMS[\"Comment<br/>Service\"]\n        end\n\n        Transport -->|\"共同編集 · アンカー\"| CE\n        Transport -->|\"コメント読み書き\"| CME\n        CME -.->|\"roomHost で配信\"| CE\n        CE --> CS\n        CME --> CMS\n    end\n\n    subgraph Storage[\"永続化層\"]\n        CDB[(\"Core Adapter<br/>ドキュメントとアンカー\")]\n        CMDB[(\"Comment Adapter<br/>本文 · リアクション · 状態\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    CMS --> CMDB"} />
 
-1. **本文とアンカーの分離保存**：コメント本文、返信、解決状態は Comment Adapter に保存されます。一方、セルやテキストに紐づくコメントアンカーはドキュメント内容と共に Core Adapter に保存されるため、行・列の挿入やテキスト編集に合わせてアンカー位置が自動的に追従します。
+1. **本文とアンカーの分離保存**：コメント本文、返信（`replyToCommentID` を含む）、添付ファイル、絵文字リアクション、解決状態は Comment Adapter に保存されます。一方、セルやテキストに紐づくコメントアンカーはドキュメント内容と共に Core Adapter に保存されるため、行・列の挿入やテキスト編集に合わせてアンカー位置が自動的に追従します。
 2. **コア Room を再利用した配信と切断からの回復**：コメント書き込みが成功すると、Comment Endpoint は `roomHost`（メインの Collaboration Endpoint）経由でオンラインメンバーへ `comment_update` をブロードキャストします。リアルタイム配信はベストエフォートであり、配信に失敗しても確定済みのコメントはロールバックされません。クライアントは一覧を再取得することで最新状態へ回復できます。
-3. **読み書きは独立 HTTP ルート、アンカー変更のみ共同編集コア**：コメントの取得、返信、編集、解決はいずれも独立した HTTP API で処理され、コアの OT パイプラインは経由しません。コメントアンカーを追加・削除する場合にのみ、共同編集コア経由でドキュメント変更セットを送信します。
+3. **読み書きは独立 HTTP ルート、アンカー変更のみ共同編集コア**：コメントの取得、返信、編集、リアクション、解決はいずれも独立した HTTP API で処理され、コアの OT パイプラインは経由しません。コメントアンカーを追加・削除する場合にのみ、共同編集コア経由でドキュメント変更セットを送信します。
 
 ## ルートと Middleware [#middleware]
 
-`UniverCommentEndpoint` は 6 本の HTTP ルートを `UniverCommentService` のそれぞれ独立した Middleware チェーンにマッピングします（Middleware 未登録時はそのまま実行されます）。
+`UniverCommentEndpoint` は 7 本の HTTP ルートを `UniverCommentService` のそれぞれ独立した Middleware チェーンにマッピングします（Middleware 未登録時はそのまま実行されます）。
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:whitespace-nowrap [&_td:last-child]:min-w-52">
 
 | HTTP ルート | Middleware Action | 用途とポリシーのポイント |
 | --- | --- | --- |
 | `GET/POST /universer-api/comment/unit/:unitID/list` | `listComments` | コメント一覧の取得。Unit 読み取り権限を検証 |
-| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | コメントの作成。Unit のコメント権限を検証 |
-| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | コメントへの返信。Unit のコメント権限を検証 |
-| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | コメントの編集。Service は作成者本人のみ編集を許可し、Middleware で Unit のコメント権限を補足検証 |
+| `POST /universer-api/comment/unit/:unitID/add` | `addComment` | コメントの作成（任意の `attachments` を指定可能）。Unit のコメント権限を検証 |
+| `POST /universer-api/comment/unit/:unitID/reply` | `replyComment` | コメントへの返信（任意で `replyToCommentId` の指定や `attachments` の付与が可能）。Unit のコメント権限を検証 |
+| `POST /universer-api/comment/unit/:unitID/edit` | `editComment` | コメントの編集（任意で `attachments` の更新も可能）。Service は作成者本人のみ編集を許可し、Middleware で Unit のコメント権限を補足検証 |
+| `POST /universer-api/comment/unit/:unitID/reaction` | `setCommentReaction` | コメントまたは返信に対する絵文字リアクションの切り替え（`emoji` は 64 UTF-16 コード単位以下の非空白文字列、`active: boolean`）。Unit のコメント権限やリアクション許可リストを検証、またはリアクションを無効化する場合は拒否 |
 | `POST /universer-api/comment/unit/:unitID/solved` | `setThreadSolved` | 解決済みマークまたは再オープン。解決・再オープン権限を検証 |
 | `POST /universer-api/comment/unit/:unitID/delete` | `deleteComment` | コメントの削除。`context.target` に解決済みの `authorUserID` が入るため、業務ポリシーに応じて作成者・所有者・管理者を検証 |
 
@@ -69,6 +70,8 @@ const commentDatabase = new SQLiteCommentDatabaseAdapter({
 
 const commentService = new UniverCommentService({
   database: commentDatabase,
+  // 任意：1 つのコメントまたは返信あたりの最大添付ファイル ID 数（既定値: 20）
+  maxAttachmentsPerComment: 20,
   // 任意：userID を @univerjs/protocol の IUser 表示情報へマッピング（省略・失敗してもコメント書き込みには影響しない）
   userProvider: {
     async getUsers(userIDs) {
@@ -88,6 +91,7 @@ transport.register(commentEndpoint);
 ```
 
 - **複数ノードおよびテスト用ストレージ**：複数ノード構成では `@univerjs-pro/collaboration-comment-database-postgres`（`PostgresCommentDatabaseAdapter.create()` で初期化）に置き換えます。`database` は必須項目であるため、テスト用途では `@univerjs-pro/collaboration-comment-database-memory` の `MemoryCommentDatabaseAdapter` を明示的に渡してください。
+- **添付ファイルの上限**：コメントや返信では任意の `attachments`（[ファイルストレージ](/server/collaboration/extensions/file-storage)に保存されたファイル ID）を受け付けます。1 つのコメントまたは返信に許可する最大添付ファイル数を制御するには、`UniverCommentServiceOptions.maxAttachmentsPerComment`（既定値は `20`）を設定してください。
 - **登録と終了の順序**：`transport.dispose()` が逆順で解放する際に Comment Endpoint が `roomHost` より先に閉じられるよう、必ず `collabEndpoint` を先に登録してから `commentEndpoint` を登録してください。終了時は組み立てと逆の順序で解放します。
 
 ```ts
@@ -98,7 +102,7 @@ await commentDatabase.dispose();
 
 ### 2. 権限 Middleware の設定 [#authorization]
 
-Comment の 6 つの Action はそれぞれ独立した Middleware チェーンを持っています（対応表は[ルートと Middleware](#middleware)を参照）。アプリケーションの ACL を再利用して読み取り、書き込み、削除を保護します。
+Comment の 7 つの Action はそれぞれ独立した Middleware チェーンを持っています（対応表は[ルートと Middleware](#middleware)を参照）。アプリケーションの ACL を再利用して読み取り、書き込み、リアクション、削除を保護します。
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -124,6 +128,7 @@ const requireCommentWrite = async (
 commentService.use("addComment", requireCommentWrite);
 commentService.use("replyComment", requireCommentWrite);
 commentService.use("editComment", requireCommentWrite);
+commentService.use("setCommentReaction", requireCommentWrite);
 commentService.use("setThreadSolved", requireCommentWrite);
 
 commentService.use("deleteComment", async (context, next) => {
@@ -137,7 +142,7 @@ commentService.use("deleteComment", async (context, next) => {
 });
 ```
 
-読み取り専用ユーザーにもコメント投稿を許可したい場合は、コアの `collabService.use("submitChangeset", ...)` 内で `@univerjs-pro/collaboration-service` がエクスポートする `isCommentOnlyChangeset()` を併用し、コメントアンカーのみの変更セットに対してコメント権限での通過を許可してください。ACL の全体パターンは[本人確認と認可](/server/collaboration/identity-and-authorization)を、Middleware の仕組みは [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
+読み取り専用ユーザーにもコメント投稿を許可したい場合は、コアの `collabService.use("submitChangeset", ...)` 内で `@univerjs-pro/collaboration-service` がエクスポートする `isCommentOnlyChangeset(context.request.changeset)` を併用し、コメントアンカーのみの変更セットに対してコメント権限での通過を許可してください。引数型は `Readonly<IChangeset>` であるため、`{ mutations }` だけではなく `context.request.changeset` 全体を渡す必要があります。このヘルパーは組み込みのスレッドコメントミューテーションと Docs のコメント専用デコレーションミューテーション（`CustomDecorationType.COMMENT` の追加または削除のみを行う `RichTextEditingMutation`）の両方を認識します。ACL の全体パターンは[本人確認と認可](/server/collaboration/identity-and-authorization)を、Middleware の仕組みは [Middleware と Event](/server/collaboration/middleware-and-events) を参照してください。
 
 ### 3. ブラウザー側の接続 [#web-comments]
 
@@ -146,3 +151,52 @@ commentService.use("deleteComment", async (context, next) => {
 - **ドキュメント読み込み前に現在のユーザーを設定**：`UserManagerService.setCurrentUser()` を呼び出し、サーバー側と一致する `userID`、表示名、アバターを設定します。作成者表示や「自分に関連する」フィルターで使用されます（詳細は[本人確認と認可](/server/collaboration/identity-and-authorization)を参照）。
 - **フロントエンド操作ボタンの表示制御**：エディター上のコメント機能の有効状態は、[ブラウザー側の統合](/server/collaboration/browser-integration#client-configuration)にある `authzUrl` の権限 API によって制御されます。これはフロントエンド表示用の制御にすぎず、実際の認可は引き続きサーバー側 Middleware で保証する必要があります。
 - **製品ごとのフロントエンド設定**：Sheets や Docs など各ドキュメント種別のインストールコマンド、プリセット/プラグイン登録、画像・チャートへのコメント、Facade API については、対応する製品ガイド（[Sheets コメント](/guides/sheets/features/comments)、[Docs コメント](/guides/docs/features/comments)、[コメントとレビューディスカッション](/overview/features/shared/comments)など）および完全サンプル [examples/comments/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/comments/web/main.ts) を参照してください。
+
+## スキーマ v1 から v2 へのマイグレーション [#migration]
+
+`SQLiteCommentDatabaseAdapter` と `PostgresCommentDatabaseAdapter` にはコメントスキーマ v2 が必要です。空のデータベースは起動時にスキーマ v2 として直接初期化されますが、既存の schema v1 データベースは自動マイグレーションされず、起動時にエラーで拒否されます。
+
+スキーマ v2 では次の要素が追加されます。
+
+- Null 許容の `reply_to_comment_id` 列と `attachments_json` 列（SQLite）または `attachments TEXT[]` 列（PostgreSQL）。
+- `collaboration_comment_reactions` テーブル（SQLite）または `collaboration.comment_reactions` テーブル（PostgreSQL）。
+
+既存の schema v1 コメントデータベースをアップグレードするには次の手順を実施してください。
+
+1. コメントデータベースへ書き込むすべてのサーバーインスタンスを停止します。
+2. マイグレーションを実行する前にデータベースをバックアップします。
+3. 更新したサーバーを起動する前に、使用しているアダプター向けの明示的なマイグレーションヘルパーを実行します。
+
+SQLite の場合、`@univerjs-pro/collaboration-comment-database-sqlite` の `migrateSQLiteComment({ filename })` は `<filename>.comment-v<from>.backup` に自動バックアップを作成し、既存のバックアップファイルを上書きしません。
+
+```ts
+import { migrateSQLiteComment } from "@univerjs-pro/collaboration-comment-database-sqlite";
+
+await migrateSQLiteComment({
+  filename: "./data/collaboration.sqlite",
+});
+```
+
+PostgreSQL の場合、`@univerjs-pro/collaboration-comment-database-postgres` の `migratePostgresComment({ pool })` はトランザクション内で実行されます。事前に PostgreSQL のバックアップを取得してください。
+
+```ts
+import { migratePostgresComment } from "@univerjs-pro/collaboration-comment-database-postgres";
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await migratePostgresComment({ pool });
+} finally {
+  await pool.end();
+}
+```
+
+### カスタム ICommentDatabaseAdapter の要件
+
+独自の `ICommentDatabaseAdapter` を保守している場合は、実装が次のコントラクト要件を満たしていることを確認してください。
+
+- **`setCommentReaction(input, context)`**: コメントおよび返信に対して絵文字リアクションを追加または削除するための必須メソッド。
+- **`createReply`**: 任意の `replyToCommentID?: string` と `attachments?: readonly string[]` を受け取り、対象のコメントが存在しない場合は `{ status: "target-not-found" }` を返すこと。
+- **`createRoot` と `editComment`**: 任意の `attachments?: readonly string[]` を受け取ること。`editComment` では、`attachments` を省略した場合は既存の添付ファイルを保持し、`[]` を渡した場合はクリアすること。
+- **`listThreads(input, context)`**: 読み取り側スコープの集計済み `reactions`（`context.userID` から導出された `mine: boolean` を含む）、`replyToCommentID`、および `attachments` を設定すること。
+- **`deleteComment`**: 削除された返信のリアクション行、および削除されたルートスレッド内のすべての返信のリアクション行を削除すること。

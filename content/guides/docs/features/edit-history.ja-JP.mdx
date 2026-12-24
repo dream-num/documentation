@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### 使い方
 
-`UniverDocsCollaborationPreset`は、すでに履歴UIとそれに依存するプラグインが含まれています。 既存のエディタとライセンス設定をキープしてください。 プリセットが既に登録されている場合は、プリセットを登録する代わりに、その登録を更新するか、または歴史プラグインを2回更新します。
+`UniverDocsCollaborationPreset`は、すでに履歴UIとそれに依存するプラグインが含まれています。 既存のエディタとライセンス設定をキープしてください。 プリセットが既に登録されている場合は、プリセットを登録する代わりに、その登録を更新するか、または歴史プラグインを2回更新します。 このプリセットには `@univerjs-pro/edit-history/facade` も含まれており、`UniverCollaborationClientUIPlugin` 向けの `getCollabCursorColor` と `getCollabCursorName` オプションも指定できます。
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -139,6 +139,48 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 統合の確認、段落の編集、整形、テーブルの編集、変更の確認、履歴リストとバージョンのコンテンツの検査を待ちます。アプリケーションを再オープンし、データを永続的に確認するためにサービスを再起動します。以前のバージョンを復元し、別のブラウザのセッションが復元された状態を受け取ることを確認します。
 
 リストが空の場合、まずこのドキュメントの履歴が記録されたかどうかを確認し、ドキュメント ID とサービス URL を確認します。バージョンが閲覧できるが、修復が失敗した場合は、復元権限とコラボレーション接続を確認してください。古いバージョンが削除されたデータを含む可能性があるため、履歴の読み込みも許可が必要です。
+
+### Facade による一覧取得と復元 [#list-and-restore-facade]
+
+`univerAPI.getUnitHistory(unitId, query?)` でバージョン履歴をページネーション取得し、`univerAPI.restoreUnitRevision(unitId, target.endRevision)` で共同編集ユニットをプログラムから指定リビジョンへ復元できます。プラグインモードでは `@univerjs-pro/edit-history/facade` をインポートしてください（`UniverDocsCollaborationPreset` には標準で含まれています）。
+
+- **ページネーション**：`page.hasMore` が `true` の場合は `lastLabel: page.lastLabel` を渡して次ページを取得します。`query` で `userIds` や `origin` による絞り込みも可能です。
+- **元に戻せない復元**：復元はオンライン状態で開始する必要があり、サーバー上に新しいリビジョンを作成します。**元に戻す（Undo）／やり直す（Redo）はできません**。置換同期中はローカル編集がブロックされます。
+- **Facade の再取得**：復元が完了すると読み込まれていたユニットインスタンスが置き換わるため、復元後にユニットの Facade 参照を再取得してください。
+- **再読み込み失敗時の処理**：`@univerjs-pro/collaboration` の `RevisionRestoreReloadError` を捕捉します。このエラーが発生した場合、サーバー側では `error.committedRevision` の復元が確定しているため、復元を再送信せずユニットを再読み込みしてください。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// 1 ページ目を取得し、hasMore が true の場合は lastLabel で次ページを取得
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 復元成功後にユニットの Facade を再取得
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('リビジョンは確定済みのため再読み込みが必要です:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
 
 ## スナップショットの比較 [#compare-snapshots]
 

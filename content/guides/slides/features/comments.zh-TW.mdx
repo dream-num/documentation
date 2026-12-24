@@ -64,7 +64,7 @@ univer.registerPlugin(UniverSlidesThreadCommentUIPlugin)
 
 ## 評論 Facade [#comment-facade]
 
-呼叫這些方法之前，需要同時匯入通用評論 Facade 和品類 Facade。品類方法負責建立穩定的錨點，通用 API 負責回覆、修改、解決和刪除。`getComments()` 讀取本地狀態；`listCommentsAsync()` 會透過已配置的資料來源同步已知的執行緒，但不會發現伺服器端的全部執行緒。
+呼叫這些方法之前，需要同時匯入通用評論 Facade 和品類 Facade。品類方法負責建立穩定的錨點，通用 API 負責回覆、修改、解決和刪除。`getComments()` 讀取本地狀態；`listCommentsAsync()` 會透過已配置的資料來源同步已知的討論串，但不會發現伺服器端的全部討論串。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -73,9 +73,15 @@ import '@univerjs-pro/slides-thread-comment/facade'
 const element = univerAPI.getActivePresentation()?.getSlideByIndex(0)?.getElements()[0]
 if (element) {
   await element.createCommentAsync('Please review this element.')
+
+  await element.createCommentAsync('', {
+    attachments: ['file-slide-reference'],
+  })
   console.log(await element.listCommentsAsync())
 }
 ```
+
+在 `replyCommentAsync()` 中傳入 `replyToCommentId` 可針對討論串中的特定主評論或回覆進行定向回覆；建立、回覆或更新評論時可傳入 `attachments`（附件資源 ID 陣列）。只要 `attachments` 非空，即可將 `content` 留空（`''`）以發表純附件評論。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -86,10 +92,45 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### 表情符號回應 [#reactions]
+
+透過 `getCommentReactionsAsync()` 與 `setCommentReactionAsync()` 查詢或切換已載入評論的表情符號回應，並透過 `univerAPI.Event.CommentReactionsChanged` 監聽本地或遠端的回應變更：
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+當已設定的資料來源不支援表情符號回應時，兩個方法皆會回傳 `{ supported: false }`。傳入 `active: false` 可移除目前檢視者的回應。
+
+若需自訂評論標題列、回覆附件、連結、項目選單或編輯器工具列，請註冊 [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots) 匯出的宿主 UI 擴充插槽。
 
 ## 共享討論 [#shared-discussions]
 

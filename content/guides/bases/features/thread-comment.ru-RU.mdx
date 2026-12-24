@@ -67,6 +67,10 @@ const record = univerAPI.getActiveBase()?.getTables()[0]?.getRecords()[0]
 if (!record) throw new Error('Create a record first')
 
 await record.createCommentAsync('Please confirm the delivery date.')
+
+await record.createCommentAsync('', {
+  attachments: ['file-delivery-schedule'],
+})
 const comments = record.getComments()
 console.log(comments.map(({ root }) => root.id))
 ```
@@ -83,6 +87,8 @@ console.log(comments.map(({ root }) => root.id))
 
 Импортируйте как общий комментарий Facade, так и продукт Facade, прежде чем вызывать эти методы. Помощники продукта создают стабильные якоря, а общий API обрабатывает ответы, обновления, разрешение и удаление. `getComments()` считывает локальное состояние, в то время как `listCommentsAsync()` Синхронизирует потоки, которые он уже знает, через настроенный источник данных; он не обнаруживает каждый поток на сервере.
 
+Передайте `replyToCommentId` в `replyCommentAsync()`, чтобы ответить на конкретный комментарий или ответ в цепочке, а также передавайте `attachments` (массив строковых ID вложений) при создании, ответе или обновлении. Пустое поле `content` (`''`) допускается, если массив `attachments` не пуст.
+
 ```ts
 import '@univerjs/thread-comment/facade'
 
@@ -92,10 +98,45 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### Реакции эмодзи [#reactions]
+
+Получайте и переключайте реакции эмодзи для загруженных комментариев с помощью `getCommentReactionsAsync()` и `setCommentReactionAsync()`, а также подписывайтесь на локальные и удалённые изменения через `univerAPI.Event.CommentReactionsChanged`:
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+Оба метода возвращают `{ supported: false }`, если настроенный источник данных не поддерживает реакции. Передайте `active: false`, чтобы убрать реакцию текущего пользователя.
+
+Чтобы настроить заголовки комментариев, вложения, ссылки, меню элементов или панель инструментов редактора, зарегистрируйте слоты расширения UI из [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots).
 
 ## Общие обсуждения [#shared-discussions]
 

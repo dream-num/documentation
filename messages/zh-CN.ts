@@ -109,6 +109,7 @@ const zhCNMessages = {
       'data-validation': '数据验证',
       drawing: '图片',
       filter: '筛选',
+      'filter-view': '筛选视图',
       'find-replace': '查找替换',
       'hyper-link': '超链接',
       note: '批注',

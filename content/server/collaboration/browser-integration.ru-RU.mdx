@@ -23,17 +23,29 @@ description: Подключение редактора Univer к совмест�
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | Показывает встроенные уведомления о восстановлении конфликта. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Переопределяет цвет курсора удалённого соавтора; при `undefined` используется встроенная палитра. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Переопределяет подпись курсора удалённого соавтора в Sheets/Docs (синхронно или асинхронно); при `undefined` используется имя участника по умолчанию. |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverSheetsCollaborationPreset } from '@univerjs/preset-sheets-collaboration'
 
-const collaborationPreset = UniverSheetsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverSheetsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
 
-const collaborationPreset = UniverDocsCollaborationPreset({ enableDefaultConflictUI: false })
+const collaborationPreset = UniverDocsCollaborationPreset({
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 По умолчанию пользовательский интерфейс показывает уведомление о конфликте, которое называет причину. Уведомление предлагает перезагрузку после успешной очистки кэша и повторную попытку, если очистка не удалась. Чтобы запустить поток восстановления в приложении, установите `enableDefaultConflictUI: false` в существующей инициализации и обработайте событие напрямую.
@@ -74,18 +86,25 @@ univer.registerPlugin(UniverCollaborationClientPlugin, {
 
 Добавьте эти опции к существующей регистрации клиента и сохраните конфигурацию разъема и конечной точки. Предустановки совместной работы Sheets и Docs используют задержку пакетирования 200 мс и не выставляют опции тайм-аута подтверждения, поэтому настройка этих тайм-уаутов требует режима плагина.
 
-### Уведомления об устранении конфликтов [#client-conflict-notices]
+### Уведомления об устранении конфликтов и удалённые курсоры [#client-conflict-notices]
 
 `UniverCollaborationClientUIPlugin`
 
 | <span data-config-options="">Параметр</span> | Тип | По умолчанию | Действие |
 | --- | --- | --- | --- |
 | `enableDefaultConflictUI` | `boolean` | `true` | Показывает встроенные уведомления о восстановлении конфликта. |
+| `getCollabCursorColor` | `(member: IMember) => string \| undefined` |  | Переопределяет цвет курсора удалённого соавтора; при `undefined` используется встроенная палитра. |
+| `getCollabCursorName` | `(member: IMember) => string \| undefined \| Promise<string \| undefined>` |  | Переопределяет подпись курсора удалённого соавтора в Sheets/Docs (синхронно или асинхронно); при `undefined` используется имя участника по умолчанию. |
 
 ```ts
+import type { IMember } from '@univerjs/protocol'
 import { UniverCollaborationClientUIPlugin } from '@univerjs-pro/collaboration-client-ui'
 
-univer.registerPlugin(UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false })
+univer.registerPlugin(UniverCollaborationClientUIPlugin, {
+  enableDefaultConflictUI: false,
+  getCollabCursorColor: (member: IMember) => colorByUserId.get(member.userID),
+  getCollabCursorName: async (member: IMember) => lookupDisplayName(member.userID),
+})
 ```
 
 ## Создание и открытие одного документа
@@ -126,6 +145,33 @@ if (!workbook) throw new Error('Document could not be loaded')
 Чтобы редактировать импортированный файл совместно, создайте совместный документ из преобразованных данных; см. [Импорт и экспорт Office](/server/collaboration/extensions/exchange). Комментарии и история требуют собственных плагинов, сервисов и прав доступа; следуйте руководству [Модули расширения совместной работы](/server/collaboration/extensions).
 
 Для конфигурации панели истории см. руководства [Листовки](/guides/sheets/features/edit-history), [Док](/guides/docs/features/edit-history), [Скольжения](/guides/slides/features/edit-history), [Советы](/guides/boards/features/edit-history) и [Основания](/guides/bases/features/edit-history). См. [История PDF](/guides/pdfs/features/edit-history) для того, что он охватывает сегодня.
+
+### Программная история версий [#web-history]
+
+Импортируйте `@univerjs-pro/edit-history/facade`, чтобы получать страницы истории с помощью `univerAPI.getUnitHistory(unitId, query?)` и восстанавливать загруженный совместный блок до более ранней ревизии с помощью `univerAPI.restoreUnitRevision(unitId, revision)`. Восстановление создаёт новую серверную ревизию, блокирует локальное редактирование до синхронизации заменённого блока и не может быть отменено или повторено; после этого заново получите ссылки на фасады блока. Если сервер зафиксировал восстановление, но перезагрузка локального блока завершилась ошибкой, `restoreUnitRevision()` выбрасывает `RevisionRestoreReloadError` с полем `committedRevision`, чтобы ведущее приложение могло перезагрузить блок перед продолжением работы.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const page = await univerAPI.getUnitHistory(unitId)
+if (page.hasMore) {
+  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+}
+
+try {
+  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+} catch (error) {
+  if (error instanceof RevisionRestoreReloadError) {
+    // Перезагрузите блок для синхронизации с error.committedRevision перед продолжением работы
+    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
+  } else {
+    throw error
+  }
+}
+```
+
+См. [FUniver.getUnitHistory](/reference/facade/univer#getunithistory), [FUniver.restoreUnitRevision](/reference/facade/univer#restoreunitrevision) и [История версий](/server/collaboration/extensions/history#web-history).
 
 ## Состояние синхронизации и повторные отправки [#sync-status]
 

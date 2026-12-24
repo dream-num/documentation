@@ -182,7 +182,7 @@ const result = await cell.addCommentAsync(commentBuilder)
 Ces méthodes renvoient un `FThreadComment`, qui peut ensuite être mis à jour, supprimé ou résolu.
 
 - `FWorkbook.getComments()`: obtient tous les commentaires dans le cahier
-- `FfWorksheet.getComments()`: obtient tous les commentaires dans la feuille de travail
+- `FWorksheet.getComments()`: obtient tous les commentaires dans la feuille de travail
 - `FRange.getComment()`: obtient le commentaire de la cellule supérieure gauche dans la plage
 - `FRange.getComments()`: obtient tous les commentaires dans la gamme
 
@@ -419,25 +419,60 @@ Chaque callback `Before` peut définir `params.cancel = true` pour arrêter l'op
 
 ## Opérations communes [#shared-comment-api]
 
-Importez à la fois le commentaire partagé Facade et le produit Facade avant d'appeler ces méthodes. Les helpers de produit créent des ancres stables, et l'API partagée gère les réponses, les mises à jour, la résolution et la suppression. `getComments()` lit seulement l'état local. `listCommentsAsync()` synchronise les threads qu'il connaît déjà à travers la source de données configurée; il ne découvre pas chaque thread sur le serveur.
+Importez à la fois le commentaire partagé Facade et le produit Facade avant d'appeler ces méthodes. Les helpers de produit créent des ancres stables, et l'API partagée gère les réponses, les mises à jour, la résolution, la suppression, les pièces jointes et les réactions emoji. `getComments()` lit seulement l'état local. `listCommentsAsync()` synchronise les threads qu'il connaît déjà à travers la source de données configurée; il ne découvre pas chaque thread sur le serveur.
+
+- **Pièces jointes** : passez `attachments` (un tableau d'ID de ressources de pièces jointes) lors de la création, de la réponse ou de la mise à jour d'un commentaire. Les commentaires contenant uniquement des pièces jointes sont autorisés en passant `content: ''` avec un tableau `attachments` non vide.
+- **Réponses ciblées** : passez `replyToCommentId` dans `replyCommentAsync()` pour répondre à un commentaire racine ou à une réponse spécifique dans le fil.
+- **Réactions emoji** : lisez le résumé des réactions de l'utilisateur courant avec `getCommentReactionsAsync()`, basculez ou définissez une réaction avec `setCommentReactionAsync()`, et écoutez les changements de réactions locaux ou distants avec `univerAPI.Event.CommentReactionsChanged`.
 
 ```ts
 import '@univerjs/thread-comment/facade'
 
 const [thread] = univerAPI.getComments({ resolved: false })
 if (thread) {
+  // Réponse ciblée contenant uniquement une pièce jointe
   await univerAPI.replyCommentAsync({
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
-    content: 'Reviewed.',
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: '',
+    attachments: ['attachment-id-1'],
   })
+
+  // Définir et consulter les réactions emoji sur le commentaire racine
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({
+    ...target,
+    emoji: '👍',
+    active: true,
+  })
+
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
 }
+
+const reactionSub = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const reactionResult = await univerAPI.getCommentReactionsAsync(target)
+  if (reactionResult.supported) {
+    console.log(reactionResult.reactions)
+  }
+})
 ```
+
+Pour personnaliser les en-têtes, pieds de page, menus, liens, pièces jointes ou outils d'édition dans l'interface de commentaires intégrée, enregistrez des composants personnalisés dans les emplacements d'extension hôtes documentés dans [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots).
 
 ## Discussions partagées [#shared-discussions]
 
-Les discussions partagées nécessitent le service de commentaires et l'Endpoint, intégrés par [Server SDK](/server/collaboration/extensions). Après la collaboration et la licence sont configurées, enregistrez `UniverThreadCommentDataSourcePlugin` depuis `@univerjs-pro/thread-comment-datasource` . La source de données fournie utilise `/universer-api/comment/unit/{unitId}/...` et `/universer-api/user/list`, de sorte que l'application doit exposer ces routes.
+Les discussions partagées nécessitent le service de commentaires et l'Endpoint, intégrés par [Server SDK](/server/collaboration/extensions). Après la collaboration et la licence sont configurées, enregistrez `UniverThreadCommentDataSourcePlugin` depuis `@univerjs-pro/thread-comment-datasource` . La source de données fournie utilise `/universer-api/comment/unit/{unitId}/...` (y compris `/universer-api/comment/unit/{unitId}/reaction` pour les réactions emoji) et `/universer-api/user/list`, de sorte que l'application doit exposer ces routes. La disponibilité des pièces jointes et des réactions est négociée à partir des capacités du serveur (`supportsCommentAttachments` et `supportsCommentReactions`) ; lorsque le serveur n'annonce pas la prise en charge des réactions, `getCommentReactionsAsync()` et `setCommentReactionAsync()` renvoient `{ supported: false }`.
 
 ## Commentaires sur les images et graphiques [#object-comments]
 

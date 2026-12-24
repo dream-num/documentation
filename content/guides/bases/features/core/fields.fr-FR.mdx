@@ -14,6 +14,9 @@ Les champs définissent le schéma d'une table de base. Chaque champ a un type, 
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | Limitez les fichiers que le sélectionneur de pièces jointes offre. |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | Taille maximale de l'attache, en octets. |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | Téléverse une pièce jointe et renvoie ses métadonnées. |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | Fournisseur d'annuaire distant pour la recherche paginée de personnes et de groupes et la résolution d'ID. Omettez cette option pour utiliser les options statiques `personOptions` et `groupOptions`. |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | Recherche une page de personnes ou de groupes visibles correspondant à `kind`, `query`, `offset`, `limit` et à l'option `signal`. |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | Résout les `ids` de membres enregistrés pour `kind` sans énumérer les entrées d'annuaire non liées. |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | Les gens que le cueilleur de personne offre. |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | ID stable qui identifie cette option. |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | Nom affiché dans le sélecteur. |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### Personnes et groupes
 
-Passer les candidats de sélection à travers les options `personOptions` et `groupOptions` du plugin UA Bases. Chaque élément a `id`, `name` ainsi qu'une option `avatar`. Ces options ne contrôlent que ce que les sélectionneurs affichent; les permissions de connexion et d'accès restent la responsabilité de l'application.
+Pour les petites listes statiques, passez les candidats du sélecteur via les options `personOptions` et `groupOptions` de `UniverBasesUIPlugin`. Chaque élément comporte `id`, `name` et un `avatar` optionnel.
+
+Pour les annuaires volumineux ou restreints par des autorisations, fournissez un `peopleProvider` (`IBasePeopleProvider`) au lieu de précharger chaque utilisateur ou groupe. Le sélecteur appelle `searchPeople()` à la demande avec `{ kind, query, offset, limit, signal }` et appelle `resolvePeople()` avec `{ kind, ids, signal }` pour récupérer les noms affichés et les avatars des identifiants enregistrés sans énumérer l'ensemble de l'annuaire.
+
+Vous pouvez passer `peopleProvider` lors de l'enregistrement de `UniverBasesUIPlugin` ou le mettre à jour à l'exécution via `univerAPI.getBaseUI().setPeopleProvider(provider)` (par exemple lorsque l'utilisateur connecté change). Passez `undefined` pour rétablir les options statiques `personOptions` et `groupOptions` :
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// Configurer lors de l'enregistrement du plugin
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// Ou changer à l'exécution (passez undefined pour revenir aux options statiques)
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+Ces options ne contrôlent que ce que les sélecteurs affichent et résolvent ; l'authentification et les autorisations d'accès restent sous la responsabilité de l'application hôte.
 
 ## Types de champs
 

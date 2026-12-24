@@ -114,6 +114,7 @@ const ruRUMessages = {
       'data-validation': 'Проверка данных',
       drawing: 'Изображения',
       filter: 'Фильтр',
+      'filter-view': 'Представления фильтра',
       'find-replace': 'Поиск и замена',
       'hyper-link': 'Гиперссылки',
       note: 'Примечания',

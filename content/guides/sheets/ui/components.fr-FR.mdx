@@ -66,6 +66,37 @@ univerAPI.registerComponent('MyVue3Component', Vue3Component, {
 })
 ```
 
+Pour permettre aux composants Vue 3 enregistrés d'hériter du contexte de votre application Vue englobante (`provide`/`inject`, Pinia, Vue Router, composants globaux et directives) et de préserver l'état des composants montés lors des re-rendus React, créez un hôte Vue avec `createVueHost()`, passez `host` à `UniverVue3AdapterPlugin` et effectuez le rendu de `<VueHost />` dans votre arborescence d'application :
+
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+const containerRef = ref<HTMLDivElement | null>(null)
+let univerInstance: { dispose: () => void } | null = null
+
+onMounted(() => {
+  // Après avoir créé votre instance Univer, passez `host` à UniverVue3AdapterPlugin
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+  univerInstance = univer
+})
+
+onBeforeUnmount(() => {
+  univerInstance?.dispose()
+  univerInstance = null
+})
+</script>
+
+<template>
+  <div ref="containerRef" style="height: 600px" />
+  <VueHost />
+</template>
+```
+
+Les points de sortie peuvent être enregistrés avant le montage de `<VueHost />`. Créez un hôte par arborescence de composants Vue et effectuez le rendu de `<VueHost />` à l'intérieur des fournisseurs auxquels les composants personnalisés doivent accéder.
+
 #### Vue 2.x
 
 Vue 2.x a atteint la fin de vie et n'est plus entretenu, de sorte que Univer ne fournit pas actuellement un plugin d'adaptateur d'interface utilisateur pour lui. L'adaptateur peut être implémenté en tant que plugin personnalisé. Le code ci-dessous est un plugin adaptateur Vue 2x qui peut servir de point de départ:
@@ -195,6 +226,12 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
 })
 ```
 
+Gardez à l'esprit les comportements suivants de l'adaptateur lors de l'enregistrement de Web Components :
+
+- **Nom de balise valide avec trait d'union** : `componentKey` (`name`) est obligatoire (passer une chaîne vide lève une erreur) et doit être un nom de balise d'élément personnalisé valide contenant un trait d'union (par exemple `my-web-component`).
+- **Affectation et mise à jour des propriétés** : Univer affecte directement les props du composant en tant que propriétés DOM sur l'élément personnalisé avant l'exécution de `connectedCallback`, et applique les mises à jour de props par différence sur place sans déconnecter ni reconnecter l'élément.
+- **Isolation des collisions de balises** : si le nom de balise demandé est déjà défini dans `customElements` pour un autre constructeur, l'adaptateur isole l'enregistrement sous un nom de balise suffixé unique au lieu de lever une erreur de définition en double.
+
 ### Angular [#angular]
 
 `createCustomElement` de `@angular/elements` convertit un composant Angular en un élément personnalisé. Après l'enregistrement de l'élément avec l'adaptateur du composant Web de Univer, le composant Angular peut apparaître dans une barre latérale ou une boîte de dialogue Univer.
@@ -237,7 +274,7 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-Conservez la poignée d'enregistrement et la poignée sidebar, et appelez `dispose()` sur chaque fois qu'il n'est plus nécessaire. Enregistrez l'élément une fois par application. Son nom doit contenir un trait d'union et doit différer du sélecteur de composants Angular.
+Conservez la poignée d'enregistrement et la poignée sidebar, et appelez `dispose()` sur chaque fois qu'il n'est plus nécessaire. Son nom doit contenir un trait d'union et doit différer du sélecteur de composants Angular. Si le même nom de balise est déjà défini pour un autre constructeur d'élément, l'adaptateur isole l'enregistrement sous un nom de balise suffixé.
 
 Angular Elements map inputs to element properties and outputs to DOM `CustomEvent` events. L'adaptateur de Univer définit les propriétés mais ne s'abonne pas aux sorties Angular par lui-même, de sorte que l'application doit relier ces événements quand ils sont nécessaires.
 

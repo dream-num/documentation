@@ -1,77 +1,149 @@
 ---
 title: "Comentarios e hilos de revisión"
-description: "Vincule preguntas a celdas, texto, registros o elementos y siga las decisiones mediante respuestas y resolución."
+description: "Ancla discusiones a celdas, texto, elementos o registros, colabora con respuestas, archivos adjuntos y reacciones, o añade anotaciones en páginas PDF."
 icon: MessageSquare
 ---
 
-Los comentarios mantienen discusiones al lado del contenido. Los revisores pueden plantear preguntas sobre un valor, un párrafo o un gráfico, los autores responden en el mismo hilo, y otros participantes añaden contexto, por lo que la discusión no se extiende a las herramientas de chat externas.
+Los comentarios mantienen las discusiones de revisión vinculadas directamente al contenido revisado, en lugar de dispersar los comentarios por herramientas de chat externas. Sheets, Docs, Slides, Relational Table y Canvases comparten el sistema de comentarios en hilo de Univer, mientras que PDF ofrece anotaciones de página persistentes.
+
+## Cómo se mantienen separados el almacenamiento de hilos y las anclas [#architecture]
+
+Univer divide cada hilo de comentarios en dos partes para que las ediciones del contenido nunca rompan las discusiones:
+
+- **Las anclas permanecen dentro de la Unit del documento**: cada hilo se vincula a un destino dentro del modelo de contenido: un rango de celdas, una decoración de rango de texto en Docs, un ID de elemento o registro, o coordenadas de página. Cuando cambian filas, columnas o el texto circundante (de forma local o mediante OT colaborativo), las anclas se desplazan con el contenido. Si se elimina el texto comentado en Docs, el hilo pasa a un estado desvinculado (`"Original text unavailable"`) en la barra lateral hasta que se elimine explícitamente, y se vuelve a vincular automáticamente al deshacer.
+- **Los datos del hilo permanecen desacoplados**: los mensajes raíz, las respuestas, los archivos adjuntos, las reacciones con emoji y el estado de resolución se almacenan dentro de los recursos de la Unit para uso local, o los gestiona el **Comment Service** de Server SDK en despliegues colaborativos, donde las lecturas y escrituras de comentarios utilizan rutas HTTP dedicadas y las actualizaciones en directo se difunden a través de la sala de colaboración del documento.
+
+<Mermaid chart={"flowchart LR\n    U[\"Unit de documento (Web SDK)\"] --> A[\"Anclas<br/>Celdas · Rangos de texto · ID · Coordenadas\"]\n    U --> T[\"Hilos<br/>Respuestas · Adjuntos · Reacciones · Estado\"]\n    A -->|\"Ediciones locales / OT\"| US[\"Snapshot de la Unit<br/>Contenido y anclas\"]\n    T -->|\"Independiente\"| US\n    T -->|\"Colaborativo\"| CS[\"Comment Service de Server SDK<br/>Rutas HTTP dedicadas y BD\"]\n    CS -.->|\"Push en tiempo real\"| U"} />
 
 ## De la pregunta a la decisión [#review-workflow]
 
-1. **Anchor la pregunta** a una celda, texto seleccionado, un registro, un elemento o una posición de la página. El ancla retiene una referencia al contenido al que apunta.
-2. **Discúpelo en un hilo** consiste en un comentario y respuestas en la raíz, cada una con su autor, timetamp y texto de comentario.
-3. **Resolver o reabrir** el hilo después de hacer cambios. Reabrir un hilo cuando se requiere seguimiento; la discusión anterior permanece intacta.
+Todas las discusiones siguen el mismo ciclo de vida en los productos compatibles con comentarios en hilo:
 
-El panel de comentarios filtra por todos, hilos no resueltos o resueltos, o por discusiones que involucran al usuario actual. Resolver un hilo no lo elimina; la decisión sigue disponible para su revisión.
+- **Comentario raíz y respuestas**: inicia un hilo anclado al contenido y continúa la conversación con respuestas con marca de tiempo en texto plano o enriquecido.
+- **Respuestas dirigidas y archivos adjuntos**: cita y responde a un comentario específico dentro del hilo mediante `replyToCommentId` con navegación de salto al original, y pasa matrices de ID de recursos en `attachments`. Se permite dejar el texto vacío (`''`) siempre que `attachments` no esté vacío.
+- **Reacciones con emoji**: alterna y lee reacciones con emoji adaptadas al usuario actual mediante `setCommentReactionAsync()` y `getCommentReactionsAsync()`, y escucha actualizaciones en directo a través de `univerAPI.Event.CommentReactionsChanged`. Cuando la fuente de datos configurada no admite reacciones, ambos métodos devuelven `{ supported: false }`.
+- **Resolver, reabrir y filtrar**: resuelve los hilos una vez verificados los cambios (`resolveCommentAsync()`), o pasa `resolved: false` para reabrir un hilo manteniendo intacto todo su historial. El panel de comentarios permite filtrar por todos, no resueltos, resueltos o discusiones en las que participa el usuario actual.
+- **Permisos exclusivos para comentar (`UnitAction.Comment`)**: los permisos para comentar son independientes de los permisos de edición del documento (`UnitAction.Edit`). Los revisores que tengan `UnitAction.Comment` sin `UnitAction.Edit` pueden igualmente crear y gestionar discusiones ancladas —incluidas las decoraciones de comentario sobre rangos de texto en Docs— en contenido de solo lectura cuando cuentan con la autorización correspondiente en el servidor. Consulta [Permisos y autorización](/overview/features/shared/permissions).
 
 ## Comentarios y anotaciones por producto [#product-comments]
 
-Las capturas de pantalla utilizan un solo proyecto de lanzamiento de Northstar en inglés. Fueron capturadas a través de Facade APIs en editores reales para mostrar comentarios y anotaciones de frontend. Haga clic en una imagen para ampliarla.
+Los comentarios en hilo comparten un mismo modelo central en cinco productos, mientras que los plugins Pro opcionales amplían los comentarios a dibujos flotantes, gráficos y formas. PDF utiliza un modelo independiente de anotaciones de página, sin hilos de respuesta ni estado de resolución.
+
+<div className="[&_table]:min-w-180">
+
+| Producto | Anclas compatibles | Métodos Facade de entrada | Guía |
+| --- | --- | --- | --- |
+| Sheets | Rangos de celdas; opcionalmente imágenes, gráficos y formas | `range.addCommentAsync()`, además de `createCommentAsync()` en imágenes, gráficos y formas | [Comentarios en Sheets](/guides/sheets/features/comments) |
+| Docs | Rangos de texto (con estado desvinculado al eliminar); opcionalmente imágenes y gráficos | `textRange.createCommentAsync()`, además de `createCommentAsync()` en imágenes y gráficos | [Comentarios en Docs](/guides/docs/features/comments) |
+| Slides | Elementos de página o coordenadas de página normalizadas, además de formas | `slide.createElementCommentAsync()`, `slide.createPositionCommentAsync()`, `element.createCommentAsync()`, `shape.createCommentAsync()` | [Comentarios en Slides](/guides/slides/features/comments) |
+| Relational Table | ID de registros de negocio (compartidos entre vistas Grid, Kanban, Gallery, Calendar y Gantt) | `record.createCommentAsync()` | [Comentarios en Relational Table](/guides/bases/features/thread-comment) |
+| Canvases | Elementos del lienzo o coordenadas del tablero, además de formas | `board.createElementCommentAsync()`, `board.createPositionCommentAsync()`, `shape.createCommentAsync()` | [Comentarios en Canvases](/guides/boards/features/comments) |
+| PDF | Anotaciones de página persistentes: resaltado, subrayado, tachado, línea ondulada y tinta | `page.insertAnnotation()` | [Anotaciones en PDF](/guides/pdfs/features/core/annotations-and-native-text) |
+
+</div>
+
+Para comentar directamente sobre objetos Facade de imágenes, gráficos o formas, registra el plugin de integración Pro correspondiente junto con la función principal: [`@univerjs-pro/sheets-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-drawing-thread-comment), [`@univerjs-pro/sheets-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-chart-thread-comment), [`@univerjs-pro/docs-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-drawing-thread-comment), [`@univerjs-pro/docs-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-chart-thread-comment) o [`@univerjs-pro/shape-thread-comment`](/reference/packages/plugins/univerjs-pro/shape-thread-comment).
+
+Las siguientes capturas de pantalla utilizan un proyecto compartido de lanzamiento de Northstar en inglés y se tomaron mediante Facade API en editores reales. Haz clic en cualquier imagen para verla a tamaño completo.
 
 ### Sheets [#sheets]
 
-Una discusión anclada a una sola célula permite a un revisor confirmar un pronóstico, un detalle de costes, o una aprobación directamente al lado del número de presupuesto. El ejemplo muestra varios hilos, una serie de respuestas consecutivas, y una sección resuelta. Los comentarios de células se agregan a través de `range.addCommentAsync()`; comentarios sobre imágenes, gráficos y formas requieren la integración correspondiente del compromiso de dibujo.
+Vincula discusiones directamente a cifras presupuestarias, supuestos de previsión o celdas de aprobación, y amplía opcionalmente los comentarios a gráficos, imágenes y formas incrustados.
 
-![Comentarios de Sheets: presupuesto, celdas vinculadas, respuestas y discusión resuelta](/assets/features/comments/sheets.png)
+![Comentarios de Sheets: presupuesto de lanzamiento, celdas ancladas, respuestas de revisores y discusión resuelta](/assets/features/comments/sheets.png)
 
-[Integración y API del producto](/guides/sheets/features/comments)
+[Integración y API de Sheets](/guides/sheets/features/comments)
 
 ### Docs [#docs]
 
-Seleccione un rango de texto y agregue un comentario al revisar cláusulas contractuales, redacción de propuestas o fechas de lanzamiento. Las tarjetas de comentario conservan el texto citado, y las decoraciones de comentarios mantienen el ancla mientras el texto circundante cambia. El ejemplo analiza la fecha de liberación, definiciones métricas y la sustitución de un viejo flujo de trabajo. `document.getTextRange(...).createCommentAsync()`.
+Ancla comentarios a cláusulas contractuales, especificaciones o fragmentos de texto concretos —conservando los extractos citados en cada tarjeta— y revisa con claridad incluso en modo exclusivo para comentar.
 
-![Comentarios de Docs: resumen del lanzamiento, citas y tres hilos de revisión](/assets/features/comments/docs.png)
+![Comentarios de Docs: resumen de lanzamiento con texto citado y tres discusiones de revisión](/assets/features/comments/docs.png)
 
-[Integración y API del producto](/guides/docs/features/comments)
+[Integración y API de Docs](/guides/docs/features/comments)
 
 ### Slides [#slides]
 
-Los comentarios pueden apuntar un solo elemento o una posición libre en una diapositiva. Element comments reference IDs estables para cajas de texto, imágenes, gráficos y otros objetos; comentarios de posición utilizan coordenadas de página normalizadas. `slide.createElementCommentAsync()` y `slide.createPositionCommentAsync()`.
+Debate sobre gráficos, cuadros de texto o formas concretos mediante ID de elementos estables, o deja comentarios en cualquier punto de la diapositiva usando coordenadas de página normalizadas.
 
-![Comentarios de Slides: revisión del lanzamiento, elementos y respuestas de varios revisores](/assets/features/comments/slides.png)
+![Comentarios de Slides: revisión de lanzamiento, anclas de elementos y múltiples respuestas de revisores](/assets/features/comments/slides.png)
 
-[Integración y API del producto](/guides/slides/features/comments)
+[Integración y API de Slides](/guides/slides/features/comments)
 
 ### Relational Table [#bases]
 
-Comentarios IDs de referencia, por lo que una discusión sigue ligada a un registro de negocios en lugar de a su número de fila visible. Se utilizan para las entregas, seguimiento de clientes y exámenes de aceptación. El rastreador de lanzamiento muestra discusiones de propietarios, aprobaciones pendientes, y marcadores de comentarios al lado de los registros. `record.createCommentAsync()`.
+Las discusiones se vinculan a los ID de los registros de negocio en lugar de a su posición visible de fila, por lo que los hilos permanecen sincronizados al cambiar entre las vistas Grid, Kanban, Gallery, Calendar y Gantt.
 
-![Comentarios de Relational Table: registros, marcas de comentarios y discusiones de traspaso](/assets/features/comments/bases.png)
+![Comentarios de Relational Table: registros de lanzamiento, marcadores de comentarios y discusiones de traspaso](/assets/features/comments/bases.png)
 
-[Integración y API del producto](/guides/bases/features/thread-comment)
+[Integración y API de Relational Table](/guides/bases/features/thread-comment)
 
 ### Canvases [#boards]
 
-Un comentario se puede adjuntar a un elemento como una forma, o se deja como una nota en una posición específica de la junta. Los comentarios de elementos hacen referencia a un objeto; los comentarios de posición conservan las coordenadas de la tabla. `board.createElementCommentAsync()` y `board.createPositionCommentAsync()`.
+Fija comentarios en formas y nodos de diagrama por ID de objeto, o deja notas en coordenadas explícitas del lienzo durante las revisiones de planificación y diseño.
 
-![Comentarios de Canvases: flujo de lanzamiento, elementos, posiciones y respuestas](/assets/features/comments/boards.png)
+![Comentarios de Canvases: flujo de lanzamiento en color, anclas de elementos y posiciones, y respuestas](/assets/features/comments/boards.png)
 
-[Integración y API del producto](/guides/boards/features/comments)
+[Integración y API de Canvases](/guides/boards/features/comments)
 
 ### PDF: anotaciones de página [#pdfs]
 
-PDF actualmente proporciona anotaciones de página: destacamentos, subrayos, huelgas, líneas de calabaza y tinta. Estos son objetos de anotación PDF persistentes, separados de los hilos anteriores que soportan las respuestas y la resolución. El ejemplo destaca una fecha de lanzamiento, marca los criterios de aceptación y cruza un viejo paso de aprobación. `page.insertAnnotation()`.
+Marca páginas PDF con resaltados, subrayados, tachados, líneas onduladas y trazos de tinta persistentes, diseñados para flujos de revisión documental.
 
-![Anotaciones PDF: revisión con resaltado, subrayado, tachado y tinta](/assets/features/comments/pdfs.png)
+![Anotaciones de PDF: revisión de lanzamiento con resaltado, subrayado, tachado y tinta](/assets/features/comments/pdfs.png)
 
-[Integración y API del producto](/guides/pdfs/features/core/annotations-and-native-text)
+[Anotaciones y API de PDF](/guides/pdfs/features/core/annotations-and-native-text)
 
 ## Integración [#integration]
 
-**Frontend**: registrar el comentario y los plugins de la interfaz de usuario del producto, e importar las entradas de comentarios compartidos y específicos del producto `/facade`. Los métodos específicos del producto establecen anclas, mientras que API compartidas como `replyCommentAsync()`, `updateCommentAsync()`, y `resolveCommentAsync()` manejan las operaciones de discusión que siguen. Pase `resolved: false` para reabrir un hilo. PDF utiliza una API de anotación separada.
+### Plugins de frontend y Facade API
 
-**Debates compartidos**: añadir servicio de comentario, comentario Endpoint, y un adaptador de base independiente junto con la colaboración básica, luego configurar la fuente de datos de frontend remoto. El documento principal conserva anclas, que cambian con el contenido; Comentario Servicio almacena texto, respuestas y estado de resolución, y publica actualizaciones de comentarios a salas de documentos. [Paquetes de comentarios](/server/collaboration/packages#thread-comment) y el [Ejemplo de comentarios](/server/collaboration/examples#comments).
+Registra los plugins compartidos `@univerjs/thread-comment` y `@univerjs/thread-comment-ui` junto con los plugins de comentarios específicos del producto (usando las variantes de interfaz móvil antes de abrir una Unit si te diriges a dispositivos móviles) e importa ambas entradas `/facade`. Los métodos auxiliares de cada producto crean las anclas, mientras que `univerAPI` gestiona las consultas entre productos, respuestas, actualizaciones, resolución, eliminación, archivos adjuntos y reacciones.
 
-El permiso de comentario puede configurarse por separado del permiso para editar contenido. Para la identidad de la aplicación y la autorización del servidor, consulte [permisos y autorizaciones](/overview/features/shared/permissions).
+Ten en cuenta que `univerAPI.getComments()` lee los hilos cargados localmente, mientras que `univerAPI.listCommentsAsync()` sincroniza los hilos que ya conoce la fuente de datos configurada (no descubre todos los hilos existentes en el servidor).
+
+```ts
+import '@univerjs/thread-comment/facade'
+
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  // Respuesta dirigida que hace referencia a un comentario existente, con un archivo adjunto
+  await univerAPI.replyCommentAsync({
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
+    content: 'Verified against the updated launch budget.',
+    attachments: ['budget-checklist'],
+  })
+
+  // Alternar una reacción con emoji en el comentario raíz
+  await univerAPI.setCommentReactionAsync({
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+    emoji: '👍',
+    active: true,
+  })
+}
+
+// Reabrir un hilo resuelto cuando se necesite seguimiento
+// await univerAPI.resolveCommentAsync({ unitId, subUnitId, commentId, resolved: false })
+```
+
+### Personalización de la interfaz de escritorio
+
+Las aplicaciones anfitrionas de escritorio que utilicen `UniverThreadCommentUIPlugin` pueden sustituir o ampliar tarjetas de comentario, pies de adjuntos, renderizado de enlaces, menús de elementos, encabezados de hilo y barras de herramientas del editor registrando componentes React con `univerAPI.registerComponent()` en los siete espacios de extensión de interfaz del anfitrión exportados por [`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui#host-ui-extension-slots).
+
+### Discusiones compartidas con Server SDK
+
+Para persistir y difundir discusiones entre múltiples usuarios, combina la extensión de comentarios de Server SDK con tu servidor principal de colaboración y la fuente de datos en el navegador:
+
+- **Configuración del servidor**: registra `UniverCommentService`, `UniverCommentEndpoint` y un adaptador persistente de base de datos para comentarios (`SQLiteCommentDatabaseAdapter` o `PostgresCommentDatabaseAdapter`) junto con `collabEndpoint`. Consulta [Arquitectura de servidor de Thread Comment](/server/collaboration/extensions/comments).
+- **Fuente de datos en el navegador**: registra `UniverThreadCommentDataSourcePlugin` de `@univerjs-pro/thread-comment-datasource`, llama a `UserManagerService.setCurrentUser()` antes de cargar los documentos y expón los endpoints de comentarios y de lista de usuarios.
+- **Autorización**: protege lecturas, escrituras, reacciones, resolución y eliminación de forma independiente a los permisos de edición del documento en el Middleware de `commentService`, y usa `isCommentOnlyChangeset()` en el Middleware de colaboración principal cuando se permita a los revisores de solo lectura anclar comentarios.
+
+Consulta [paquetes de la extensión de comentarios](/server/collaboration/packages#thread-comment), la [guía de Thread Comment en Server SDK](/server/collaboration/extensions/comments) y el [ejemplo ejecutable de comentarios](/server/collaboration/examples#comments).
 
 [Volver a todas las funciones](/overview/features)

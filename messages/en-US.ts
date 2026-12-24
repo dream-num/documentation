@@ -112,6 +112,7 @@ const enUSMessages = {
       'data-validation': 'Data validation',
       drawing: 'Images',
       filter: 'Filter',
+      'filter-view': 'Filter views',
       'find-replace': 'Find and replace',
       'hyper-link': 'Hyperlinks',
       note: 'Notes',

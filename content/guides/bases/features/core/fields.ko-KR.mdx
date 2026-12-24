@@ -14,6 +14,9 @@ title: 필드
 | <ConfigKey depth={1}>accept</ConfigKey> | `string[]` |  | 첨부파일을 제한한다. |
 | <ConfigKey depth={1}>maxSize</ConfigKey> | `number` |  | 최대 첨부 파일 크기, 바이트. |
 | <ConfigKey depth={1}>upload</ConfigKey> | `(file: File) => Promise<IBaseAttachment>` |  | 첨부 파일을 업로드하고 메타데이터를 반환합니다. |
+| <ConfigKey depth={0}>peopleProvider</ConfigKey> | `IBasePeopleProvider` |  | 페이지네이션된 Person 및 Group 검색과 ID 확인을 위한 원격 디렉터리 공급자입니다. 생략하면 정적 `personOptions` 및 `groupOptions`를 사용합니다. |
+| <ConfigKey depth={1}>searchPeople</ConfigKey> | `(request: IBasePeopleSearchRequest) => Promise<IBasePeopleSearchResult>` |  | `kind`, `query`, `offset`, `limit` 및 선택적 `signal`과 일치하는 표시 가능한 사용자 또는 그룹의 한 페이지를 검색합니다. |
+| <ConfigKey depth={1}>resolvePeople</ConfigKey> | `(request: IBasePeopleResolveRequest) => Promise<IBasePeopleOption[]>` |  | 관련 없는 디렉터리 항목을 열거하지 않고 `kind`에 대해 저장된 멤버 `ids`를 확인합니다. |
 | <ConfigKey depth={0}>personOptions</ConfigKey> | `object[]` |  | 사람의 피커가 제공하는 사람들. |
 | <ConfigKey depth={1}>id</ConfigKey> | `string` |  | 이 옵션을 식별하는 안정적인 ID. |
 | <ConfigKey depth={1}>name</ConfigKey> | `string` |  | 선택사에 표시된 이름. |
@@ -41,7 +44,44 @@ univer.registerPlugin(UniverBasesUIPlugin, {
 
 ### 사용자 및 그룹
 
-`personOptions` 및 `groupOptions` 옵션의 Bases UI 플러그인을 통해 픽업 후보를 통과하십시오. 각 항목에는 `id`, `name`와 옵션 `avatar`가 있습니다. 이 옵션은 픽업 디스플레이 만 제어합니다. 로그인 및 액세스 권한은 응용 프로그램의 책임에 남아 있습니다.
+소규모 정적 목록의 경우 `UniverBasesUIPlugin`의 `personOptions` 및 `groupOptions` 옵션을 통해 선택기 후보를 전달하세요. 각 항목에는 `id`, `name` 및 선택적 `avatar`가 포함됩니다.
+
+대규모 디렉터리나 권한 범위가 지정된 디렉터리의 경우 모든 사용자나 그룹을 미리 로드하는 대신 `peopleProvider`(`IBasePeopleProvider`)를 제공하세요. 선택기는 필요할 때 `{ kind, query, offset, limit, signal }`로 `searchPeople()`을 호출하고, 전체 디렉터리를 열거하지 않고도 저장된 ID의 표시 이름과 아바타를 가져올 수 있도록 `{ kind, ids, signal }`로 `resolvePeople()`을 호출합니다.
+
+`UniverBasesUIPlugin`을 등록할 때 `peopleProvider`를 전달하거나, 런타임에 `univerAPI.getBaseUI().setPeopleProvider(provider)`를 통해 업데이트할 수 있습니다(예: 로그인한 사용자가 변경된 경우). 정적 `personOptions` 및 `groupOptions`로 복원하려면 `undefined`를 전달하세요:
+
+```ts
+import type { IBasePeopleProvider } from '@univerjs-pro/bases-ui'
+
+const peopleProvider: IBasePeopleProvider = {
+  async searchPeople({ kind, query, offset, limit, signal }) {
+    const res = await fetch(
+      `/api/directory/${kind}?q=${encodeURIComponent(query)}&offset=${offset}&limit=${limit}`,
+      { signal },
+    )
+    return res.json() // { options: IBasePeopleOption[], more: boolean }
+  },
+  async resolvePeople({ kind, ids, signal }) {
+    const res = await fetch(`/api/directory/${kind}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+      signal,
+    })
+    return res.json() // IBasePeopleOption[]
+  },
+}
+
+// Configure during plugin registration
+univer.registerPlugin(UniverBasesUIPlugin, { peopleProvider })
+
+// Or switch at runtime (pass undefined to fall back to static options)
+const baseUI = univerAPI.getBaseUI()
+baseUI.setPeopleProvider(peopleProvider)
+// baseUI.setPeopleProvider(undefined)
+```
+
+이 옵션들은 선택기가 표시하고 확인하는 대상만 제어하며, 인증과 접근 권한 관리는 여전히 호스트 애플리케이션의 책임입니다.
 
 ## 필드 유형
 

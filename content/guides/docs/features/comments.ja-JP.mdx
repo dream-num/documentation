@@ -133,7 +133,7 @@ univer.registerPlugin(UniverThreadCommentDataSourcePlugin) // [!code ++]
 
 ## コメント Facade [#comment-facade]
 
-これらのメソッドを呼び出す前に、共有コメントファサードと製品ファサードをインポートします。製品ヘルパーは安定したアンカーを作成し、共有された API は、応答、更新、解像度、削除を処理します。 `getComments()` は、ローカルの状態を読み取ります。 `listCommentsAsync()`は、構成されたデータソースを介して既に知られているスレッドを同期させます。それは、サーバー上のすべてのスレッドを発見しません。
+これらのメソッドを呼び出す前に、共有コメントファサードと製品ファサードをインポートします。製品ヘルパーは安定したアンカーを作成し、共有 API は返信、更新、解決、削除、添付ファイル、絵文字リアクションを処理します。`getComments()` はローカルの状態を読み取ります。`listCommentsAsync()` は構成されたデータソースを介して既に知っているスレッドを同期させます（サーバー上のすべてのスレッドを発見するものではありません）。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -142,9 +142,17 @@ import '@univerjs/docs-thread-comment/facade'
 const range = univerAPI.getActiveDocument()?.getTextRange(0, 1)
 if (range) {
   await range.createCommentAsync('Please review this text.')
+
+  // 少なくとも 1 つの添付ファイル ID を指定すれば、添付ファイルのみのコメントも有効です
+  await range.createCommentAsync('', {
+    attachments: ['file-spec-v2'],
+  })
+
   console.log(await range.listCommentsAsync())
 }
 ```
+
+`replyCommentAsync()` に `replyToCommentId` を渡すとスレッド内の特定のルートコメントまたは返信を対象にして返信でき、コメントの作成・返信・更新時には `attachments`（リソース ID 文字列の配列）を指定できます。`attachments` が空でない場合は `content` を空文字（`''`）にすることもできます。
 
 ```ts
 import '@univerjs/thread-comment/facade'
@@ -155,10 +163,56 @@ if (thread) {
     unitId: thread.unitId,
     subUnitId: thread.subUnitId,
     threadId: thread.threadId,
+    replyToCommentId: thread.children[0]?.id ?? thread.root.id,
     content: 'Reviewed.',
+    attachments: ['file-checklist'],
   })
 }
 ```
+
+### 絵文字リアクション [#reactions]
+
+`getCommentReactionsAsync()` と `setCommentReactionAsync()` で読み込み済みコメントの絵文字リアクションを取得・切り替えでき、`univerAPI.Event.CommentReactionsChanged` でローカルまたはリモートの変更を購読できます。
+
+```ts
+const [thread] = univerAPI.getComments({ resolved: false })
+if (thread) {
+  const target = {
+    unitId: thread.unitId,
+    subUnitId: thread.subUnitId,
+    threadId: thread.threadId,
+    commentId: thread.root.id,
+  }
+
+  await univerAPI.setCommentReactionAsync({ ...target, emoji: '👍', active: true })
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+}
+
+const subscription = univerAPI.addEvent(univerAPI.Event.CommentReactionsChanged, async (target) => {
+  const result = await univerAPI.getCommentReactionsAsync(target)
+  if (result.supported) {
+    console.log(result.reactions)
+  }
+})
+```
+
+構成されたデータソースがリアクションに対応していない場合、両メソッドは `{ supported: false }` を返します。現在の閲覧者のリアクションを取り消すには `active: false` を渡してください。
+
+UI のコメントヘッダー、返信添付、リンク、項目メニュー、エディターツールバーをカスタマイズするには、[`@univerjs/thread-comment-ui`](/reference/packages/plugins/univerjs/thread-comment-ui) が公開するホスト UI スロットを登録してください。
+
+## コメント専用権限 [#commenter-permissions]
+
+コメント操作は、ドキュメントのテキスト編集（`UnitAction.Edit`）とは独立して `UnitAction.Comment` により制御されます。
+
+- `UnitAction.Edit` なしで `UnitAction.Comment` を付与すると、Docs 権限コントローラーと `@univerjs-pro/collaboration-service` の両方でコメント専用デコレーションの更新が認可され、読み取り専用ドキュメント上でもコメントのハイライト追加・削除が可能になります。
+- `UnitAction.Comment` を取り消すと、`UnitAction.Edit` が付与されていてもドキュメントコメントの作成や削除がブロックされます。
+
+## デタッチされたディスカッション [#detached-discussions]
+
+コメントがアンカーされたテキスト範囲がドキュメントから削除されても、スレッドは破棄されず、ユーザーが明示的に削除するまでコメントサイドバーに引用プレースホルダー「"Original text unavailable"」付きで表示され続けます。テキストの削除を元に戻す（Undo）と、コメントデコレーションが再接続され元の引用テキストが自動的に復元されます。
 
 ## 共有ディスカッション [#shared-discussions]
 

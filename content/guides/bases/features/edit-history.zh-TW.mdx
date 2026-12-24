@@ -31,7 +31,7 @@ icon: 'RotateCcwClock'
   }}
 />
 
-修改欄位、記錄或檢視後，可以開啟歷史記錄檢視以前的版本、比較變化，並在有權限時恢復某個版本。歷史記錄讀取的是伺服器端已儲存的版本。撤銷和重做僅作用於當前編輯會話，不需要歷史服務。
+修改欄位、記錄或檢視後，可以開啟歷史記錄檢視以前的版本、比較變化，並在有權限時恢復某個版本。歷史記錄讀取的是伺服器端已儲存的版本。復原和重做僅作用於當前編輯會話，不需要歷史服務。
 
 ## 準備協同與歷史服務
 
@@ -89,19 +89,61 @@ univer.registerPlugin(UniverBasesHistoryUIPlugin, {
 
 將 `/api/history` 替換為應用自己的歷史介面地址，並確認該介面與客戶端發出的請求相匹配。兩個 `historyServerUrl` 必須保持一致，`univerContainerId` 必須與編輯器容器的 DOM ID 一致，語言資源也必須與編輯器當前使用的語言一致。
 
-歷史檢視器會另外啟動一個只讀編輯器。文件包含自定義內容時，透過 `viewerPlugins` 補充檢視器未內建的外掛；內建外掛不要重複註冊。
+歷史檢視器會另外啟動一個唯讀編輯器。文件包含自訂內容時，透過 `viewerPlugins` 補充檢視器未內建的外掛；內建外掛不要重複註冊。
 
 ## 檢視與還原版本
 
 從編輯器選單開啟歷史記錄，選擇一個版本檢視其內容和變化。恢復版本會改寫當前共享文件，因此只應開放給具有恢復權限的使用者，並且必須由伺服器端再次校驗該權限。
 
-驗證時可以先修改欄位、記錄或檢視，等協同確認改動後再檢視歷史列表和版本內容。重新開啟應用並重啟服務後再次讀取，確認改動仍然存在。然後恢復一箇舊版本，確認另一個瀏覽器會話也收到恢復後的狀態。
+驗證時可以先修改欄位、記錄或檢視，等協同確認改動後再檢視歷史列表和版本內容。重新開啟應用並重啟服務後再次讀取，確認改動仍然存在。然後恢復一個舊版本，確認另一個瀏覽器會話也收到恢復後的狀態。
 
 列表為空時，先檢查歷史服務是否記錄了這份文件，再檢查文件 ID 和服務地址。如果能夠檢視版本但恢復失敗，應檢查恢復權限和協同連線。舊版本中可能仍保留後來被刪除的資料，因此讀取歷史同樣需要權限。
 
+### 透過 Facade 查詢與還原 [#list-and-restore-facade]
+
+使用 `univerAPI.getUnitHistory(unitId, query?)` 分頁查詢版本歷史，並透過 `univerAPI.restoreUnitRevision(unitId, target.endRevision)` 以程式碼將協同文件還原至指定歷史修訂版本。呼叫前請先匯入 `@univerjs-pro/edit-history/facade`。
+
+- **分頁查詢**：當 `page.hasMore` 為 `true` 時，傳入 `lastLabel: page.lastLabel` 取得下一頁；也可在 `query` 中依 `userIds` 或 `origin` 篩選。
+- **還原不可復原**：還原操作必須在線上狀態下呼叫，會在伺服器建立新的修訂版本，且**無法復原或重做**；同步替換期間會暫停本地編輯。
+- **重新取得 Facade**：還原成功後會替換已載入的單元執行個體，請重新取得單元 Facade 參考，切勿重複使用還原前的控制代碼。
+- **重新載入失敗處理**：請擷取 `@univerjs-pro/collaboration` 匯出的 `RevisionRestoreReloadError`。拋出此錯誤時，伺服器已提交 `error.committedRevision`，請重新載入該單元後再繼續，勿重複提交還原。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const base = univerAPI.getActiveBase()
+if (!base) throw new Error('No active unit')
+const unitId = base.getId()
+
+// 取得第一頁，並在 hasMore 為 true 時透過 lastLabel 繼續分頁
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 還原成功後重新取得單元 Facade
+    const restored = univerAPI.getActiveBase()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('伺服器已提交修訂版本，請重新載入單元：', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
 ## 比較快照 [#compare-snapshots]
 
-如需建置審閱介面，或將變更交給 AI Agent，可以呼叫 `compareUnitData()`，也可以先用 `prepareUnitComparison()` 計算一次，再反覆查詢。先註冊本品類的 History 外掛並匯入 Facade 入口，再將同一文件的兩份完整快照分別作為 `beforeSnapshot` 和 `afterSnapshot` 傳入。該比較是隻讀的，不需要歷史服務，也不會恢復或合併內容。
+如需建置審閱介面，或將變更交給 AI Agent，可以呼叫 `compareUnitData()`，也可以先用 `prepareUnitComparison()` 計算一次，再反覆查詢。先註冊本品類的 History 外掛並匯入 Facade 入口，再將同一文件的兩份完整快照分別作為 `beforeSnapshot` 和 `afterSnapshot` 傳入。該比較是唯讀的，不需要歷史服務，也不會恢復或合併內容。
 
 ```ts
 import { UnitComparisonDetailLevel, UnitComparisonFidelity } from '@univerjs-pro/edit-history'

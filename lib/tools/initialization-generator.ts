@@ -104,12 +104,7 @@ export function getFeatures(product: Product): IFeature[] {
           ['resources', ['UniverResourcesUIPlugin']],
         ] as [string, string[]][])
       : []),
-    ...(product === 'sheets'
-      ? ([
-          ['advanced-formula', ['UniverProFormulaEnginePlugin']],
-          ['range-preprocess', ['UniverRangePreprocessPlugin']],
-        ] as [string, string[]][])
-      : []),
+    ...(product === 'sheets' ? ([['range-preprocess', ['UniverRangePreprocessPlugin']]] as [string, string[]][]) : []),
     ...(product !== 'pdfs'
       ? ([
           ['comment-storage', ['UniverThreadCommentResourcePlugin']],
@@ -162,12 +157,7 @@ export function resolvePlugins(options: IGeneratorOptions): string[] {
   }
   for (const name of all)
     if (!plugins[name].available) throw new Error(`${name} is not available in SDK ${SDK_VERSION}`)
-  // The Pro formula engine replaces the core engine under the same plugin name.
-  const canonical = (name: string) => {
-    if (name === 'UniverFormulaEnginePlugin' && all.has('UniverProFormulaEnginePlugin'))
-      return 'UniverProFormulaEnginePlugin'
-    return options.mobile ? (plugins[name]?.mobile ?? name) : name
-  }
+  const canonical = (name: string) => (options.mobile ? (plugins[name]?.mobile ?? name) : name)
   const ordered: string[] = []
   const visited = new Set<string>()
   const order = (raw: string) => {
@@ -291,10 +281,9 @@ export function generateProject(options: IGeneratorOptions): Record<string, stri
     const covered = new Set([
       ...resolvePlugins({ ...options, features: selectedPresets.map((feature) => feature.id) }),
       'UniverNetworkPlugin',
-      'UniverFormulaEnginePlugin',
+      ...(options.product === 'sheets' ? ['UniverFormulaEnginePlugin'] : []),
     ])
     const additional = names.filter((name) => !covered.has(name))
-    const replaceFormula = additional.includes('UniverProFormulaEnginePlugin')
     const presets = [`${options.product}-core`, ...selectedPresets.map((feature) => feature.preset!)].map(
       (name, index) => {
         const pkg = `@univerjs/preset-${name}`
@@ -316,15 +305,8 @@ export function generateProject(options: IGeneratorOptions): Record<string, stri
       },
     )
     addPlugins(additional)
-    let preparation = ''
-    if (replaceFormula) {
-      preparation = `  const corePreset = ${presets[0]}\n  corePreset.plugins = corePreset.plugins.filter((entry) => {\n    const plugin = Array.isArray(entry) ? entry[0] : entry\n    return plugin.pluginName !== UniverProFormulaEnginePlugin.pluginName\n  })\n  corePreset.plugins.unshift([UniverLicensePlugin, { license: options.license }], UniverProFormulaEnginePlugin)\n`
-      presets[0] = 'corePreset'
-    }
-    const extra = additional
-      .filter((name) => !replaceFormula || !['UniverLicensePlugin', 'UniverProFormulaEnginePlugin'].includes(name))
-      .map((name) => (config[name] ? `[${name}, ${config[name]}]` : name))
-    initialization = `${preparation}  const { univer, univerAPI } = createUniver({\n    locale: LocaleType.${locale},\n    locales: {\n      [LocaleType.${locale}]: mergeLocales(\n        ${locales.join(',\n        ')},\n      ),\n    },\n    presets: [\n      ${presets.join(',\n      ')},\n    ],\n${extra.length ? `    plugins: [\n      ${extra.join(',\n      ')},\n    ],\n` : ''}${requirements.collaboration ? '    collaboration: true,\n' : ''}  })\n${requirements.collaboration ? `  const ready = univerAPI.getCollaboration().${loadMethod}(options.unitId)` : `  univerAPI.${options.product === 'sheets' ? 'createWorkbook' : 'createDocument'}(options.snapshot ?? {})`}`
+    const extra = additional.map((name) => (config[name] ? `[${name}, ${config[name]}]` : name))
+    initialization = `  const { univer, univerAPI } = createUniver({\n    locale: LocaleType.${locale},\n    locales: {\n      [LocaleType.${locale}]: mergeLocales(\n        ${locales.join(',\n        ')},\n      ),\n    },\n    presets: [\n      ${presets.join(',\n      ')},\n    ],\n${extra.length ? `    plugins: [\n      ${extra.join(',\n      ')},\n    ],\n` : ''}${requirements.collaboration ? '    collaboration: true,\n' : ''}  })\n${requirements.collaboration ? `  const ready = univerAPI.getCollaboration().${loadMethod}(options.unitId)` : `  univerAPI.${options.product === 'sheets' ? 'createWorkbook' : 'createDocument'}(options.snapshot ?? {})`}`
   }
   const guards = [
     ...(requirements.license

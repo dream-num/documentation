@@ -45,11 +45,31 @@ Vueコンポーネントを登録するには、`@univerjs/ui-adapter-vue3`パ�
 npm install @univerjs/ui-adapter-vue3
 ```
 
-```typescript
-import { UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+Univer 内にマウントされた Vue コンポーネントがホストの Vue アプリケーションコンテキスト（Pinia、Vue Router、i18n、`provide`/`inject` など）を継承できるようにするには、`createVueHost()` でホストを作成し、その `host` を `UniverVue3AdapterPlugin` に渡したうえで、目的の Vue プロバイダーツリー内に `<VueHost />` をレンダリングします。
 
-univer.registerPlugin(UniverVue3AdapterPlugin)
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+
+onMounted(() => {
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+})
+
+onBeforeUnmount(() => {
+  univer.dispose()
+})
+</script>
+
+<template>
+  <div id="app" style="height: 600px" />
+  <VueHost />
+</template>
 ```
+
+`host` を省略した場合（`univer.registerPlugin(UniverVue3AdapterPlugin)`）、アダプターはホストアプリのプロバイダーを継承せず、Vue のスタンドアロン `render()` で各コンポーネントを Univer のアウトレットへ直接レンダリングします。
 
 Vue コンポーネントを登録するときは、`framework` オプションを `'vue3'`: に設定します。
 
@@ -176,7 +196,7 @@ import { UniverWebComponentAdapterPlugin } from '@univerjs/ui-adapter-web-compon
 univer.registerPlugin(UniverWebComponentAdapterPlugin)
 ```
 
-Web コンポーネントを登録するとき、`framework` のオプションを `'web-component'`:
+Web コンポーネントを登録するときは、`framework` オプションを `'web-component'` に設定します。`componentKey` は必須であり、ハイフンを含む有効なカスタム要素タグ名である必要があります（名前を省略するとエラーがスローされます）。
 
 ```tsx
 class WebComponent extends HTMLElement {
@@ -194,6 +214,11 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
   framework: 'web-component',
 })
 ```
+
+Web コンポーネントアダプターは、ライフサイクルと DOM 分離を自動的に処理します。
+
+- **タグの分離**: `window.customElements` 内の既存の定義は保持されます。同じタグ名で別のコンストラクターがすでに登録されている場合、アダプターは新しいコンストラクターを分離された接尾辞付きタグ（`<name>-univer-<n>`）として定義するため、複数の Univer インスタンスやホスト要素同士が衝突しません。
+- **DOM プロパティの差分更新**: 初期プロパティは、要素が DOM に追加される前に要素プロパティとして割り当てられます（そのため初回の `connectedCallback` から参照できます）。以降のレンダリングでは値が変更されたプロパティのみを書き込み、削除されたプロパティを `undefined` にリセットし、プラグインの破棄時にマウント済み要素を削除します。
 
 ## カスタムコンポーネントの使用
 

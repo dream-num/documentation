@@ -45,11 +45,31 @@ Vue components require an adapter. Install and register `UniverVue3AdapterPlugin
 npm install @univerjs/ui-adapter-vue3
 ```
 
-```typescript
-import { UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+To let Vue components mounted inside Univer inherit your Vue application context (such as Pinia, Vue Router, i18n, and `provide`/`inject`), create a host with `createVueHost()`, pass `host` to `UniverVue3AdapterPlugin`, and render `<VueHost />` inside the desired Vue provider tree:
 
-univer.registerPlugin(UniverVue3AdapterPlugin)
+```vue
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import { createVueHost, UniverVue3AdapterPlugin } from '@univerjs/ui-adapter-vue3'
+
+const { VueHost, host } = createVueHost()
+
+onMounted(() => {
+  univer.registerPlugin(UniverVue3AdapterPlugin, { host })
+})
+
+onBeforeUnmount(() => {
+  univer.dispose()
+})
+</script>
+
+<template>
+  <div id="app" style="height: 600px" />
+  <VueHost />
+</template>
 ```
+
+If you omit `host` (`univer.registerPlugin(UniverVue3AdapterPlugin)`), the adapter renders each component directly into its Univer outlet with Vue's standalone `render()`, without inheriting host app providers.
 
 Set the `framework` option to `'vue3'` when a Vue component is registered:
 
@@ -176,7 +196,7 @@ import { UniverWebComponentAdapterPlugin } from '@univerjs/ui-adapter-web-compon
 univer.registerPlugin(UniverWebComponentAdapterPlugin)
 ```
 
-Set the `framework` option to `'web-component'` when a Web Component is registered:
+Set the `framework` option to `'web-component'` when a Web Component is registered. The `componentKey` is required and must be a valid hyphenated custom-element tag name (omitting a name throws an error):
 
 ```tsx
 class WebComponent extends HTMLElement {
@@ -194,6 +214,11 @@ univerAPI.registerComponent('my-web-component', WebComponent, {
   framework: 'web-component',
 })
 ```
+
+The Web Component adapter handles lifecycle and DOM isolation automatically:
+
+- **Tag isolation**: Existing definitions in `window.customElements` are preserved. If another constructor is already registered under the same tag name, the adapter defines the new constructor under an isolated suffixed tag (`<name>-univer-<n>`) so multiple Univer instances or host elements do not collide.
+- **DOM property diffing**: Initial props are assigned as element properties before the element is appended to the DOM (so the first `connectedCallback` sees them). Subsequent renders write only properties whose values changed, reset removed properties to `undefined`, and remove mounted elements when the plugin is disposed.
 
 ### Angular [#angular]
 
@@ -237,7 +262,7 @@ const sidebar = univerAPI.openSidebar({
 })
 ```
 
-Retain the returned registration and sidebar handles and call `dispose()` on each when it is no longer needed. Register the element once per application. Its name must contain a hyphen and must differ from the Angular component selector.
+Retain the returned registration and sidebar handles and call `dispose()` on each when it is no longer needed. The component key must contain a hyphen and must differ from the Angular component selector. Because the Web Component adapter isolates conflicting tag names automatically, multiple Univer instances can register Angular custom elements without colliding on `window.customElements`.
 
 Angular Elements maps inputs to element properties and outputs to DOM `CustomEvent` events. The Univer adapter sets properties but does not subscribe to Angular outputs. The application subscribes to those events when they are required.
 

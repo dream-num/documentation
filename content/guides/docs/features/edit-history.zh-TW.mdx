@@ -36,7 +36,7 @@ icon: 'RotateCcwClock'
   }}
 />
 
-編輯段落、樣式或表格之後，可以透過歷史記錄檢視先前的版本、比較改動，並在有權限時恢復某個版本。版本由伺服器端儲存。撤銷和重做與歷史記錄無關：它們只作用於當前編輯會話，不需要歷史服務。
+編輯段落、樣式或表格之後，可以透過歷史記錄檢視先前的版本、比較改動，並在有權限時恢復某個版本。版本由伺服器端儲存。復原和重做與歷史記錄無關：它們只作用於當前編輯會話，不需要歷史服務。
 
 ## 準備協同與歷史服務
 
@@ -56,7 +56,7 @@ npm install @univerjs/preset-docs-collaboration
 
 ### 使用
 
-`UniverDocsCollaborationPreset` 已經包含歷史介面及其依賴的外掛。保留現有的編輯器和許可證配置。如果該預設已經註冊，請更新原有註冊，不要重複註冊預設或歷史外掛。
+`UniverDocsCollaborationPreset` 已經包含歷史介面及其依賴的外掛。保留現有的編輯器和許可證配置。如果該預設已經註冊，請更新原有註冊，不要重複註冊預設或歷史外掛。 此預設同樣內建 `@univerjs-pro/edit-history/facade`，並支援將 `getCollabCursorColor` 與 `getCollabCursorName` 傳遞給 `UniverCollaborationClientUIPlugin` 以自訂協作者游標。
 
 ```ts
 import { UniverDocsCollaborationPreset } from '@univerjs/preset-docs-collaboration'
@@ -78,7 +78,7 @@ const collaborationPreset = UniverDocsCollaborationPreset({
 | `universerEndpoint` | `string` | `window.location.origin` | 協作服務的基礎位址。 |
 | `univerContainerId` | `string` | `'app'` | 編輯器容器的 DOM ID。 |
 
-把 `collaborationPreset` 加入現有 `createUniver()` 呼叫的 `presets` 陣列，並把 `CollaborationLocale` 合併到對應語言的資源中。`universerEndpoint` 設為伺服器端的基礎 URL，`univerContainerId` 設為編輯器容器 ID。預設生成的歷史地址為 `{universerEndpoint}/universer-api/history`。如需自定義 `historyServerUrl` 或 `viewerPlugins`，請改用外掛模式。無論使用哪種模式，都需要上文所述的後端服務。
+把 `collaborationPreset` 加入現有 `createUniver()` 呼叫的 `presets` 陣列，並把 `CollaborationLocale` 合併到對應語言的資源中。`universerEndpoint` 設為伺服器端的基礎 URL，`univerContainerId` 設為編輯器容器 ID。預設生成的歷史地址為 `{universerEndpoint}/universer-api/history`。如需自訂 `historyServerUrl` 或 `viewerPlugins`，請改用外掛模式。無論使用哪種模式，都需要上文所述的後端服務。
 
 ## 外掛模式 [#plugin-mode]
 
@@ -130,7 +130,7 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 
 把 `/api/history` 替換為應用自己的歷史介面地址，並確認該介面能回應客戶端發出的請求。兩個 `historyServerUrl` 必須一致。`univerContainerId` 設為編輯器容器的 DOM ID，語言資源要與編輯器語言一致。
 
-歷史檢視器會開啟一個獨立的只讀編輯器。文件包含自定義內容時，用 `viewerPlugins` 新增檢視器未內建的外掛。不要重複註冊內建的檢視器外掛。
+歷史檢視器會開啟一個獨立的唯讀編輯器。文件包含自訂內容時，用 `viewerPlugins` 新增檢視器未內建的外掛。不要重複註冊內建的檢視器外掛。
 
 ## 檢視與還原版本
 
@@ -140,9 +140,51 @@ univer.registerPlugin(UniverDocsHistoryUIPlugin, {
 
 如果列表為空，先確認這份文件是否記錄了歷史，再檢查文件 ID 和服務地址。如果版本可以檢視但恢復失敗，請檢查恢復權限和協同連線。讀取歷史同樣需要授權，因為舊版本可能仍包含後來被刪除的資料。
 
+### 透過 Facade 查詢與還原 [#list-and-restore-facade]
+
+使用 `univerAPI.getUnitHistory(unitId, query?)` 分頁查詢版本歷史，並透過 `univerAPI.restoreUnitRevision(unitId, target.endRevision)` 以程式碼將協同文件還原至指定歷史修訂版本。外掛模式下請匯入 `@univerjs-pro/edit-history/facade`；`UniverDocsCollaborationPreset` 已內建此入口。
+
+- **分頁查詢**：當 `page.hasMore` 為 `true` 時，傳入 `lastLabel: page.lastLabel` 取得下一頁；也可在 `query` 中依 `userIds` 或 `origin` 篩選。
+- **還原不可復原**：還原操作必須在線上狀態下呼叫，會在伺服器建立新的修訂版本，且**無法復原或重做**；同步替換期間會暫停本地編輯。
+- **重新取得 Facade**：還原成功後會替換已載入的單元執行個體，請重新取得單元 Facade 參考，切勿重複使用還原前的控制代碼。
+- **重新載入失敗處理**：請擷取 `@univerjs-pro/collaboration` 匯出的 `RevisionRestoreReloadError`。拋出此錯誤時，伺服器已提交 `error.committedRevision`，請重新載入該單元後再繼續，勿重複提交還原。
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const doc = univerAPI.getActiveDocument()
+if (!doc) throw new Error('No active unit')
+const unitId = doc.getId()
+
+// 取得第一頁，並在 hasMore 為 true 時透過 lastLabel 繼續分頁
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
+
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // 還原成功後重新取得單元 Facade
+    const restored = univerAPI.getActiveDocument()
+    console.log(restored?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      console.error('伺服器已提交修訂版本，請重新載入單元：', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
 ## 比較快照 [#compare-snapshots]
 
-要建置審閱介面，或向 AI Agent 提供改動說明，可以呼叫 `compareUnitData()`，也可以用 `prepareUnitComparison()` 只准備一次比較，然後反覆查詢。先註冊本品類的 History 外掛並匯入 Facade 入口。把同一 Unit 的兩份完整快照分別作為 `beforeSnapshot` 和 `afterSnapshot` 傳入。該比較是隻讀的，不需要歷史服務，也不會恢復或合併內容。
+要建置審閱介面，或向 AI Agent 提供改動說明，可以呼叫 `compareUnitData()`，也可以用 `prepareUnitComparison()` 只准備一次比較，然後反覆查詢。先註冊本品類的 History 外掛並匯入 Facade 入口。把同一 Unit 的兩份完整快照分別作為 `beforeSnapshot` 和 `afterSnapshot` 傳入。該比較是唯讀的，不需要歷史服務，也不會恢復或合併內容。
 
 ```ts
 import { UnitComparisonDetailLevel, UnitComparisonFidelity } from '@univerjs-pro/edit-history'

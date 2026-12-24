@@ -99,6 +99,41 @@ To check the integration, edit fields, records, or views, wait until collaborati
 
 If the list is empty, first check whether history was recorded for this document, then check the document ID and the service URL. If viewing works but restoration fails, check the restore permissions and the collaboration connection. Reading history also requires authorization, because older versions may still contain data that has since been deleted.
 
+### List and restore via Facade
+
+Import `@univerjs-pro/edit-history/facade` to paginate history entries and restore a collaborative Base programmatically.
+
+```ts
+import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
+import '@univerjs-pro/edit-history/facade'
+
+const base = univerAPI.getActiveBase()
+if (!base) throw new Error('No active Base')
+const unitId = base.getId()
+
+// Fetch history pages (pass lastLabel to load subsequent pages while hasMore is true)
+const page = await univerAPI.getUnitHistory(unitId)
+const target = page.versions[0]
+
+if (target) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, target.endRevision)
+    // Reacquire unit Facades after a successful restore
+    const restoredBase = univerAPI.getActiveBase()
+    console.log(restoredBase?.getId())
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // The server already committed error.committedRevision; reload the unit instead of resubmitting
+      console.error('Reload required for committed revision:', error.committedRevision)
+    } else {
+      throw error
+    }
+  }
+}
+```
+
+`restoreUnitRevision()` creates a new server revision and cannot be undone or redone. Start the call while online; local edits stay blocked while the client synchronizes the replacement unit, and any previously held unit Facade references must be reacquired afterward.
+
 ## Compare snapshots [#compare-snapshots]
 
 To build a review screen or pass the changes to an AI Agent, call `compareUnitData()`, or prepare the comparison once with `prepareUnitComparison()`. Register the History plugin for the product and import the Facade entry. Pass two fully materialized snapshots of the same unit as `beforeSnapshot` and `afterSnapshot`. The comparison is read-only: it requires no history service and does not restore or merge content.
