@@ -84,17 +84,19 @@ const projects = [
   { id: 'cli', slug: 'cli', name: 'Univer CLI', repository: 'univer-cli' },
 ] as const
 
+const sectionBlockClass = 'mx-auto mt-14 w-(--home-width) scroll-mt-16 max-[600px]:mt-10'
+
 function SectionHeading({ id, title, href, label }: { id: string; title: string; href: string; label: string }) {
   const external = href.startsWith('https://')
   const Arrow = external ? ArrowUpRightIcon : ArrowRightIcon
   return (
-    <div className="group/heading flex min-h-[4.1rem] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-(--cell-pad) py-3 max-[600px]:min-h-[3.45rem] max-[600px]:gap-x-3 demo-moving:[view-transition-name:match-element]">
+    <div className="group/heading mb-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 max-[600px]:mb-3 max-[600px]:gap-x-3 demo-moving:[view-transition-name:match-element]">
       <h2 className={sectionTitleClass} id={id}>
         {title}
       </h2>
       <span
         aria-hidden="true"
-        className="home-leader group-has-[>a:focus-visible]/heading:[--leader-ink:color-mix(in_srgb,var(--drawing)_68%,transparent)] group-has-[>a:hover]/heading:[--leader-ink:color-mix(in_srgb,var(--drawing)_68%,transparent)] max-[420px]:hidden"
+        className="h-px min-w-4 flex-1 bg-(--edge) transition-colors duration-180 group-has-[>a:focus-visible]/heading:bg-[color-mix(in_srgb,var(--drawing)_48%,var(--edge))] group-has-[>a:hover]/heading:bg-[color-mix(in_srgb,var(--drawing)_48%,var(--edge))] max-[420px]:hidden"
       />
       <Link
         className="group/link flex items-center gap-[0.45rem] text-[0.8rem] whitespace-nowrap text-(--secondary-ink) transition-colors duration-180 hover:text-(--accent-ink) focus-visible:text-(--accent-ink) [&_svg]:size-[0.92rem] [&_svg]:shrink-0 [&_svg]:motion-safe:transition-transform [&_svg]:motion-safe:duration-180"
@@ -112,6 +114,20 @@ function SectionHeading({ id, title, href, label }: { id: string; title: string;
           }
         />
       </Link>
+    </div>
+  )
+}
+
+function FrameBox({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={`relative border border-(--edge) before:home-junction before:-top-[5px] before:-left-[5px] after:home-junction after:-top-[5px] after:-right-[5px] demo-moving:[view-transition-name:match-element] ${className}`}
+    >
+      {children}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 before:home-junction before:-bottom-[5px] before:-left-[5px] after:home-junction after:-right-[5px] after:-bottom-[5px]"
+      />
     </div>
   )
 }
@@ -182,7 +198,21 @@ export default async function Page({ params }: IProps) {
         </header>
         <div className="relative mx-auto mt-(--directory-gap) w-(--home-width) border-x border-t border-(--edge) before:absolute before:bottom-[calc(100%-3px)] before:left-1/2 before:h-[calc(var(--directory-gap)+var(--hub-offset)-var(--hub-size)/2+4px)] before:w-[7px] before:-translate-x-1/2 before:[background:radial-gradient(circle_at_50%_calc(100%-3.5px),var(--paper)_1.5px,var(--drawing)_2.5px,transparent_3.5px),linear-gradient(var(--edge),var(--edge))_top_center/1px_calc(100%-4px)_no-repeat]">
           <section className="home-section" id="web" aria-labelledby="web-title">
-            <SectionHeading id="web-title" title="Web SDK" href="/overview/get-started" label={t('home.start')} />
+            <div className="flex min-h-[3.7rem] flex-wrap items-center gap-x-[1.1rem] gap-y-1 px-(--cell-pad) py-3 max-[600px]:min-h-[3.2rem] demo-moving:[view-transition-name:match-element]">
+              <h2 className={sectionTitleClass} id="web-title">
+                Web SDK
+              </h2>
+              <Link
+                className="group/link flex min-h-6 items-center gap-[0.35rem] text-[0.78rem] text-(--secondary-ink) transition-colors duration-180 hover:text-(--accent-ink) focus-visible:text-(--accent-ink) max-[600px]:text-[0.75rem] [&_svg]:size-[0.9rem] [&_svg]:motion-safe:transition-transform [&_svg]:motion-safe:duration-180"
+                href="/overview/get-started"
+              >
+                {t('home.start')}
+                <ArrowRightIcon
+                  aria-hidden="true"
+                  className="group-hover/link:translate-x-0.5 group-focus-visible/link:translate-x-0.5"
+                />
+              </Link>
+            </div>
             <Editors />
           </section>
           {sdkSections.map(({ id, title, summary, items }) => (
@@ -282,24 +312,37 @@ export default async function Page({ params }: IProps) {
               ))}
             </ul>
           </section>
-          <section className="home-section border-b border-(--edge)" id="showcase" aria-labelledby="showcase-title">
-            <SectionHeading id="showcase-title" title="Showcase" href={showcaseHref} label={t('home.showcase.all')} />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 before:home-junction before:-bottom-[5px] before:-left-[5px] after:home-junction after:-right-[5px] after:-bottom-[5px]"
+          />
+        </div>
+
+        <section className={sectionBlockClass} id="showcase" aria-labelledby="showcase-title">
+          <SectionHeading id="showcase-title" title="Showcase" href={showcaseHref} label={t('home.showcase.all')} />
+          <FrameBox>
             <Showcase lang={lang} href={showcaseHref} />
-          </section>
-          <section className="home-section border-b border-(--edge)" id="facade" aria-labelledby="facade-title">
-            <SectionHeading
-              id="facade-title"
-              title="Facade API"
-              href="/reference/facade"
-              label={t('navigation.reference')}
-            />
+          </FrameBox>
+        </section>
+
+        <section className={sectionBlockClass} id="facade" aria-labelledby="facade-title">
+          <SectionHeading
+            id="facade-title"
+            title="Facade API"
+            href="/reference/facade"
+            label={t('navigation.reference')}
+          />
+          <FrameBox>
             <FacadeExamples lang={lang} />
-          </section>
-          <section
-            className="home-section flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-(--edge) px-(--cell-pad) py-5 demo-moving:[view-transition-name:match-element]"
-            id="sdk-mcp"
-            aria-labelledby="mcp-title"
-          >
+          </FrameBox>
+        </section>
+
+        <section
+          className="mx-auto mt-10 w-(--home-width) scroll-mt-16 max-[600px]:mt-8"
+          id="sdk-mcp"
+          aria-labelledby="mcp-title"
+        >
+          <FrameBox className="flex flex-wrap items-center gap-x-6 gap-y-3 px-(--cell-pad) py-5">
             <div className="min-w-0 flex-1 basis-96">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 max-[370px]:gap-x-2">
                 <h2 id="mcp-title" className="flex items-center gap-2 text-[0.95rem] font-semibold tracking-tight">
@@ -321,15 +364,18 @@ export default async function Page({ params }: IProps) {
               <code className="font-mono text-xs wrap-anywhere select-all max-[370px]:text-[0.68rem]">{mcpUrl}</code>
               <CopyCodeButton code={mcpUrl} label={t('home.copyMcp')} />
             </div>
-          </section>
-          <section className="home-section border-b border-(--edge)" id="examples" aria-labelledby="examples-title">
-            <SectionHeading
-              id="examples-title"
-              title={t('home.projects')}
-              href="/overview/examples"
-              label={t('home.allProjects')}
-            />
-            <ul className="grid grid-cols-2 gap-px border-t border-(--edge) bg-(--edge) max-[760px]:grid-cols-1 demo-moving:[view-transition-name:match-element]">
+          </FrameBox>
+        </section>
+
+        <section className={sectionBlockClass} id="examples" aria-labelledby="examples-title">
+          <SectionHeading
+            id="examples-title"
+            title={t('home.projects')}
+            href="/overview/examples"
+            label={t('home.allProjects')}
+          />
+          <FrameBox>
+            <ul className="grid grid-cols-2 gap-px bg-(--edge) max-[760px]:grid-cols-1 demo-moving:[view-transition-name:match-element]">
               {projects.map(({ id, slug, name, repository }) => (
                 <li
                   key={id}
@@ -362,11 +408,14 @@ export default async function Page({ params }: IProps) {
                 </li>
               ))}
             </ul>
-          </section>
-          {posts.length > 0 && (
-            <section className="home-section border-b border-(--edge)" id="articles" aria-labelledby="articles-title">
-              <SectionHeading id="articles-title" title={t('blog.recent')} href="/blog" label={t('navigation.blog')} />
-              <ol className="divide-y divide-(--edge) border-t border-(--edge) demo-moving:[view-transition-name:match-element]">
+          </FrameBox>
+        </section>
+
+        {posts.length > 0 && (
+          <section className={sectionBlockClass} id="articles" aria-labelledby="articles-title">
+            <SectionHeading id="articles-title" title={t('blog.recent')} href="/blog" label={t('navigation.blog')} />
+            <FrameBox>
+              <ol className="divide-y divide-(--edge) demo-moving:[view-transition-name:match-element]">
                 {posts.map(({ url, data }) => (
                   <li key={url}>
                     <Link
@@ -387,9 +436,9 @@ export default async function Page({ params }: IProps) {
                   </li>
                 ))}
               </ol>
-            </section>
-          )}
-        </div>
+            </FrameBox>
+          </section>
+        )}
         <LogoCloud />
         <ClosingCTA
           className="home-grid relative isolate pt-[clamp(3.25rem,5vw,5rem)] pb-[clamp(4rem,8vw,7.5rem)] text-center demo-moving:[view-transition-name:match-element] [&:lang(ko)]:wrap-anywhere [&:lang(ko)]:break-keep"

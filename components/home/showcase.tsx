@@ -124,7 +124,7 @@ export async function Showcase({ lang, href }: { lang: Locale; href: string }) {
   const t = await getTranslations({ locale: lang, namespace: 'home.showcase' })
 
   return (
-    <ul className="grid grid-cols-4 gap-px border-t border-(--edge) bg-(--edge) max-[800px]:grid-cols-2 max-[360px]:grid-cols-1 demo-moving:[view-transition-name:match-element]">
+    <ul className="grid grid-cols-4 gap-px bg-(--edge) max-[800px]:grid-cols-2 max-[360px]:grid-cols-1 demo-moving:[view-transition-name:match-element]">
       {collections.map(({ filter, samples }) => (
         <li key={filter} className="min-w-0 bg-(--paper) px-(--cell-pad) pt-5 pb-4 max-[600px]:py-3">
           <h3 className="mb-1.5 text-[0.91rem] font-semibold tracking-tight max-[600px]:text-[0.83rem]">
