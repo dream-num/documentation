@@ -96,15 +96,20 @@ Put the code in a separate `custom-function.ts` file or add it before you initia
    ```typescript
    import { LocaleType, mergeLocales } from '@univerjs/core'
    import DesignEnUS from '@univerjs/design/locale/en-US'
+   import DesignZhCN from '@univerjs/design/locale/zh-CN'
    import DocsUIEnUS from '@univerjs/docs-ui/locale/en-US'
+   import DocsUIZhCN from '@univerjs/docs-ui/locale/zh-CN'
    import SheetsUIEnUS from '@univerjs/sheets-ui/locale/en-US'
+   import SheetsUIZhCN from '@univerjs/sheets-ui/locale/zh-CN'
    import SheetsEnUS from '@univerjs/sheets/locale/en-US'
+   import SheetsZhCN from '@univerjs/sheets/locale/zh-CN'
    import UIEnUS from '@univerjs/ui/locale/en-US'
+   import UIZhCN from '@univerjs/ui/locale/zh-CN'
    import { functionEnUS, functionZhCN } from './custom-function'
 
    export const locales = {
      [LocaleType.EN_US]: mergeLocales(SheetsEnUS, DocsUIEnUS, SheetsUIEnUS, UIEnUS, DesignEnUS, functionEnUS),
-     [LocaleType.ZH_CN]: mergeLocales(functionZhCN),
+     [LocaleType.ZH_CN]: mergeLocales(SheetsZhCN, DocsUIZhCN, SheetsUIZhCN, UIZhCN, DesignZhCN, functionZhCN),
    }
    ```
 
@@ -195,7 +200,7 @@ Put the code in a separate `custom-function.ts` file or add it before you initia
      }
 
      // Mapping of algorithms and names
-     export const functionUser = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
+     export const functionUser: [typeof Customsum, string][] = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
      ```
 
    - Asynchronous calculation
@@ -342,7 +347,7 @@ First, create a new plugin, and then you can start adding custom formulas.
      },
    }
 
-   export const functionEnUS = {
+   export const functionZhCN = {
      formulaCustom: {
        CUSTOMSUM: {
          description: '将单个值、单元格引用或是区域相加，或者将三者的组合相加。',
@@ -350,7 +355,7 @@ First, create a new plugin, and then you can start adding custom formulas.
          links: [
            {
              title: '教学',
-             url: 'https://support.microsoft.com/en-US/office/sum-%E5%87%BD%E6%95%B0-043e1c7d-7726-4e80-8f32-07b23e057f89',
+             url: 'https://support.microsoft.com/zh-cn/office/sum-%E5%87%BD%E6%95%B0-043e1c7d-7726-4e80-8f32-07b23e057f89',
            },
          ],
          functionParameter: {
@@ -424,16 +429,15 @@ First, create a new plugin, and then you can start adding custom formulas.
      }
    }
 
-   export const functionUser = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
+   export const functionUser: [typeof Customsum, string][] = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
    ```
 
 2. Create `controllers/custom-description.controller.ts` to register the function description and its translations.
 
    ```typescript
-   import { Disposable, Inject, LifecycleStages, LocaleService, LocaleType } from '@univerjs/core'
-
+   import { Disposable, Inject, LocaleService, LocaleType } from '@univerjs/core'
+   import { IDescriptionService } from '@univerjs/engine-formula'
    import { FUNCTION_LIST_USER, functionEnUS, functionZhCN } from '../common/custom-function'
-   import { IDescriptionService } from '../services/description.service'
 
    export class CustomDescriptionController extends Disposable {
      constructor(
@@ -458,7 +462,7 @@ First, create a new plugin, and then you can start adding custom formulas.
      }
 
      private _registerCustomDescriptions() {
-       this._descriptionService.registerDescription(FUNCTION_LIST_USER)
+       this.disposeWithMe(this._descriptionService.registerDescriptions(FUNCTION_LIST_USER))
      }
    }
    ```
@@ -468,9 +472,8 @@ First, create a new plugin, and then you can start adding custom formulas.
    ```typescript
    import type { Ctor } from '@univerjs/core'
    import type { BaseFunction, IFunctionNames } from '@univerjs/engine-formula'
-   import { Disposable, LifecycleStages } from '@univerjs/core'
+   import { Disposable } from '@univerjs/core'
    import { IFunctionService } from '@univerjs/engine-formula'
-
    import { functionUser } from '../common/custom-function'
 
    export class CustomFunctionController extends Disposable {
@@ -497,25 +500,22 @@ First, create a new plugin, and then you can start adding custom formulas.
    }
    ```
 
-4. In the plugin entry file `plugin.ts`, register `custom-description.controller.ts` and `custom-function.controller.ts` into the DI system.
+4. Call the following function with `this._injector` in the existing plugin's `onStarting()` method. Register both controllers before resolving them.
 
    ```typescript
-   export class UniverSheetsCustomFunctionPlugin extends Plugin {
-     initialize(): void {
-       // ... other logic
+   import type { Injector } from '@univerjs/core'
+   import { CustomDescriptionController } from './controllers/custom-description.controller'
+   import { CustomFunctionController } from './controllers/custom-function.controller'
 
-       const dependencies: Dependency[] = [
-         // ... other modules
-         [CustomFunctionController],
-         [CustomDescriptionController],
-       ]
-
-       dependencies.forEach((dependency) => this._injector.add(dependency))
-     }
+   function registerCustomFunctions(injector: Injector) {
+     injector.add([CustomFunctionController])
+     injector.add([CustomDescriptionController])
+     injector.get(CustomFunctionController)
+     injector.get(CustomDescriptionController)
    }
    ```
 
-   Start Univer and enter `=CUSTOMSUM` in any blank cell to test this newly added formula.
+   Start Univer, enter `=CUSTOMSUM(1,2)` in an empty cell, and press Enter. The result should be `3`.
 
 ## Write a Plugin To Register Formulas
 
@@ -524,43 +524,29 @@ You can also package the implementation as a separate plugin and register it ind
 First of all, there is no need to register `CustomFunctionController` in `plugin.ts`. Create a new `custom-function-plugin.ts` in the same directory, specifically for registering `CustomFunctionController`.
 
 ```typescript
-import type { Dependency } from '@univerjs/core'
-import { Inject, Injector, Plugin, PluginType } from '@univerjs/core'
-
-import { FORMULA_UI_PLUGIN_NAME } from './common/plugin-name'
+import { Inject, Injector, Plugin, UniverInstanceType } from '@univerjs/core'
 import { CustomFunctionController } from './controllers/custom-function.controller'
 
 export class UniverSheetsCustomFunctionPlugin extends Plugin {
-  static override type = PluginType.Sheet
+  static override pluginName = 'sheets-custom-function'
+  static override type = UniverInstanceType.UNIVER_SHEET
 
-  constructor(@Inject(Injector) override readonly _injector: Injector) {
-    super(FORMULA_UI_PLUGIN_NAME)
+  constructor(_config: unknown, @Inject(Injector) protected override readonly _injector: Injector) {
+    super()
   }
 
-  initialize(): void {
-    const dependencies: Dependency[] = [[CustomFunctionController]]
-
-    dependencies.forEach((dependency) => this._injector.add(dependency))
-  }
-
-  override onReady(): void {
-    this.initialize()
+  override onStarting() {
+    this._injector.add([CustomFunctionController])
+    this._injector.get(CustomFunctionController)
   }
 }
 ```
 
-Then export it in `index.ts`
+Import the plugin from the file you just created and register it on the Univer instance.
 
 ```typescript
-export { UniverSheetsCustomFunctionPlugin } from './custom-function-plugin'
-```
+import { UniverSheetsCustomFunctionPlugin } from './custom-function-plugin'
 
-Register plugin
-
-```typescript
-import { UniverSheetsCustomFunctionPlugin } from '@univerjs/sheets-formula'
-
-// ...initialize other plugins
 univer.registerPlugin(UniverSheetsCustomFunctionPlugin)
 ```
 

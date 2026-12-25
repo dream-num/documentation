@@ -4,93 +4,86 @@ author: Univer Engineering Team
 date: 2025-07-12
 ---
 
-Univer 允许用户将自定义插件中的数据跟随 `snapshot` 一起落盘或加载。
+Univer 可以将插件数据保存到快照中，在重新打开文档时加载这些数据。
 
-## 创建一个 CustomerService
+## 创建 CustomerService
 
-在 `@univerjs/core` 中存在一个 `ResourceManagerService` 实例，你可以在自己新建的 plugin 中注册对应的 `hook`，将数据绑定到 `snapshot` 上。
+通过 `@univerjs/core` 中的 `IResourceManagerService` 注册资源钩子。一个 Univer 实例可以同时打开多个工作簿、文档和演示文稿，因此服务需要按 `unitId` 分别保存每个文档的数据。
 
 ```typescript
-import { Inject, IResourceManagerService, LifecycleStages } from '@univerjs/core'
-import { UniverType } from '@univerjs/protocol'
+import { Disposable, IResourceLoaderService, IResourceManagerService, UniverInstanceType } from '@univerjs/core'
 
 interface IResource {
   testResource: string
 }
 
-class CustomerService {
-  private _model: IResource = { testResource: '' }
+class CustomerService extends Disposable {
+  private readonly _models = new Map<string, IResource>()
 
-  constructor(@Inject(IResourceManagerService) private _resourceManagerService: IResourceManagerService) {
-    this._resourceManagerService.registerPluginResource<IResource>({
-      toJson: (_unitId) => this._toJson(_unitId),
-      parseJson: (json) => this._parseJson(json),
+  constructor(
+    @IResourceManagerService resources: IResourceManagerService,
+    @IResourceLoaderService private readonly _loader: IResourceLoaderService,
+  ) {
+    super()
+    this.disposeWithMe(resources.registerPluginResource<IResource>({
       pluginName: 'SHEET_CustomerService_PLUGIN',
-      businesses: [UniverType.UNIVER_SHEET, UniverType.UNIVER_DOC, UniverType.UNIVER_SLIDE],
-      onLoad: (_unitId, resource) => {
-        this._model = resource
+      businesses: [
+        UniverInstanceType.UNIVER_SHEET,
+        UniverInstanceType.UNIVER_DOC,
+        UniverInstanceType.UNIVER_SLIDE,
+      ],
+      toJson: (unitId) => JSON.stringify(this._models.get(unitId) ?? { testResource: '' }),
+      parseJson: (json) => JSON.parse(json),
+      onLoad: (unitId, resource) => {
+        this._models.set(unitId, resource)
       },
-      onUnLoad: (_unitId) => {
-        this._model = { testResource: '' }
+      onUnLoad: (unitId) => {
+        this._models.delete(unitId)
       },
-    })
+    }))
   }
 
-  private _toJson(_unitId: string) {
-    const model = this._model
-    return JSON.stringify(model)
+  setValue(unitId: string, value: string) {
+    this._models.set(unitId, { testResource: value })
   }
 
-  private _parseJson(json: string) {
-    return JSON.parse(json)
+  save(unitId: string) {
+    return this._loader.saveUnit(unitId)
   }
 }
 ```
 
-1. `IResource` 的类型可以自己随意定义，支持任何类型。
-2. `toJson/parseJson` 是一对针对 `IResource` 的序列化函数，通常使用 JSON 函数，这里你也可以可以加入压缩/混淆的特定逻辑。
-3. `toJson` 的函数参数为什么会有 `unitId`? 这是因为 一个 `Univer` 实例可能会包含多个 `unit` 实例（例如 `Sheet`/`Doc` 以及后续的 `Slider`），`onLoad`/`onUnLoad` 同理。
-4. `businesses` 这个选项，是当什么业务加载的时候，才需要加载 `resources`，如果你是一个 `Sheet` 模块的数据，在 `Doc` 加载的时候，就没必要加载了。
+`pluginName` 必须唯一且保持不变，加载器通过它将快照中的数据与钩子对应起来。`toJson` 序列化指定文档的数据，`parseJson` 在调用 `onLoad` 之前将其反序列化。关闭文档时，`onUnLoad` 只清除该文档的数据。
 
-## 注入 CustomerPlugin
+## 在插件中注册 CustomerService [#注入-customerplugin]
 
-当你的数据已经接入 `ResourceManagerService` 后，将你的 `CustomerService` 在你自己的 `CustomerPlugin` 中注入
+在插件启动时注册并获取服务实例。这样，在打开文档前，服务的构造函数就会完成资源钩子的注册。
 
 ```typescript
 import { Inject, Injector, Plugin } from '@univerjs/core'
 
-export class UniverSheetsPlugin extends Plugin {
-  constructor(@Inject(Injector) override readonly _injector: Injector) {
+export class CustomerPlugin extends Plugin {
+  static override pluginName = 'customer-plugin'
+
+  constructor(_config: unknown, @Inject(Injector) protected override readonly _injector: Injector) {
     super()
+  }
+
+  override onStarting() {
     this._injector.add([CustomerService])
+    this._injector.get(CustomerService)
   }
 }
 ```
 
-## 将插件注册进 Univer
+## 在 Univer 中注册插件
+
+在用于打开文档的 Univer 实例上注册插件。
 
 ```typescript
-const univer = new Univer()
-univer.registerPlugin(UniverSheetsPlugin)
-// 执行其他的初始化逻辑
+univer.registerPlugin(CustomerPlugin)
 ```
 
-## 如何获得包含`Resources`资源的快照
+## 获取包含插件资源的快照
 
-在 `@univerjs/core` 中存在一个 `ResourceLoaderService` 实例，你可以通过该 `Service` 的 `saveWorkbook` 或者 `saveDoc` 获得最新快照信息 `Snapshot`，后续再通过 `univer.createUnit` 来回显数据。
-其中 `Resource` 信息存储在 `snapshot.resources` 上，可根据对应的 `pluginName` 去获取。
-
-```typescript
-import { Inject, IResourceLoaderService, IUniverInstanceService, LifecycleStages } from '@univerjs/core'
-import { UniverType } from '@univerjs/protocol'
-
-class CustomerService {
-  constructor(
-    @Inject(IResourceLoaderService) private _resourceLoaderService: IResourceLoaderService,
-    @Inject(IUniverInstanceService) private _univerInstanceService: IUniverInstanceService,
-  ) {
-    const workbook = this._univerInstanceService.getCurrentUnitForType(UniverType.UNIVER_SHEET)!
-    const snapshot = this._resourceLoaderService.saveUnit(workbook.getUnitId())
-  }
-}
-```
+编辑完成后，在注入的服务实例上调用 `CustomerService.save(unitId)`。该方法调用 `IResourceLoaderService.saveUnit(unitId)`，如果文档不存在则返回 `null`。保存成功后，可在 `snapshot.resources` 中查找 `name === 'SHEET_CustomerService_PLUGIN'` 的条目。请保存完整快照，重新打开时将对应的文档类型和快照传给 `univer.createUnit`。

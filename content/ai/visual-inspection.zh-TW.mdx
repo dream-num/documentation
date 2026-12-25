@@ -1,7 +1,7 @@
 ---
 icon: ScanEye
 title: 視覺檢查
-description: 使用 Render Runtime、Screenshot 與 Layout Lint，為 AI Agent 提供實際渲染的視覺資訊。
+description: 為 AI Agent 擷取文件畫面，檢查簡報與畫板的版面配置問題。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/unit-screenshot/README.md
 ---
 
@@ -16,10 +16,11 @@ Inspection 可以校驗值、段落和頁面結構，但無法完整描述文字
 
 ## 步驟 1：準備明確的內容狀態
 
-Screenshot 和 Layout Lint 處理已經 materialize 的 UnitData，不載入遠端 target，也不解釋 changeset。如果 Unit 處於協同環境，需要先同步並匯出當前完整狀態：
+擷取畫面和檢查版面配置都需要完整的 `UnitData`，不會自動從遠端載入文件或套用變更集。處理協同文件時，請先同步最新內容，再匯出目前狀態。
 
 ```ts
-await runtime.pull();
+const pulled = await runtime.pull();
+if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
 const unitData = await runtime.exportUnitData();
 ```
 
@@ -80,13 +81,13 @@ const result = await screenshot.capture({
 });
 ```
 
-返回結果可能包含多張圖片。每張圖片都帶有 PNG bytes、寬高、所屬頁面或 target 的標識，以及建議的檔名。該包不寫入檔案；圖片的儲存位置和交付給 Agent 的方式由業務應用決定。
+一次呼叫可能傳回多張圖片。每張圖片都包含 PNG 位元組資料、寬高、頁面或目標識別碼及建議檔名。應用程式負責儲存圖片並提供給 AI Agent。
 
-不傳 target 時，Screenshot 按 Unit 型別選擇預設內容，例如 Sheet 的 active worksheet used range、Doc 的所有頁面或 Slide 的所有頁面。
+省略 `target` 時，預設擷取目前工作表的已用範圍、文件的所有頁面或簡報的所有投影片。
 
 ## 步驟 5：診斷 Slide 版面
 
-`@univer-cli/unit-layout-lint` 基於真實瀏覽器生成的版面配置資料，返回帶證據的結構化 finding：
+檢查簡報時，`@univer-cli/unit-layout-lint` 會使用瀏覽器量測的版面配置資料，並在每筆診斷結果中附上對應的量測值。
 
 ```ts
 import { createUnitLayoutLint } from "@univer-cli/unit-layout-lint";
@@ -101,11 +102,15 @@ const report = await lint.lint({
 
 目前規則包含：
 
-- `text-off-page`：文字實際繪製區域超出頁面。
+- `text-off-page`：文字實際繪製的範圍超出頁面。
 - `text-escapes-container`：文字明顯超出較小的不透明容器。
-- `text-overlaps-text`：兩個實際文字 ink 區域明顯重疊。
+- `text-overlaps-text`：兩段文字實際繪製的區域明顯重疊。
 
-finding 是帶證據的審閱建議，不一定都需要修改。Agent 可以結合 Screenshot 判斷，繼續修改 Facade 程式碼，然後重新執行視覺檢查。
+診斷結果只標示可能的問題。AI Agent 可對照擷取的畫面判斷是否需要修改，再透過 Facade API 調整版面配置並重新檢查。
+
+### 檢查畫板版面配置
+
+當 `unitType: "board"` 時，傳入 `modelRuntime` 並指定 `mode: "model"`，即可在沒有瀏覽器的環境中檢查元素與連接線。若要量測標籤邊界等渲染結果，請傳入 `runtime` 並選擇 `"rendered"`。預設模式 `"both"` 需要同時提供兩個執行環境。
 
 ## 步驟 6：加入 Commander 命令
 

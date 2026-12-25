@@ -1,7 +1,7 @@
 ---
 icon: Gauge
 title: インポート／エクスポートの性能テストレポート
-description: "@univerjs-pro/exchange-node を用いたサーバーサイドファイル変換の検証環境・指標・実測結果、および全形式共通のプール分割・ワーカー分離・タイムアウト制御の設計指針。"
+description: ブックの規模ごとの変換時間とメモリ使用量を基に、ワーカープール、タイムアウト、メモリ上限を設定します。
 ---
 
 本レポートは、`@univerjs-pro/exchange-node` によるサーバーサイドファイル変換のレイテンシ、プロセスメモリ消費量、および本番向けの分離運用プラクティスを記録したものです。サイジング、プール分離、プロセスタイムアウトの設計指針は[サポート対象の製品と形式](/server/import-export#supported-formats)すべてに適用できます。以下のベンチマーク実測値は現在 **Sheets（`.xlsx`）** を対象としています。
@@ -29,11 +29,11 @@ description: "@univerjs-pro/exchange-node を用いたサーバーサイドフ�
 
 ### テスト用ワークブック
 
-単一シートのフィクスチャは軽量スタイル、1 行 20 列構成（数値およびインライン文字列 17 列 + `SUM`・四則演算・`AVERAGE` の行単位数式 3 列、全セルの 15%）です。あわせて複数シート・複雑スタイルの `realistic-complex-100k` も計測しています。
+4 種類の単一シートのテストファイルは装飾が少なく、1 行 20 列のうち 17 列が数値または文字列、3 列（15%）が数式です。5 つ目の `realistic-complex-100k` には 2 枚のシートがあり、複数のスタイル、セルの結合、シート間の参照を含む数式を使っています。
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| フィクスチャ | ファイルサイズ | 値・数式セル数 | 数式（15%） | 想定ワークロード |
+| フィクスチャ | ファイルサイズ | 値・数式セル数 | 数式 | 想定ワークロード |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000（500×20） | 1,500 | 高頻度の中小業務シート |
 | `medium-100k` | 655.1 KiB | 100,000（5,000×20） | 15,000 | 財務・ERP レポート |
@@ -46,7 +46,7 @@ description: "@univerjs-pro/exchange-node を用いたサーバーサイドフ�
 ### 計測方法
 
 - **ウォームアップ**：初回初期化によるレイテンシの偏りを防ぐため、各独立プロセスは計測前にウォームアップを実行します。
-- **測定回数**：リクエストを 1 件ずつ処理する場合と、4 件または 8 件を並列処理する場合のそれぞれで、サンプルごとに 5 回測定しました。
+- **測定回数**：各ファイルについて同時リクエスト数を 1、4、8、16 に設定し、それぞれ 5 回測定しました。
 - **デフォルト変換フロー**：各ラウンドでデフォルトの `importBuffer` と `exportToBuffer` を直接呼び出し、インポート・エクスポート双方で内蔵 Rust 数式エンジンによる再計算を実行します（外部／オンラインデータソースが利用できない場合や循環参照の反復計算が無効な場合は既存キャッシュ値を保持します）。
 
 ```ts
@@ -71,7 +71,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 1 件ずつ処理した場合の性能比較（`concurrency = 1`）
 
-インスタンスのサイズ別に、処理全体の所要時間（P95）とピーク RSS を比較します。インポート時とエクスポート時にそれぞれ 1,500～150,000 個の数式を再計算する時間も含みます。
+4 種類のインスタンスのサイズ別に、処理全体の所要時間（P95）とピーク RSS を比較します。インポート時とエクスポート時にそれぞれ 1,500～150,000 個の数式を再計算する時間も含みます。
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
@@ -119,7 +119,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 並列スループット（4・8・16 並列、5 ラウンド）
 
-単一プロセス並列（Node.js デフォルトの libuv スレッドプール `UV_THREADPOOL_SIZE=4` および `UV_THREADPOOL_SIZE=8`）と、常駐子プロセスワーカープール（1 ワーカーあたり 1 タスク）を、`importBuffer`/`exportToBuffer`（Workbook API）と `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）の両方で比較しています。
+単一プロセス並列（Node.js デフォルトの libuv スレッドプール `UV_THREADPOOL_SIZE=4` および `UV_THREADPOOL_SIZE=8`、`UV_THREADPOOL_SIZE=16`）と、常駐子プロセスワーカープール（1 ワーカーあたり 1 タスク）を、`importBuffer`/`exportToBuffer`（Workbook API）と `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）の両方で比較しています。
 
 #### 16 vCPU / 32 GiB（`ecs.c9i.4xlarge`）
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-`workerScript` 内では `@univerjs-pro/exchange-node` の `importFile` と `exportToFile` を呼び出し、`process.send({ ok: true })` で結果を返します。ワンショット子プロセスの場合は送信後に `process.exit(0)` で終了させてください。
+`workerScript` では `@univerjs-pro/exchange-node` の `importFile` と `exportToFile` を呼び出し、`process.send({ ok: true }, callback)` で結果を返します。使い切りの子プロセスを終了する場合は、送信完了のコールバックが呼び出されるまで待ってください。
 
 本番運用では次の 3 点を併用することを推奨します。
 

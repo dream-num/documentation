@@ -154,18 +154,23 @@ Importa `@univerjs-pro/edit-history/facade` para listar páginas del historial c
 import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
 import '@univerjs-pro/edit-history/facade'
 
-const page = await univerAPI.getUnitHistory(unitId)
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+// La lista sin filtros empieza por la versión actual. Busca la versión anterior.
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // Recarga la unidad para sincronizarte con error.committedRevision antes de continuar
-    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
-  } else {
+const targetEntry = versions[1]
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // El servidor ha confirmado la restauración. Vuelve a cargar el documento antes de continuar.
+      console.warn('Reload required at revision:', error.committedRevision)
+    }
     throw error
   }
 }
@@ -189,13 +194,13 @@ const resendSubscription = univerAPI.addEvent(univerAPI.Event.CollaborationChang
 })
 ```
 
-`CollaborationChangesetResend` incendios en reenviamientos, no en la primera presentación. Las razones son `ack_timeout`, `request_failed`, `license_editing_connections_exceeded`, `should_retry`, y `reconnect`; `attempt`, `elapsedMs`, `unsyncedMutationCount`, y `nextDelayMs` proporcionan los datos necesarios para un indicador de ahorro o reingreso.
+`CollaborationChangesetResend` se activa al reenviar los cambios, pero no en el primer envío. Los motivos posibles son `ack_timeout`, `request_failed`, `license_editing_connections_exceeded`, `should_retry` y `reconnect`. Usa `attempt`, `elapsedMs`, `unsyncedMutationCount` y `nextDelayMs` para indicar si se están guardando los cambios o se está reintentando el envío. Cancela las suscripciones a los eventos al desmontar el editor.
 
 `request_failed` significa un fallo de solicitud retráctil, como un error de red o una respuesta HTTP 408, 429 o 5xx. `license_editing_connections_exceeded` quiere decir que las conexiones de edición con licencia están en uso y el servidor solicitó un reenvío.
 
 ## Gestionar conflictos en la aplicación [#conflict-recovery]
 
-`CollaborationConflict` incendios una vez cuando una unidad entra en conflicto, después del intento de limpieza fuera de línea. Registrar el oyente antes de cargar cualquier documento. Su `reason` es `transform_failed`, `apply_failed`, `changeset_rejected`, `license_unit_type_rejected`, `permission_rejected`, o `remote_revert`; `message` y `revert` proporcionan detalles adicionales cuando está disponible.
+`CollaborationConflict` se activa una sola vez cuando una unidad entra en conflicto, tras el intento de limpiar la caché sin conexión. Registra el controlador antes de cargar cualquier documento. El campo `reason` puede contener `transform_failed`, `apply_failed`, `changeset_rejected`, `license_unit_type_rejected`, `permission_rejected` o `remote_revert`. Los campos `message` y `revert` aportan detalles adicionales cuando están disponibles.
 
 `license_unit_type_rejected` indica que la licencia del servidor no cubre la colaboración para este tipo de documento.
 

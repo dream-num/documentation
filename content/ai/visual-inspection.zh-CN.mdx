@@ -1,7 +1,7 @@
 ---
 icon: ScanEye
 title: 视觉检查
-description: 使用 Render Runtime、Screenshot 与 Layout Lint 为 Agent 提供渲染后的视觉信息。
+description: 为 Agent 生成文档截图，检查演示文稿和画板的布局问题。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/unit-screenshot/README.zh-CN.md
 ---
 
@@ -16,10 +16,11 @@ Inspection 可以校验值、段落和页面结构，但无法完整描述文本
 
 ## 第一步：准备明确的内容状态
 
-Screenshot 和 Layout Lint 处理已经 materialize 的 UnitData，不加载远程 target，也不解释 changeset。如果 Unit 处于协同环境，需要先同步并导出当前完整状态：
+截图和布局检查都需要完整的 `UnitData`，不会自动从远端加载文档或应用变更集。对于协同文档，请先同步最新内容，再导出当前状态。
 
 ```ts
-await runtime.pull();
+const pulled = await runtime.pull();
+if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
 const unitData = await runtime.exportUnitData();
 ```
 
@@ -80,13 +81,13 @@ const result = await screenshot.capture({
 });
 ```
 
-返回结果可能包含多张图片。每张图片都带有 PNG bytes、宽高、所属页面或 target 的标识，以及建议的文件名。该包不写入文件；图片的存储位置和交付给 Agent 的方式由业务应用决定。
+一次调用可能返回多张图片。每张图片都包含 PNG 字节数据、宽高、页面或目标标识和建议文件名。应用负责保存图片并将其交给 Agent。
 
-不传 target 时，Screenshot 按 Unit 类型选择默认内容，例如 Sheet 的 active worksheet used range、Doc 的所有页面或 Slide 的所有页面。
+省略 `target` 时，默认截取当前工作表的已用区域、文档的所有页面或演示文稿的所有幻灯片。
 
 ## 第五步：诊断 Slide 布局
 
-`@univer-cli/unit-layout-lint` 基于真实浏览器生成的布局数据，返回带证据的结构化 finding：
+检查演示文稿时，`@univer-cli/unit-layout-lint` 使用浏览器测得的布局数据，并在每条诊断结果中附上相应的测量值。
 
 ```ts
 import { createUnitLayoutLint } from "@univer-cli/unit-layout-lint";
@@ -101,11 +102,15 @@ const report = await lint.lint({
 
 当前规则包括：
 
-- `text-off-page`：文字实际 ink 超出页面；
+- `text-off-page`：文字的实际绘制范围超出页面。
 - `text-escapes-container`：文字明显溢出较小的不透明容器；
-- `text-overlaps-text`：两个实际文字 ink 区域明显重叠。
+- `text-overlaps-text`：两段文字的实际绘制区域明显重叠。
 
-finding 是带证据的审阅建议，不一定都需要修改。Agent 可以结合 Screenshot 判断，继续修改 Facade 代码，然后重新执行视觉检查。
+诊断结果只标出可能的问题。Agent 可以对照截图判断是否需要修改，再通过 Facade API 调整布局并重新检查。
+
+### 检查画板布局
+
+当 `unitType: "board"` 时，传入 `modelRuntime` 并指定 `mode: "model"`，即可在无浏览器的环境中检查元素和连接线。要测量标签边界等渲染结果，请传入 `runtime` 并选择 `"rendered"`。默认模式 `"both"` 需要同时提供两个运行时。
 
 ## 第六步：接入 Commander
 

@@ -20,7 +20,7 @@ Completa dos ajustes del proyecto antes de crear el componente para que los esti
 
    Mantén `@univerjs/design` y `@univerjs/ui` antes de las hojas de estilo del producto para definir primero los tokens base.
 
-2. **Habilitar `skipLibCheck` en `tsconfig.json`**: algunos archivos `.d.ts` de Univer hacen referencia a tipos de `react`, mientras que los proyectos de Angular no instalan `@types/react` de forma predeterminada. Si `skipLibCheck` está en `false` (o se omite, ya que su valor predeterminado en TypeScript es `false`), `ng serve` y `ng build` revisarán `node_modules/@univerjs/*` y fallarán con errores de tipos. Asegúrate de tener `"skipLibCheck": true`:
+2. **Comprueba los tipos de React.** Algunas declaraciones de Univer usan tipos de React. Si Angular indica que faltan, instala la versión de `@types/react` que corresponda a la versión de React del proyecto. También puedes omitir la comprobación de todos los archivos de declaración con `skipLibCheck` en `tsconfig.json`:
 
    ```json title="tsconfig.json"
    {
@@ -47,7 +47,8 @@ Completa dos ajustes del proyecto antes de crear el componente para que los esti
 
 ```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import { Component, ViewChild } from '@angular/core'
+import { isPlatformBrowser } from '@angular/common'
+import { Component, inject, NgZone, PLATFORM_ID, ViewChild } from '@angular/core'
 import { UniverBasesPlugin } from '@univerjs-pro/bases'
 import { UniverBasesUIPlugin } from '@univerjs-pro/bases-ui'
 import BasesUIEsES from '@univerjs-pro/bases-ui/locale/es-ES'
@@ -66,9 +67,16 @@ import UIEsES from '@univerjs/ui/locale/es-ES'
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
   @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
+  private readonly platformId = inject(PLATFORM_ID)
+  private readonly ngZone = inject(NgZone)
   private univer?: Univer
 
   ngAfterViewInit() {
+    if (!isPlatformBrowser(this.platformId)) return
+    this.ngZone.runOutsideAngular(() => this.initializeUniver())
+  }
+
+  private initializeUniver() {
     const container = this.containerRef.nativeElement
 
     const univer = new Univer({
@@ -103,13 +111,13 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
 
 ## Consideraciones para producción
 
-### Ejecutar fuera de `NgZone`
+### Inicialización fuera de `NgZone`
 
-En aplicaciones Angular basadas en Zone.js, los callbacks frecuentes de `requestAnimationFrame`, temporizadores y eventos de puntero del lienzo disparan ciclos innecesarios de detección de cambios. Envuelve la inicialización en `NgZone.runOutsideAngular` para evitar esa sobrecarga (no es necesario en aplicaciones zoneless):
+En aplicaciones con Zone.js, `NgZone.runOutsideAngular()` evita que el renderizado y los eventos del puntero activen la detección de cambios de Angular de forma innecesaria. Puedes omitir esta llamada si tu aplicación no usa Zone.js.
 
-### Renderizado del lado del servidor (`@angular/ssr`)
+### Renderizado en el servidor
 
-Cuando `@angular/ssr` o el prerenderizado estén activos, protege la inicialización con `isPlatformBrowser` para no invocar APIs del DOM o Canvas en el servidor:
+Con `@angular/ssr` o el prerenderizado, la comprobación `isPlatformBrowser()` de `ngAfterViewInit()` evita que el editor acceda al DOM y a Canvas en el servidor.
 
 ### Dependencias pares (peer dependencies)
 

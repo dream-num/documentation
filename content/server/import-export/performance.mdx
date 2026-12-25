@@ -1,7 +1,7 @@
 ---
 icon: Gauge
 title: Import and export performance test report
-description: Benchmark environment, metrics, and results for server-side file conversion with @univerjs-pro/exchange-node, plus cross-format sizing, worker isolation, and timeout patterns.
+description: Use workbook conversion times and memory measurements to size worker pools and set timeouts and memory limits.
 ---
 
 We measured how long `@univerjs-pro/exchange-node` takes to convert **Sheets (`.xlsx`)** files and how much memory the conversion process uses. The guidance on sizing, isolating worker pools, and setting process timeouts applies to all [supported products and formats](/server/import-export#supported-formats).
@@ -29,11 +29,11 @@ Each fixture ran in an isolated Node.js process on a dedicated 9th-generation Al
 
 ### Test workbooks
 
-Each workbook is a single sheet with lightweight styles and 20 columns per row: 17 value columns (numbers and inline text) plus 3 row-level formula columns (`SUM`, arithmetic, and `AVERAGE`, 15% of all cells).
+Four workbooks use a single sheet with 20 columns per row. Seventeen columns contain numbers or inline text. The other three contain same-row formulas (`SUM`, arithmetic, and `AVERAGE`), accounting for 15% of the cells. The fifth workbook, `realistic-complex-100k`, uses two sheets, multiple styles, merged cells, and cross-sheet formulas.
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| Fixture | File size | Populated cells | Formulas (15%) | Typical workload |
+| Fixture | File size | Populated cells | Formula count or type | Typical workload |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000 (500×20) | 1,500 | Operational sheets |
 | `medium-100k` | 655.1 KiB | 100,000 (5,000×20) | 15,000 | Financial and ERP reports |
@@ -46,7 +46,7 @@ Each workbook is a single sheet with lightweight styles and 20 columns per row: 
 ### Method
 
 - **Warm-up**: Each isolated process warms up before sampling so one-time initialization does not skew latency percentiles.
-- **Sampling**: Both single-concurrency (`concurrency = 1`) and concurrent (`4` and `8` concurrent requests) runs execute 5 measured rounds per fixture.
+- **Sampling**: Each tested combination of workbook and concurrency level (1, 4, 8, or 16 requests) ran for five measured rounds.
 - **Default conversion flow**: Every round uses the default `importBuffer` and `exportToBuffer` APIs, which recalculate formulas with the built-in Rust formula engine during both import and export (retaining saved caches when external or online data is unavailable or iterative calculation is disabled for circular references):
 
 ```ts
@@ -119,7 +119,7 @@ End-to-end P95 latency and peak RSS across instance sizes (including formula rec
 
 ### Concurrent throughput (4, 8, and 16 concurrent requests, 5 rounds)
 
-The table below compares single-process concurrency (with the default Node.js libuv thread pool `UV_THREADPOOL_SIZE=4` and `UV_THREADPOOL_SIZE=8`) against a warm child-process worker pool (one task per worker) using both `importBuffer`/`exportToBuffer` (workbook API) and `importBufferToSnapshot`/`exportSnapshotToBuffer` (snapshot API):
+The table below compares single-process concurrency (with the default Node.js libuv thread pool `UV_THREADPOOL_SIZE=4` or a larger pool of 8 or 16 threads) against a warm child-process worker pool (one task per worker) using both `importBuffer`/`exportToBuffer` (workbook API) and `importBufferToSnapshot`/`exportSnapshotToBuffer` (snapshot API):
 
 #### 16 vCPU / 32 GiB (`ecs.c9i.4xlarge`)
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-Inside `workerScript`, call `importFile` and `exportToFile` from `@univerjs-pro/exchange-node`, report `{ ok: true }` via `process.send`, and exit (`process.exit(0)`) for one-shot workers.
+In `workerScript`, use `importFile` and `exportToFile` from `@univerjs-pro/exchange-node`. Report success with `process.send({ ok: true })`. For a one-shot worker, wait for the send callback before exiting so the parent receives the result.
 
 In production:
 

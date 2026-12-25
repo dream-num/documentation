@@ -1,7 +1,7 @@
 ---
 icon: Gauge
 title: 匯入匯出效能測試報告
-description: "@univerjs-pro/exchange-node 伺服器端檔案轉換的測試環境、指標與實測結果，以及適用於多格式的分池規格、子行程隔離與逾時控制方案。"
+description: 依不同規模活頁簿的轉換時間與記憶體用量，設定工作行程集區、逾時與記憶體限制。
 ---
 
 本報告記錄 `@univerjs-pro/exchange-node` 伺服器端檔案轉換的延遲、行程記憶體佔用與正式環境隔離實踐。文中的分池部署、子行程隔離與硬逾時策略適用於全部[支援的產品與格式](/server/import-export#supported-formats)；目前實測資料分節涵蓋 **Sheets（`.xlsx`）**。
@@ -29,11 +29,11 @@ description: "@univerjs-pro/exchange-node 伺服器端檔案轉換的測試環�
 
 ### 測試樣本
 
-單工作表樣本採用輕量樣式，每列 20 欄：17 欄靜態資料（數值與內嵌文字）+ 3 欄同列公式（`SUM`、四則運算與 `AVERAGE`，佔全部儲存格的 15%）；另包含 1 份多工作表複雜樣式樣本 `realistic-complex-100k`。
+四個單工作表樣本每列有 20 欄，其中 17 欄是數值或內嵌文字，另外 3 欄使用同列公式（`SUM`、四則運算和 `AVERAGE`），公式儲存格占 15%。第五個樣本 `realistic-complex-100k` 包含兩張工作表、多種樣式、合併儲存格和跨工作表公式。
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| 樣本 | 檔案大小 | 有效儲存格數 | 公式數（15%） | 典型業務場景 |
+| 樣本 | 檔案大小 | 有效儲存格數 | 公式數量或類型 | 典型業務場景 |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000（500×20） | 1,500 | 高頻中小業務表 |
 | `medium-100k` | 655.1 KiB | 100,000（5,000×20） | 15,000 | 財務與 ERP 報表 |
@@ -46,7 +46,7 @@ description: "@univerjs-pro/exchange-node 伺服器端檔案轉換的測試環�
 ### 測試方法
 
 - **預熱**：每個獨立行程在取樣前先完成預熱，避免一次性初始化拉高延遲百分位數。
-- **取樣**：單併發與多併發（4 併發、8 併發）場景均按每個樣本執行 5 輪測量。
+- **取樣**：同時發出的請求數為 1、4、8 或 16。每種實際測試的活頁簿與請求數組合均量測 5 輪。
 - **預設轉換鏈路**：每輪均直接呼叫預設 `importBuffer` 與 `exportToBuffer` 介面，匯入與匯出階段自動透過內建 Rust 公式引擎重算公式（外部/線上資料來源不可用或未開啟循環參照迭代計算時沿用既有快取值）：
 
 ```ts
@@ -71,7 +71,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 單併發不同規模活頁簿（`concurrency = 1`）
 
-下表對比三種規格的單併發端到端 P95 耗時與典型峰值 RSS（含匯入與匯出兩階段公式重算，1,500 至 150,000 個公式）：
+下表對比四種執行個體規格的單併發端到端 P95 耗時與典型峰值 RSS（含匯入與匯出兩階段公式重算，1,500 至 150,000 個公式）：
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
@@ -119,7 +119,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 多併發吞吐表現（4 / 8 / 16 併發，5 輪取樣）
 
-下表對比單行程併發（Node.js 預設 libuv 執行緒池 `UV_THREADPOOL_SIZE=4` 與調大至 `UV_THREADPOOL_SIZE=8`）和常駐子行程 Worker 池（每子行程處理 1 任務），並包含 `importBuffer`/`exportToBuffer`（Workbook API）與 `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）兩種介面：
+下表對比單行程併發（Node.js 預設 libuv 執行緒池 `UV_THREADPOOL_SIZE=4`，另測 8 與 16 個執行緒）和常駐子行程 Worker 池（每子行程處理 1 任務），並包含 `importBuffer`/`exportToBuffer`（Workbook API）與 `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）兩種介面：
 
 #### 16 vCPU / 32 GiB（`ecs.c9i.4xlarge`）
 
@@ -127,12 +127,12 @@ const exported = await exportToBuffer(workbook, {
 
 | 場景 | 執行模式 | P95 | 吞吐 | 總 RSS |
 | --- | --- | ---: | ---: | ---: |
-| `small-10k`（8 併發） | 常駐 Worker 池（8 子程序，Workbook API） | **113.9 ms** | 70.85 ops/s | 3.41 GiB |
-| `small-10k`（16 併發） | 單程序（`UV_THREADPOOL_SIZE=16`） | **176.6 ms** | 92.29 ops/s | 819.4 MiB |
-| `small-10k`（16 併發） | 常駐 Worker 池（16 子程序，Workbook API） | **162.4 ms** | 97.97 ops/s | 6.42 GiB |
-| `medium-100k`（8 併發） | 常駐 Worker 池（8 子程序，Workbook API） | **842.9 ms** | 9.61 ops/s | 4.64 GiB |
-| `medium-100k`（16 併發） | 單程序（`UV_THREADPOOL_SIZE=16`） | **1,534.4 ms** | 10.38 ops/s | 1.71 GiB |
-| `medium-100k`（16 併發） | 常駐 Worker 池（16 子程序，Workbook API） | **1,347.5 ms** | 11.96 ops/s | 8.92 GiB |
+| `small-10k`（8 併發） | 常駐 Worker 池（8 子行程，Workbook API） | **113.9 ms** | 70.85 ops/s | 3.41 GiB |
+| `small-10k`（16 併發） | 單行程（`UV_THREADPOOL_SIZE=16`） | **176.6 ms** | 92.29 ops/s | 819.4 MiB |
+| `small-10k`（16 併發） | 常駐 Worker 池（16 子行程，Workbook API） | **162.4 ms** | 97.97 ops/s | 6.42 GiB |
+| `medium-100k`（8 併發） | 常駐 Worker 池（8 子行程，Workbook API） | **842.9 ms** | 9.61 ops/s | 4.64 GiB |
+| `medium-100k`（16 併發） | 單行程（`UV_THREADPOOL_SIZE=16`） | **1,534.4 ms** | 10.38 ops/s | 1.71 GiB |
+| `medium-100k`（16 併發） | 常駐 Worker 池（16 子行程，Workbook API） | **1,347.5 ms** | 11.96 ops/s | 8.92 GiB |
 
 </div>
 
@@ -181,7 +181,7 @@ const exported = await exportToBuffer(workbook, {
 - **單併發延遲與記憶體**：在 8 vCPU / 16 GiB 上，`small-10k` 完整往返 P95 為 70.7 ms（379.5 MiB RSS），`medium-100k` 為 557.2 ms（540.9 MiB RSS），`xlarge-1m`（匯入與匯出雙階段重算 15 萬個公式）為 4.81 s（1.40 GiB RSS）。
 - **釋放 8 核併發能力**：在 8 vCPU / 16 GiB 單行程中設定 `UV_THREADPOOL_SIZE=8`，可將 8 併發吞吐提升 25.2%（`small-10k`：40.64 → 50.90 ops/s）和 11.0%（`medium-100k`：5.19 → 5.76 ops/s）；改用 8 個常駐子行程 Worker 池消除單 V8 堆積 GC 爭搶後，`medium-100k` 吞吐達 6.24 ops/s（為 4 vCPU / 8 GiB 的 1.81×），整機總 RSS 為 4.36 GiB。
 - **純伺服器端流水線優先用 Snapshot API**：若伺服器端無需在 JavaScript 中展開 `IWorkbookData`，使用 `importBufferToSnapshot` 與 `exportSnapshotToBuffer` 可將 8 併發吞吐提升至 `small-10k` 56.03 ops/s、`medium-100k` 6.52 ops/s（4 核到 8 核擴展 1.90×），且單個 Worker 記憶體減少約 64 MiB。
-- **單機極限吞吐與 16 核線性擴展**：在 16 vCPU / 32 GiB（`ecs.c9i.4xlarge`）上，16 個常駐子程序 Worker 池可將 CPU 跑滿至 15.0 / 16 核，`small-10k` 吞吐達 **97.97 ops/s**（P95 162.4 ms，總 RSS 6.42 GiB），`medium-100k` 達 **11.96 ops/s**（P95 1,347.5 ms，總 RSS 8.92 GiB），相對於 8 核實現 **1.91×–1.92×** 近線性擴展；單程序開啟 `UV_THREADPOOL_SIZE=16` 僅佔用 819.4 MiB / 1.71 GiB 記憶體即可達到 **92.29 ops/s** 與 **10.38 ops/s**。
+- **單機極限吞吐與 16 核線性擴展**：在 16 vCPU / 32 GiB（`ecs.c9i.4xlarge`）上，16 個常駐子行程 Worker 池可將 CPU 跑滿至 15.0 / 16 核，`small-10k` 吞吐達 **97.97 ops/s**（P95 162.4 ms，總 RSS 6.42 GiB），`medium-100k` 達 **11.96 ops/s**（P95 1,347.5 ms，總 RSS 8.92 GiB），相對於 8 核實現 **1.91×–1.92×** 近線性擴展；單行程開啟 `UV_THREADPOOL_SIZE=16` 僅佔用 819.4 MiB / 1.71 GiB 記憶體即可達到 **92.29 ops/s** 與 **10.38 ops/s**。
 
 ## 正式環境設定與分池部署
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-在 `workerScript` 中呼叫 `@univerjs-pro/exchange-node` 的 `importFile` 與 `exportToFile` 完成轉換，透過 `process.send({ ok: true })` 回傳結果；若為一次性子行程，傳送後主動呼叫 `process.exit(0)` 結束。
+在 `workerScript` 中呼叫 `@univerjs-pro/exchange-node` 的 `importFile` 與 `exportToFile` 完成轉換。透過 `process.send({ ok: true })` 通知父行程。單次執行的子行程應等到傳送回呼完成後再結束，以免遺失結果。
 
 正式環境建議同時落實三條維運策略：
 

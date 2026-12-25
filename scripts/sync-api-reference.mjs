@@ -1181,7 +1181,10 @@ export async function syncReference(
     function eventPayload(member) {
       return project.program
         .getSourceFile(member.source.file)
-        .statements.filter(
+        .statements.flatMap((entry) =>
+          entry.kind === SyntaxKind.ModuleDeclaration ? (entry.body?.statements ?? []) : [entry],
+        )
+        .filter(
           (entry) =>
             entry.kind === SyntaxKind.InterfaceDeclaration && entry.name.getText().endsWith('EventParamConfig'),
         )
@@ -1267,7 +1270,7 @@ export async function syncReference(
     const oldDescriptions = new Map()
     for (const text of originals.values()) {
       for (const match of text.matchAll(/^### `([^`]+)`[^\n]*\n([\s\S]*?)(?=^#{1,3} |$(?![\s\S]))/gm)) {
-        const description = match[2].split('```')[0].trim()
+        const description = match[2].split(/^```|^\*\*Deprecated\.\*\*/m)[0].trim()
         if (description) oldDescriptions.set(match[1], description)
         const example = match[2].match(/\*\*Examples\*\*[\s\S]*?(```[\s\S]*?```)/)?.[1]
         if (example) oldExamples.set(match[1], example)

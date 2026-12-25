@@ -1,7 +1,7 @@
 ---
 icon: FilePenLine
 title: 文档内容加载与读写
-description: 了解 Agent 的最小内容操作流程，并装配 Collaboration Runtime、Inspection、API Reference 与 Content Execution。
+description: 构建 CLI，让 Agent 加载文档、检查内容、查找 Facade API、执行修改并验证结果。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.zh-CN.md
 ---
 
@@ -121,6 +121,8 @@ Runtime 的核心 API 如下：
 | Sheet | Workbook 概览     | Worksheet 身份、有效区域以及 Table、Rule、Drawing 摘要         |
 | Doc   | Document 概览     | 文档模式、段落索引、正文预览和 Feature 数量                    |
 | Slide | Presentation 概览 | 页面索引、文字预览、元素数量以及 Presentation 尺寸和 Layout 数 |
+| Base | 数据表概览 | 数据表顺序、字段配置、记录数和视图，不含记录值。 |
+| Board | 元素概览或详情 | 元素类型和数量、背景与主题。使用 `board-element` 并指定元素 ID 可查看单个元素的详情。 |
 
 Collaboration Runtime 已满足 Inspection 所需的只读执行接口：
 
@@ -154,7 +156,13 @@ program.addCommand(
   createContentInspectionCommand({
     async acquireRuntime({ unitId }) {
       const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
-      await runtime.pull();
+      try {
+        const pulled = await runtime.pull();
+        if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
 
       const lease: ContentInspectionLease = {
         unitId,
@@ -244,7 +252,8 @@ const executeCommand = new Command("execute")
 
     const runtime = await factory.load(unit, UniverInstanceType.UNIVER_SHEET);
     try {
-      await runtime.pull();
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
       const executionProgram = prepareContentExecutionProgram({
         unitId: unit,
         unitType: "sheet",
@@ -259,11 +268,12 @@ const executeCommand = new Command("execute")
 
       let committed = await runtime.commit();
       if (committed.status === "pull-required") {
-        await runtime.pull();
+        const repulled = await runtime.pull();
+        if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
         committed = await runtime.commit();
       }
-      if (committed.status !== "confirmed") {
-        throw new Error(`Commit failed: ${committed.status}`);
+      if (committed.status !== "confirmed" && committed.status !== "nothing-to-commit") {
+        throw new Error(`Commit not confirmed: ${committed.status}`);
       }
 
       process.stdout.write(
@@ -286,7 +296,7 @@ const executeCommand = new Command("execute")
 program.addCommand(executeCommand);
 ```
 
-该命令默认使用 write 模式。read 模式只输出 Facade 代码的返回值，不产生 mutation，也不调用 `commit()`。write 模式仅在 commit 确认后输出 mutation 数量、revision 和返回值，Agent 因此能明确知道提交结果。参数和命令生命周期由 Commander 负责；Runtime 获取、提交重试、错误输出和权限策略由应用负责。为保持片段最小，这里固定使用 Sheet；如需支持 Doc、Slide、Base 或 Board，再补充 CLI Unit 类型到 `UniverInstanceType` 的显式映射。
+命令默认为 `write` 模式。`read` 模式只输出结果，不提交修改。`write` 模式下，`confirmed` 表示服务端已确认修改，`nothing-to-commit` 表示没有待提交的修改。其他状态需要应用进一步处理。
 
 #### 只用 read 模式补充 Inspection 未覆盖的内容
 

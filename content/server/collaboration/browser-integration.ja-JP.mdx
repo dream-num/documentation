@@ -154,18 +154,23 @@ if (!workbook) throw new Error('Document could not be loaded')
 import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
 import '@univerjs-pro/edit-history/facade'
 
-const page = await univerAPI.getUnitHistory(unitId)
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+// 絞り込み前の先頭は現在のバージョンです。直前のバージョンがあれば読み込みます。
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // 続行する前に error.committedRevision と同期するためユニットを再読み込み
-    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
-  } else {
+const targetEntry = versions[1]
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // サーバーで復元が完了したので、続行する前に Unit を再読み込みします。
+      console.warn('Reload required at revision:', error.committedRevision)
+    }
     throw error
   }
 }

@@ -1,7 +1,7 @@
 ---
 icon: Workflow
 title: Reutilización de Runtime y Daemon
-description: Empieza por el ciclo de una orden CLI y descubre cómo un daemon posee un pool de Worker Runtimes y reutiliza Units cargadas entre llamadas.
+description: Descubre cómo un proceso en segundo plano gestiona los procesos de trabajo para reutilizar documentos entre llamadas a la CLI.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
@@ -48,7 +48,10 @@ try {
     if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
     commit = await runtime.commit();
   }
-  return { execution, commit };
+  if (commit.status !== "confirmed" && commit.status !== "nothing-to-commit") {
+    throw new Error(`Commit not confirmed: ${commit.status}`);
+  }
+  console.log(execution.value, commit.status);
 } finally {
   await runtime.close();
 }
@@ -103,7 +106,8 @@ const lease = await pool.acquire({
 });
 
 try {
-  await lease.pull();
+  const pulled = await lease.pull();
+  if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
   const result = await lease.execute({ mode: "read", code });
   console.log(result.value);
 } catch (error) {

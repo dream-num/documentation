@@ -1,7 +1,7 @@
 ---
 icon: Clock
 title: Version history
-description: Add version history to collaborative documents, group edits into versions, and configure middleware for history operations.
+description: Configure the version index and permissions, see how edits are grouped, and learn to list and restore earlier versions.
 ---
 
 The History module records confirmed edits to documents connected to [core collaboration](/server/collaboration/quick-start). Users can browse the timeline, filter versions by author, preview changes, and restore any previous version.
@@ -142,18 +142,23 @@ To list versions or restore a revision without the history panel, import `@unive
 import { RevisionRestoreReloadError } from "@univerjs-pro/collaboration";
 import "@univerjs-pro/edit-history/facade";
 
-const page = await univerAPI.getUnitHistory(unitId);
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+// The unfiltered list starts with the current version. Load the preceding version if available.
+let page = await univerAPI.getUnitHistory(unitId);
+const versions = [...page.versions];
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+  versions.push(...page.versions);
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // The restore committed on the server at error.committedRevision; reload the unit before continuing
-    console.warn("Reload required after restoring to revision:", error.committedRevision);
-  } else {
+const targetEntry = versions[1];
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // The server committed the restore. Reload the unit before continuing.
+      console.warn("Reload required at revision:", error.committedRevision);
+    }
     throw error;
   }
 }

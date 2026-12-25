@@ -20,7 +20,7 @@ title: Angular에 통합하기
    @import '@univerjs/preset-sheets-core/lib/index.css';
    ```
 
-2. **`tsconfig.json`에서 `skipLibCheck` 활성화**: Univer의 일부 `.d.ts` 선언 파일은 `react` 타입을 참조하지만 Angular 프로젝트에는 기본적으로 `@types/react`가 설치되지 않습니다. `skipLibCheck`가 `false`로 설정되어 있거나 생략된 경우(TypeScript 기본값 `false`), `ng serve`와 `ng build`가 `node_modules/@univerjs/*`를 검사하며 타입 오류를 발생시킵니다. `"skipLibCheck": true`가 설정되어 있는지 확인하세요:
+2. **React 타입 확인**. 일부 Univer 타입 선언에서 React 타입을 참조합니다. React 타입을 찾을 수 없다는 오류가 발생하면 프로젝트의 React 버전에 맞는 `@types/react`를 설치하세요. 모든 선언 파일의 타입 검사를 건너뛰려면 다음과 같이 `tsconfig.json`에서 `skipLibCheck`를 켜세요.
 
    ```json title="tsconfig.json"
    {
@@ -47,7 +47,8 @@ title: Angular에 통합하기
 
 ```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import { Component, ViewChild } from '@angular/core'
+import { isPlatformBrowser } from '@angular/common'
+import { Component, inject, NgZone, PLATFORM_ID, ViewChild } from '@angular/core'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreKoKR from '@univerjs/preset-sheets-core/locales/ko-KR'
@@ -60,9 +61,16 @@ import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
   @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
+  private readonly platformId = inject(PLATFORM_ID)
+  private readonly ngZone = inject(NgZone)
   private univer?: Univer
 
   ngAfterViewInit() {
+    if (!isPlatformBrowser(this.platformId)) return
+    this.ngZone.runOutsideAngular(() => this.initializeUniver())
+  }
+
+  private initializeUniver() {
     const container = this.containerRef.nativeElement
 
     const { univer, univerAPI } = createUniver({
@@ -93,39 +101,13 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
 
 ## 프로덕션 고려 사항
 
-### `NgZone` 외부 실행으로 성능 최적화
+### Angular 변경 감지 줄이기
 
-Zone.js 기반 Angular 앱에서는 Univer 내부의 고빈도 `requestAnimationFrame`, 타이머, 포인터 이벤트가 불필요한 전역 변경 감지를 유발할 수 있습니다. 초기화를 `NgZone.runOutsideAngular`로 감싸면 오버헤드를 줄일 수 있습니다(Zoneless 앱에서는 필요하지 않습니다):
+이 예제에서는 렌더링이나 포인터 이벤트가 발생할 때마다 Angular가 변경 사항을 확인하지 않도록 `NgZone.runOutsideAngular()` 안에서 Univer를 초기화합니다. Zone.js를 사용하지 않으면 `this.initializeUniver()`를 직접 호출해도 됩니다.
 
-```typescript
-import { Component, ElementRef, inject, NgZone, ViewChild } from '@angular/core'
+### 서버 측 렌더링
 
-// Inside UniverComponent:
-private readonly ngZone = inject(NgZone)
-
-ngAfterViewInit() {
-  this.ngZone.runOutsideAngular(() => {
-    // Initialize Univer here...
-  })
-}
-```
-
-### 서버 사이드 렌더링(`@angular/ssr`)
-
-`@angular/ssr`이나 빌드 시점 프리렌더링을 사용하는 경우 서버에는 `window`와 Canvas가 없으므로, `isPlatformBrowser`로 브라우저 환경일 때만 초기화하세요:
-
-```typescript
-import { isPlatformBrowser } from '@angular/common'
-import { inject, PLATFORM_ID } from '@angular/core'
-
-// Inside UniverComponent:
-private readonly platformId = inject(PLATFORM_ID)
-
-ngAfterViewInit() {
-  if (!isPlatformBrowser(this.platformId)) return
-  // Initialize Univer here...
-}
-```
+`@angular/ssr`이나 사전 렌더링을 사용할 때는 `ngAfterViewInit`에서 `isPlatformBrowser()`로 실행 환경을 확인해 서버에서 DOM이나 Canvas에 접근하지 않도록 합니다.
 
 ### 피어 의존성 확인
 

@@ -1,7 +1,7 @@
 ---
 icon: FilePenLine
 title: Document loading and content operations
-description: Build a CLI that lets an agent load, inspect, edit, and verify documents with Collaboration Runtime, Inspection, API Reference, and Content Execution.
+description: Build a CLI that lets an agent load documents, inspect content, look up Facade APIs, make edits, and verify the results.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.md
 ---
 
@@ -121,6 +121,8 @@ Common read tasks do not require the agent to write Facade code. `@univer-cli/co
 | Sheet | Workbook overview     | Worksheet identities, used ranges, and Table, Rule, and Drawing summaries |
 | Doc   | Document overview     | Document mode, paragraph index, text previews, and feature counts         |
 | Slide | Presentation overview | Slide index, text previews, element counts, size, and Layout count        |
+| Base | Table overview | Ordered tables, field configurations, record counts, and views. Record values are omitted. |
+| Board | Element overview or details | Element types, counts, background, and theme. Use `board-element` with an element ID to inspect one element. |
 
 Collaboration Runtime already satisfies the read-only execution interface that Inspection expects:
 
@@ -154,7 +156,13 @@ program.addCommand(
   createContentInspectionCommand({
     async acquireRuntime({ unitId }) {
       const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
-      await runtime.pull();
+      try {
+        const pulled = await runtime.pull();
+        if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
 
       const lease: ContentInspectionLease = {
         unitId,
@@ -244,7 +252,8 @@ const executeCommand = new Command("execute")
 
     const runtime = await factory.load(unit, UniverInstanceType.UNIVER_SHEET);
     try {
-      await runtime.pull();
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
       const executionProgram = prepareContentExecutionProgram({
         unitId: unit,
         unitType: "sheet",
@@ -259,11 +268,12 @@ const executeCommand = new Command("execute")
 
       let committed = await runtime.commit();
       if (committed.status === "pull-required") {
-        await runtime.pull();
+        const repulled = await runtime.pull();
+        if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
         committed = await runtime.commit();
       }
-      if (committed.status !== "confirmed") {
-        throw new Error(`Commit failed: ${committed.status}`);
+      if (committed.status !== "confirmed" && committed.status !== "nothing-to-commit") {
+        throw new Error(`Commit not confirmed: ${committed.status}`);
       }
 
       process.stdout.write(
@@ -286,7 +296,7 @@ const executeCommand = new Command("execute")
 program.addCommand(executeCommand);
 ```
 
-This command defaults to write mode. Read mode prints the return value of the Facade code and nothing else: no mutations and no `commit()`. Write mode prints the mutation count, revision, and return value only after the commit is confirmed, so the agent can determine the exact outcome of the submission. Commander owns the arguments and the command lifecycle. The application owns Runtime acquisition, commit retries, error presentation, and authorization policy. This minimal fragment is fixed to Sheet; when the application supports Doc, Slide, Base, or Board, add an explicit mapping from CLI Unit types to `UniverInstanceType`.
+The command defaults to `write`. In `read` mode it prints the result without committing. In `write` mode, `confirmed` means the server acknowledged the changes and `nothing-to-commit` means there were no pending changes. Other statuses require further handling.
 
 #### Use read mode only for content not covered by Inspection
 

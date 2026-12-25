@@ -44,7 +44,7 @@ icon: 'RotateCcwClock'
 
 先完成[協同整合](/server/collaboration/browser-integration)和[許可證配置](/server/license)，再驗證兩個會話可以編輯同一份 Sheets 文件，且重新整理後改動仍然保留。
 
-參照 [Office 協同擴充套件模組](/server/collaboration/extensions)和 [History 範例](/server/collaboration/examples#history)接入歷史儲存和權限。核心協同不會自動開啟歷史記錄，後端還必須提供歷史列表、版本內容和恢復操作。
+參照 [Office 協同擴充模組](/server/collaboration/extensions)和 [History 範例](/server/collaboration/examples#history)接入歷史儲存和權限。核心協同不會自動開啟歷史記錄，後端還必須提供歷史列表、版本內容和恢復操作。
 
 將下面的配置新增到現有的產品、許可證和協同配置中。如果預設或現有配置已經註冊了這些外掛，請修改原有配置，不要重複註冊。
 
@@ -156,7 +156,7 @@ Sheets 歷史面板還依賴協同 UI 外掛 `UniverCollaborationClientUIPlugin`
 
 - **分頁查詢**：當 `page.hasMore` 為 `true` 時，傳入 `lastLabel: page.lastLabel` 取得下一頁；也可在 `query` 中依 `userIds` 或 `origin` 篩選。
 - **還原不可復原**：還原操作必須在線上狀態下呼叫，會在伺服器建立新的修訂版本，且**無法復原或重做**；同步替換期間會暫停本地編輯。
-- **重新取得 Facade**：還原成功後會替換已載入的單元執行個體，請重新取得單元 Facade 參考，切勿重複使用還原前的控制代碼。
+- **重新取得 Facade**：還原成功後會替換已載入的單元實例，請重新取得單元 Facade 參考，切勿重複使用還原前的控制代碼。
 - **重新載入失敗處理**：請擷取 `@univerjs-pro/collaboration` 匯出的 `RevisionRestoreReloadError`。拋出此錯誤時，伺服器已提交 `error.committedRevision`，請重新載入該單元後再繼續，勿重複提交還原。
 
 ```ts
@@ -164,18 +164,19 @@ import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
 import '@univerjs-pro/edit-history/facade'
 
 const workbook = univerAPI.getActiveWorkbook()
-if (!workbook) throw new Error('No active unit')
+if (!workbook) throw new Error('No active workbook')
 const unitId = workbook.getId()
 
-// 取得第一頁，並在 hasMore 為 true 時透過 lastLabel 繼續分頁
+// 如果第一頁沒有舊版本，且還有下一頁，則繼續查詢。
 let page = await univerAPI.getUnitHistory(unitId)
 const versions = [...page.versions]
-if (page.hasMore) {
+if (versions.length < 2 && page.hasMore) {
   page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
   versions.push(...page.versions)
 }
 
-const target = versions.find((version) => !version.isCurrent) ?? versions[0]
+// 未篩選的版本記錄中，第一筆是目前版本，請從第二筆開始尋找。
+const target = versions[1]
 if (target) {
   try {
     await univerAPI.restoreUnitRevision(unitId, target.endRevision)

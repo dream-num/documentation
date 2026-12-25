@@ -83,32 +83,25 @@ Once the operations are defined, the user's editing behavior can be represented 
   In practice, the [command pattern](https://en.wikipedia.org/wiki/Command_pattern) is often used to implement operations.
 </Callout>
 
-The same set of operations, when applied in different orders to the same copy, will yield different results. Therefore, in order to achieve
+### Operation order and revision numbers
 
-> Consistency of content across all copies
+Applying the same operations in different orders can produce different results. To keep replicas consistent, the coordinating server assigns each accepted operation a `revision` in sequence. Applying the next operation to revision `10085` advances the replica to revision `10086`.
 
-, the order of operations needs to be determined.
+The client records the revision it edited as `baseRevision`. For example, a client edits revision `10000`. By the time its operation reaches the server, the server has accepted other operations. After transformation, the operation may be assigned revision `10086`.
 
-<Callout title="ℹ️">
-  In other words, most operations do not satisfy the [commutative property](https://en.wikipedia.org/wiki/Commutative_property). In contrast, CRDT-like algorithms define operations that satisfy the commutative property, so it does not need a coordinating server.
-</Callout>
-
-We introduce the concept of revision numbers here: we define the revision number of a copy as `x`. After applying an operation, the revision number of the copy becomes `x+1`. The revision number of the applied operation is then defined as `x+1`, which can be represented in code by assigning the `revision` property of the operation with the value `x+1`. With this approach, we can define the order of operations based on their revision numbers.
-
-```typescript {5}
+```typescript {5,6}
 const insertCell = {
   type: 'insertCell',
   coord: { row: 1, col: 2 },
   params: { content: 'text' },
   revision: 10086,
+  baseRevision: 10000,
 }
 ```
 
-Notably, the `baseRevision` of an operation being `y` does not necessarily imply that its `revision` will be `y+1`. We will discuss this in the next section.
-
 ### Coordinating Server
 
-The question at hand is how to assign revision numbers when multiple copies undergo operations simultaneously (or when there are multiple operations with the same `baseRevision`). In OT, **revision numbers cannot be assigned by clients**, as clients can only assign the `baseRevision` of operations. To address this, we introduce a coordinating server that will be responsible for assigning a revision number to each operation by setting their `revision` property. Through server allocation, we can ensure that all `revision` values are globally unique and globally consistent.
+When two replicas edit the same revision, both operations have the same `baseRevision`. The client identifies the revision it edited. The coordinating server assigns each accepted operation a `revision` so all replicas of the same document apply the operations in the same order.
 
 <Callout title="ℹ️">
   In other words, in OT, the operations of all copies have a total order relationship, meaning that the order of any two operations can be determined. In contrast, CRDT does not require a total order relationship among the operations of all copies; only a partial order relationship is needed.
@@ -171,12 +164,12 @@ const opc = {
 ```
 
 <Callout title="ℹ️">
-  You may be curious about how the server assigns revision numbers to the operations. However, the specifics of this process are not crucial for our discussion. As long as the revision numbers are globally unique, they can be assigned based on timestamps or the IDs of the operation initiators, among other methods.
+  Univer assigns consecutive revisions within each unit. If the latest committed revision is 12, the next accepted changeset gets revision 13. Two different units can both have a revision 13.
 </Callout>
 
 Summary:
 
-- The server determines the application order for all operations, ensuring globally unique and consistent operation revision numbers.
+- The server determines the application order for all operations, assigning consecutive revisions within each document.
 - Multiple replicas apply the same batch of operations in the same order, resulting in replicas having identical contents. Therefore, the current collaborative solution achieves strong eventual consistency.
 
 However, there are two noticeable issues with the current approach:
@@ -391,30 +384,14 @@ Next, we will provide a detailed explanation of some of these key points.
 
 Univer implements collaborative editing as a plugin so we can support different algorithms without changing the core.
 
-Univer uses dependency injection to let plugins replace core services. For undo and redo, the default implementation of `IUndoRedoService` is `LocalUndoRedoService`. It cannot transform operations on the undo and redo stacks. The collaboration plugin replaces it with `CollaborativeUndoRedoService`, which transforms the stored operations as remote edits arrive.
+Univer's default `LocalUndoRedoService` does not transform undo and redo operations as remote edits arrive. In plugin mode, omit the local service from the core dependencies so that `UniverCollaborationClientPlugin` can register `CollaborativeUndoRedoService` for `IUndoRedoService`. The following snippet shows only the undo and redo override. For the rest of the setup, see [browser integration](/server/collaboration/browser-integration).
 
-```typescript {17}
-export class CollaborativeUndoRedoService extends LocalUndoRedoService implements ICollaborativeUndoRedoService {
-  // ...
-}
+```typescript
+import { IUndoRedoService, Univer } from '@univerjs/core'
 
-export class CollaborationClientPlugin extends Plugin {
-  static override type: PluginType = PluginType.Univer
-
-  constructor(
-    _config: unknown,
-    @Inject(Injector) protected override _injector: Injector,
-    @Inject(LocaleService) private readonly _localeService: LocaleService,
-  ) {
-    // ...
-  }
-
-  override onStarting(): void {
-    injector.replace([IUndoRedoService, { useClass: CollaborativeUndoRedoService }])
-
-    // ...
-  }
-}
+const univer = new Univer({
+  override: [[IUndoRedoService, null]],
+})
 ```
 
 ### Document-Type-Agnostic Collaborative Scheduling Algorithm

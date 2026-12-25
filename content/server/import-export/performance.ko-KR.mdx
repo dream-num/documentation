@@ -1,7 +1,7 @@
 ---
 icon: Gauge
 title: 가져오기/내보내기 성능 테스트 보고서
-description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 환경, 지표, 실측 결과 및 모든 형식에 공통 적용되는 풀 분리, 워커 격리, 타임아웃 제어 가이드."
+description: 통합 문서 규모별 변환 시간과 메모리 사용량을 기준으로 워커 풀, 제한 시간, 메모리 한도를 설정합니다.
 ---
 
 이 보고서는 `@univerjs-pro/exchange-node`의 서버 측 파일 변환 지연 시간과 프로세스 메모리 사용량을 측정하고 운영 환경에서 작업을 격리하는 방법을 설명합니다. 리소스 산정, 풀 분리, 프로세스 제한 시간 설정은 [지원하는 모든 제품과 형식](/server/import-export#supported-formats)에 적용됩니다. 아래 벤치마크는 **Sheets(`.xlsx`)** 를 대상으로 합니다.
@@ -29,11 +29,11 @@ description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 
 
 ### 테스트 통합 문서
 
-단일 시트 픽스처는 경량 스타일과 행당 20열 구성(숫자·인라인 텍스트 17열 + `SUM`, 사칙연산, `AVERAGE` 행 단위 수식 3열, 전체 셀의 15%)을 사용합니다. 다중 시트·복합 스타일 픽스처인 `realistic-complex-100k`도 함께 측정했습니다.
+단일 시트 테스트 파일 4개는 간단한 스타일을 사용하며 행당 20열 중 17열은 숫자나 문자열, 3열(15%)은 수식입니다. 다섯 번째 파일인 `realistic-complex-100k`는 시트 2개로 구성되며 여러 스타일과 병합 셀, 다른 시트를 참조하는 수식을 포함합니다.
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| 픽스처 | 파일 크기 | 유효 셀 수 | 수식(15%) | 대표 워크로드 |
+| 픽스처 | 파일 크기 | 유효 셀 수 | 수식 | 대표 워크로드 |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000(500×20) | 1,500 | 고빈도 중소형 업무 시트 |
 | `medium-100k` | 655.1 KiB | 100,000(5,000×20) | 15,000 | 재무 및 ERP 보고서 |
@@ -46,7 +46,7 @@ description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 
 ### 측정 방법
 
 - **워밍업**: 초기 1회성 로딩 비용이 지연 시간 백분위수를 왜곡하지 않도록 각 독립 프로세스는 측정 전에 워밍업을 수행합니다.
-- **표본 수**: 요청을 하나씩 처리할 때(`concurrency = 1`)와 `4`개 또는 `8`개씩 동시에 처리할 때 모두 테스트 파일별로 5회 측정했습니다.
+- **측정 횟수**: 각 파일의 동시 요청 수를 1, 4, 8, 16으로 설정하고 조건별로 5회씩 측정했습니다.
 - **기본 변환 흐름**: 모든 라운드에서 기본 `importBuffer`와 `exportToBuffer` API를 그대로 호출하며, 가져오기와 내보내기 양 단계에서 내장 Rust 수식 엔진이 수식을 재계산합니다(외부/온라인 데이터 소스를 사용할 수 없거나 순환 참조 반복 계산이 비활성화된 경우 기존 캐시 값을 유지합니다).
 
 ```ts
@@ -71,7 +71,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 단일 동시성 확장성(`concurrency = 1`)
 
-인스턴스 사양별 단일 동시성 엔드투엔드 P95 지연 시간 및 피크 RSS(가져오기·내보내기 양 단계의 수식 재계산, 1,500~150,000개 수식 포함):
+네 가지 인스턴스 사양별 단일 동시성 엔드투엔드 P95 지연 시간 및 피크 RSS(가져오기·내보내기 양 단계의 수식 재계산, 1,500~150,000개 수식 포함):
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
@@ -119,7 +119,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 동시 처리량(4, 8, 16 동시, 5라운드)
 
-단일 프로세스 동시 실행(Node.js 기본 libuv 스레드 풀 `UV_THREADPOOL_SIZE=4` 및 `UV_THREADPOOL_SIZE=8`)과 상주 자식 프로세스 워커 풀(워커당 1작업)을 `importBuffer`/`exportToBuffer`(Workbook API)와 `importBufferToSnapshot`/`exportSnapshotToBuffer`(Snapshot API) 기준으로 비교합니다.
+단일 프로세스 동시 실행(Node.js 기본 libuv 스레드 풀 `UV_THREADPOOL_SIZE=4` 및 `UV_THREADPOOL_SIZE=8`, `UV_THREADPOOL_SIZE=16`)과 상주 자식 프로세스 워커 풀(워커당 1작업)을 `importBuffer`/`exportToBuffer`(Workbook API)와 `importBufferToSnapshot`/`exportSnapshotToBuffer`(Snapshot API) 기준으로 비교합니다.
 
 #### 16 vCPU / 32 GiB(`ecs.c9i.4xlarge`)
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-`workerScript` 내부에서 `@univerjs-pro/exchange-node`의 `importFile`과 `exportToFile`을 호출하고 `process.send({ ok: true })`로 결과를 반환합니다. 일회성 자식 프로세스인 경우 전송 후 `process.exit(0)`으로 종료하세요.
+`workerScript`에서 `@univerjs-pro/exchange-node`의 `importFile`과 `exportToFile`을 호출하고 `process.send({ ok: true }, callback)`으로 결과를 보냅니다. 일회성 자식 프로세스는 전송 완료 콜백이 호출된 뒤에 종료하세요.
 
 프로덕션 환경에서는 다음 세 가지 운영 정책을 함께 적용하는 것을 권장합니다.
 

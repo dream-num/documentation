@@ -20,7 +20,7 @@ title: Интеграция с Angular
    @import '@univerjs/preset-sheets-core/lib/index.css';
    ```
 
-2. **Включите `skipLibCheck` в `tsconfig.json`**: некоторые `.d.ts`-файлы Univer ссылаются на типы `react`, тогда как в проектах Angular пакет `@types/react` по умолчанию не установлен. Если `skipLibCheck` равен `false` (или опущен, так как по умолчанию в TypeScript он равен `false`), `ng serve` и `ng build` будут проверять `node_modules/@univerjs/*` и завершатся с ошибками типов. Убедитесь, что указано `"skipLibCheck": true`:
+2. **Проверьте типы React.** Если при сборке Angular не удаётся найти типы React, установите `@types/react` той же основной версии, что и React в проекте. Если вы хотите отключить проверку всех файлов деклараций, задайте `skipLibCheck` в `tsconfig.json`:
 
    ```json title="tsconfig.json"
    {
@@ -47,7 +47,8 @@ title: Интеграция с Angular
 
 ```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import { Component, ViewChild } from '@angular/core'
+import { isPlatformBrowser } from '@angular/common'
+import { Component, inject, NgZone, PLATFORM_ID, ViewChild } from '@angular/core'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreRuRU from '@univerjs/preset-sheets-core/locales/ru-RU'
@@ -60,9 +61,16 @@ import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
   @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
+  private readonly platformId = inject(PLATFORM_ID)
+  private readonly ngZone = inject(NgZone)
   private univer?: Univer
 
   ngAfterViewInit() {
+    if (!isPlatformBrowser(this.platformId)) return
+    this.ngZone.runOutsideAngular(() => this.initializeUniver())
+  }
+
+  private initializeUniver() {
     const container = this.containerRef.nativeElement
 
     const { univer, univerAPI } = createUniver({
@@ -91,41 +99,15 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
 }
 ```
 
-## Особенности продакшен-окружения
+## Подготовка к развёртыванию
 
-### Запуск вне `NgZone` для оптимизации производительности
+### Запуск вне NgZone
 
-В приложениях Angular с Zone.js отрисовка Canvas приводит к частым вызовам `requestAnimationFrame`, срабатываниям таймеров и обработчиков событий указателя. Чтобы эти события не запускали лишние циклы проверки изменений, инициализируйте Univer внутри `NgZone.runOutsideAngular`. В приложениях без Zone.js такая обёртка не нужна:
+В примере редактор инициализируется внутри `NgZone.runOutsideAngular()`, чтобы Angular не проверял изменения при каждой перерисовке и каждом движении указателя. Если приложение работает без Zone.js, эту обёртку можно убрать.
 
-```typescript
-import { Component, ElementRef, inject, NgZone, ViewChild } from '@angular/core'
+### Серверный рендеринг
 
-// Inside UniverComponent:
-private readonly ngZone = inject(NgZone)
-
-ngAfterViewInit() {
-  this.ngZone.runOutsideAngular(() => {
-    // Initialize Univer here...
-  })
-}
-```
-
-### Серверный рендеринг (`@angular/ssr`)
-
-Если включён `@angular/ssr` или пререндеринг при сборке, проверяйте платформу через `isPlatformBrowser`, чтобы не обращаться к браузерным DOM и Canvas API на сервере:
-
-```typescript
-import { isPlatformBrowser } from '@angular/common'
-import { inject, PLATFORM_ID } from '@angular/core'
-
-// Inside UniverComponent:
-private readonly platformId = inject(PLATFORM_ID)
-
-ngAfterViewInit() {
-  if (!isPlatformBrowser(this.platformId)) return
-  // Initialize Univer here...
-}
-```
+При использовании `@angular/ssr` или предварительного рендеринга проверка `isPlatformBrowser()` в `ngAfterViewInit()` не даёт редактору обращаться к DOM и Canvas на сервере.
 
 ### Проверка peer-зависимостей
 

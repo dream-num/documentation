@@ -1,7 +1,7 @@
 ---
 icon: Gauge
 title: Informe de pruebas de rendimiento de importación y exportación
-description: Entorno de pruebas, métricas y resultados de conversión de archivos en servidor con @univerjs-pro/exchange-node, además de dimensionamiento por pools, aislamiento de workers y control de tiempos de espera.
+description: Usa las mediciones de latencia y memoria de distintos libros para ajustar los grupos de procesos, los tiempos de espera y los límites de memoria.
 ---
 
 Este informe documenta la latencia de conversión de archivos en el servidor, el consumo de memoria por proceso y las prácticas de aislamiento en producción para `@univerjs-pro/exchange-node`. Los patrones de dimensionamiento, separación por pools y tiempo límite de proceso se aplican a todos los [productos y formatos compatibles](/server/import-export#supported-formats). La sección de benchmarks a continuación cubre actualmente **Sheets (`.xlsx`)**.
@@ -29,11 +29,11 @@ Cada archivo de prueba se ejecutó en un proceso Node.js aislado sobre una insta
 
 ### Libros de prueba
 
-Los libros de una sola hoja usan estilos ligeros y 20 columnas por fila: 17 columnas de datos (números y texto en línea) más 3 columnas de fórmulas por fila (`SUM`, aritmética y `AVERAGE`, 15% de las celdas). También se incluye el libro multihoja con estilos complejos `realistic-complex-100k`.
+Cuatro libros tienen una sola hoja con 20 columnas. Diecisiete contienen números o texto en línea. Las otras tres contienen fórmulas que usan datos de la misma fila (`SUM`, operaciones aritméticas y `AVERAGE`) y representan el 15 % de las celdas. El quinto libro, `realistic-complex-100k`, tiene dos hojas, varios estilos, celdas combinadas y fórmulas con referencias entre hojas.
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| Caso | Tamaño | Celdas pobladas | Fórmulas (15%) | Carga típica |
+| Caso | Tamaño del archivo | Celdas con datos | Número o tipo de fórmulas | Carga habitual |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000 (500×20) | 1,500 | Hojas operativas frecuentes |
 | `medium-100k` | 655.1 KiB | 100,000 (5,000×20) | 15,000 | Informes financieros y ERP |
@@ -46,7 +46,7 @@ Los libros de una sola hoja usan estilos ligeros y 20 columnas por fila: 17 colu
 ### Método
 
 - **Precalentamiento**: cada proceso aislado realiza una fase de calentamiento previa para que la inicialización única no distorsione los percentiles de latencia.
-- **Muestreo**: tanto las pruebas de concurrencia única (`concurrency = 1`) como las concurrentes (4 y 8 solicitudes simultáneas) ejecutan 5 rondas medidas por caso.
+- **Muestreo**: se realizaron cinco mediciones por cada combinación de libro y nivel de concurrencia (1, 4, 8 o 16 solicitudes simultáneas).
 - **Flujo de conversión por defecto**: cada ronda invoca directamente las APIs predeterminadas `importBuffer` y `exportToBuffer`, que recalculan las fórmulas con el motor Rust integrado tanto al importar como al exportar (conservando valores en caché cuando no hay fuentes externas/en línea o la iteración para referencias circulares está desactivada):
 
 ```ts
@@ -71,7 +71,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### Escalado en concurrencia única (`concurrency = 1`)
 
-Latencia P95 de extremo a extremo y RSS pico por tamaño de instancia (incluyendo recálculo de fórmulas en importación y exportación, de 1,500 a 150,000 fórmulas):
+Latencia P95 de extremo a extremo y pico de memoria residente (RSS) por tamaño de instancia, incluido el recálculo de entre 1500 y 150 000 fórmulas tanto al importar como al exportar:
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
@@ -119,7 +119,7 @@ Latencia P95 de extremo a extremo y RSS pico por tamaño de instancia (incluyend
 
 ### Rendimiento concurrente (4, 8 y 16 solicitudes simultáneas, 5 rondas)
 
-La tabla compara la concurrencia en un único proceso (con el pool libuv predeterminado de Node.js `UV_THREADPOOL_SIZE=4` y `UV_THREADPOOL_SIZE=8`) frente a un pool de workers en procesos hijo residentes (una tarea por worker), tanto con `importBuffer`/`exportToBuffer` (API Workbook) como con `importBufferToSnapshot`/`exportSnapshotToBuffer` (API Snapshot):
+La tabla compara un único proceso con un grupo de subprocesos de libuv de Node.js (`UV_THREADPOOL_SIZE=4` por defecto, u 8 o 16 hilos) y un grupo de procesos secundarios ya iniciados (una tarea por proceso). Se prueban tanto `importBuffer` y `exportToBuffer` (API de libros) como `importBufferToSnapshot` y `exportSnapshotToBuffer` (API de instantáneas):
 
 #### 16 vCPU / 32 GiB (`ecs.c9i.4xlarge`)
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-Dentro de `workerScript`, invoca `importFile` y `exportToFile` de `@univerjs-pro/exchange-node`, informa `{ ok: true }` mediante `process.send` y finaliza con `process.exit(0)` en workers de un solo uso.
+En `workerScript`, usa `importFile` y `exportToFile` de `@univerjs-pro/exchange-node`. Notifica el éxito con `process.send({ ok: true })`. Si el proceso solo ejecuta una tarea, espera a que se ejecute la función de retorno del envío antes de salir para que el proceso principal reciba el resultado.
 
 En producción:
 

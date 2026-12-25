@@ -1,7 +1,7 @@
 ---
 icon: Clock
 title: 版本历史
-description: 了解版本历史的派生索引架构、归组机制与 Middleware 边界，完成前后端对接。
+description: 配置版本索引与权限，了解编辑记录如何归组，以及如何查询和恢复历史版本。
 ---
 
 History 模块为已接入[核心协同](/server/collaboration/quick-start)的文档提供版本历史：记录文档的编辑历史，支持查看版本时间线、按作者筛选、预览版本变更，并将文档恢复到任意历史版本。
@@ -142,18 +142,23 @@ historyService.use("getHistoryChangesets", requireHistoryRead);
 import { RevisionRestoreReloadError } from "@univerjs-pro/collaboration";
 import "@univerjs-pro/edit-history/facade";
 
-const page = await univerAPI.getUnitHistory(unitId);
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+// 未筛选的列表按时间倒序排列。跳过当前版本，查找上一个版本。
+let page = await univerAPI.getUnitHistory(unitId);
+const versions = [...page.versions];
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+  versions.push(...page.versions);
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // 恢复已在服务端提交至 error.committedRevision；继续前请重新加载该 Unit
-    console.warn("Reload required after restoring to revision:", error.committedRevision);
-  } else {
+const targetEntry = versions[1];
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // 服务端已提交恢复操作，继续编辑前请重新加载该文档。
+      console.warn("Reload required at revision:", error.committedRevision);
+    }
     throw error;
   }
 }

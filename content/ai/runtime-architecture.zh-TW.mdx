@@ -1,7 +1,7 @@
 ---
 icon: Workflow
 title: Runtime 重用與 Daemon
-description: 從單一 CLI 命令的 Runtime 生命週期開始，瞭解 daemon 如何管理 Worker Runtime pool 並跨呼叫重用已載入的 Unit。
+description: 了解常駐程式如何管理 Worker 行程集區，讓多次 CLI 呼叫重複使用已載入的文件。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
@@ -48,7 +48,10 @@ try {
     if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
     commit = await runtime.commit();
   }
-  return { execution, commit };
+  if (commit.status !== "confirmed" && commit.status !== "nothing-to-commit") {
+    throw new Error(`Commit not confirmed: ${commit.status}`);
+  }
+  console.log(execution.value, commit.status);
 } finally {
   await runtime.close();
 }
@@ -58,15 +61,15 @@ try {
 
 一次 `load()` 呼叫不只是讀取檔案，它按順序執行以下步驟：
 
-1. 開啟應用提供的 collaboration backend。
-2. 建立一個 headless Univer，並安裝協同相關能力。
-3. 載入 UnitData 或 Snapshot 檢查點；
-4. replay checkpoint 中攜帶的 changeset。
-5. 拉取並 replay checkpoint 與遠端最新 revision 之間的缺口。
+1. 連線至應用程式提供的協同後端。
+2. 建立無介面的 Univer 執行個體，註冊協同外掛。
+3. 從檢查點載入 UnitData 或 Snapshot。
+4. 重播檢查點中的變更集。
+5. 取得並重播從檢查點到遠端最新修訂版本之間的變更集。
 6. 等待已安裝的公式模組完成計算並應用最新結果。
 7. 返回一個可以執行 `execute()`、`pull()`、`commit()` 的 Runtime。
 
-一次完整的一次性呼叫如下：
+下圖顯示單次指令的執行流程。
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  actor User as 使用者\n  participant CLI as CLI 程序\n  participant RT as Collaboration Runtime\n  participant U as headless Univer\n  participant B as Backend\n\n  User->>CLI: 執行命令\n  CLI->>CLI: 啟動 Node.js、載入模組、解析引數\n  CLI->>RT: factory.load(unitId, unitType)\n  RT->>B: 開啟並讀取檢查點／變更集\n  RT->>U: 建立 Univer、安裝外掛、載入並重播 Unit\n  RT->>U: 等待公式就緒\n  RT-->>CLI: Runtime 就緒\n  CLI->>RT: pull()\n  CLI->>RT: execute()\n  opt 寫入操作\n    CLI->>RT: commit()\n    RT->>B: 提交變更集\n  end\n  CLI->>RT: close()\n  RT->>B: 關閉後端 handle\n  RT->>U: 釋放 Univer\n  CLI-->>User: 輸出結果並結束"} />
 
@@ -103,7 +106,8 @@ const lease = await pool.acquire({
 });
 
 try {
-  await lease.pull();
+  const pulled = await lease.pull();
+  if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
   const result = await lease.execute({ mode: "read", code });
   console.log(result.value);
 } catch (error) {
@@ -121,7 +125,7 @@ try {
 - 同一個 key 在任意時刻只由一個 lease 持有。並行請求按 FIFO 排隊，因此兩個呼叫不會同時修改同一份 live state；
 - `release()` 把可信的 Runtime 放回 idle cache，該 key 的下一次請求可以複用；
 - `invalidate()` 表示狀態不再可信，Worker 及其 Runtime 會被銷燬，下一次請求重新執行冷載入；
-- idle Runtime 可以按 TTL 和 LRU 回收。timeout、Worker crash 和協議錯誤同樣會使當前例項失效。
+- 閒置的 Runtime 可依 TTL 與 LRU 原則回收。請求逾時、Worker 當機或通訊協定錯誤也會使目前的實例失效。
 
 如果 pool 本身位於生命週期很短的 CLI 程序中，複用仍然無法跨越命令邊界：
 
@@ -244,7 +248,7 @@ const result = await client.request("unit.execute", {
 
 對於低頻命令，如果單次延遲可以接受，直接使用 `@univer-cli/univer-collaboration-runtime` 是最簡單的選擇。只有當實測表明重複載入是主要成本，且應用能夠接受常駐程序及其記憶體佔用時，才應將 daemon 與 `@univer-cli/univer-collaboration-runtime-pool` 組合使用。
 
-完整的 package 清單見 [Package 概覽](/ai/packages)。
+各套件的用途請見[套件目錄](/ai/packages)。
 
 [^document-unit]: Unit 指一個文件實例，例如一個活頁簿或一篇文件。工作表是活頁簿的一部分，不是獨立的 Unit。
 

@@ -20,7 +20,7 @@ title: Angular に統合する
    @import '@univerjs/preset-sheets-core/lib/index.css';
    ```
 
-2. **`tsconfig.json` で `skipLibCheck` を有効にする**: Univer の `.d.ts` 型定義は `react` の型を参照しますが、Angular プロジェクトには通常 `@types/react` が含まれません。`skipLibCheck` が `false`（または未指定の既定値 `false`）になっていると、`ng serve` や `ng build` が `node_modules/@univerjs/*` 内を型検査してビルドエラーになります。`skipLibCheck` が `true` に設定されていることを確認してください。
+2. **React の型定義を確認する**：Univer の型宣言には React の型を参照するものがあります。型が見つからない場合は、プロジェクトの React に対応するバージョンの `@types/react` をインストールしてください。すべての型宣言ファイルのチェックを省略する場合は、次のように `tsconfig.json` で `skipLibCheck` を有効にします。
 
    ```json title="tsconfig.json"
    {
@@ -47,7 +47,8 @@ title: Angular に統合する
 
 ```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import { Component, ViewChild } from '@angular/core'
+import { isPlatformBrowser } from '@angular/common'
+import { Component, inject, NgZone, PLATFORM_ID, ViewChild } from '@angular/core'
 import type { Univer } from '@univerjs/presets'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import UniverPresetSheetsCoreJaJP from '@univerjs/preset-sheets-core/locales/ja-JP'
@@ -60,9 +61,16 @@ import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets'
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
   @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
+  private readonly platformId = inject(PLATFORM_ID)
+  private readonly ngZone = inject(NgZone)
   private univer?: Univer
 
   ngAfterViewInit() {
+    if (!isPlatformBrowser(this.platformId)) return
+    this.ngZone.runOutsideAngular(() => this.initializeUniver())
+  }
+
+  private initializeUniver() {
     const container = this.containerRef.nativeElement
 
     const { univer, univerAPI } = createUniver({
@@ -93,39 +101,13 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
 
 ## 本番環境での考慮事項
 
-### `NgZone` 外での実行によるパフォーマンス最適化
+### Angular の変更検知を抑える
 
-Zone.js ベースの Angular アプリでは、Canvas 描画に伴う高頻度の `requestAnimationFrame` やポインターイベントが不要な変更検知を引き起こすことがあります。初期化処理を `NgZone.runOutsideAngular` で囲むとオーバーヘッドを回避できます（Zoneless 構成では不要です）。
+この例では、描画やポインター操作のたびに Angular の変更検知が走らないよう、`NgZone.runOutsideAngular()` 内で Univer を初期化します。Zone.js を使わない場合は、`this.initializeUniver()` を直接呼び出せます。
 
-```typescript
-import { Component, ElementRef, inject, NgZone, ViewChild } from '@angular/core'
+### サーバーサイドレンダリング
 
-// Inside UniverComponent:
-private readonly ngZone = inject(NgZone)
-
-ngAfterViewInit() {
-  this.ngZone.runOutsideAngular(() => {
-    // Initialize Univer here...
-  })
-}
-```
-
-### サーバーサイドレンダリング（`@angular/ssr`）
-
-`@angular/ssr` やプリレンダリングを有効にしている場合、サーバー環境には `window` や Canvas が存在しません。`isPlatformBrowser` で実行環境を判定し、ブラウザーでのみ初期化してください。
-
-```typescript
-import { isPlatformBrowser } from '@angular/common'
-import { inject, PLATFORM_ID } from '@angular/core'
-
-// Inside UniverComponent:
-private readonly platformId = inject(PLATFORM_ID)
-
-ngAfterViewInit() {
-  if (!isPlatformBrowser(this.platformId)) return
-  // Initialize Univer here...
-}
-```
+`@angular/ssr` やプリレンダリングを使う場合、`ngAfterViewInit` で `isPlatformBrowser()` を確認することで、サーバー上での DOM や Canvas へのアクセスを防ぎます。
 
 ### ピア依存関係の確認
 

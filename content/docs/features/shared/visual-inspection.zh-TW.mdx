@@ -1,6 +1,6 @@
 ---
 title: "截圖與視覺檢查"
-description: "結合資料回讀、真實渲染截圖與簡報版面檢查。"
+description: 核對文件資料、檢視擷取的畫面，並檢查簡報和畫板的版面配置。
 icon: ScanEye
 ---
 
@@ -36,11 +36,11 @@ icon: ScanEye
 | --- | --- |
 | Sheet | 選擇工作表和 A1 區域，輸出該區域的 PNG。重要的結果需要顯式選入範圍。 |
 | Doc | 選擇頁面或逐頁遍歷，每頁輸出一張 PNG。 |
-| Slide | 使用從 1 開始計數的頁碼或 page ID 選頁，可以另外生成 contact sheet 總覽。 |
-| Relational Table | 擷取開啟時的活動表格/檢視工作台，畫面來自瀏覽器 DOM + Canvas。 |
-| Canvases | 使用整頁內容邊界，或使用 region / elementIds 選擇器，兩者互斥；padding 與版面配置證據均為可選項。 |
+| Slide | 依從 1 開始的頁碼或頁面 ID 選取投影片，也可以將多頁縮圖合成一張預覽圖。 |
+| Relational Table | 擷取開啟時顯示的資料表或檢視，畫面包含瀏覽器的 DOM 與 Canvas 內容。 |
+| Canvases | 預設擷取整頁內容。若要縮小範圍，可指定 `region` 或 `elementIds`，兩者無法同時使用。可視需要設定內距或附上版面分析結果。 |
 
-`unit-screenshot` 返回圖片 bytes、尺寸、頁面或區域的標識以及建議的檔名，檔案由應用儲存。Scale 的取值範圍是 0.1–4。`maxPages` 和單圖的 `maxPixels` 可以配置。scale 翻倍會使畫素數大約變為四倍，因此內容較大時應分割槽域檢查。PDF 不在這套截圖入口的範圍內，該入口只覆蓋上述五個產品。
+`unit-screenshot` 會傳回圖片的位元組資料、尺寸、頁面或區域識別碼及建議檔名，由應用程式儲存圖片。縮放比例 `scale` 的範圍為 0.1–4。可用 `maxPages` 限制頁數，用 `maxPixels` 限制每張圖片的像素數。縮放比例加倍時，像素數約為原來的四倍，建議分區檢查大型畫面。此介面僅支援上表中的五種產品，不支援 PDF。
 
 ## 截圖與版面檢查共用內容狀態 [#example]
 
@@ -65,21 +65,21 @@ const capture = await screenshot.capture({
 const report = await lint.lint({ ...source, pages: [1] })
 ```
 
-## Slide：以字形墨跡定位問題 [#slide-lint]
+## 投影片：依文字實際繪製的範圍找出版面問題 [#slide-lint]
 
-Layout Lint 使用瀏覽器提供的版面配置事實。模型中元素的 `declared` 是宣告框，文字的 `ink` 是字形實際落墨的範圍，會結合排版、對齊與旋轉對映到頁面座標。文字框本身沒有越出頁面，並不能說明其中的字形也未越出。
+版面檢查採用瀏覽器量測的尺寸。元素的 `declared` 表示模型中定義的邊界，文字的 `ink` 則是經過排版、對齊與旋轉後，字形在頁面上實際占用的範圍。即使文字方塊位於頁面內，文字仍可能超出頁面。
 
 | 目前規則 | 檢查依據 |
 | --- | --- |
-| `text-off-page` | 文字實際 ink 超出頁面邊界。 |
-| `text-escapes-container` | 文字明顯溢位匹配到的較小的不透明容器。 |
-| `text-overlaps-text` | 兩段實際文字 ink 出現明顯重疊。 |
+| `text-off-page` | 文字實際繪製的範圍超出頁面邊界。 |
+| `text-escapes-container` | 文字明顯超出所在的較小不透明容器。 |
+| `text-overlaps-text` | 兩段文字實際繪製的區域明顯重疊。 |
 
-報告包含 `coverage.pages` 和 `coverage.rules`，說明本次檢查覆蓋了哪些頁面、執行了哪些規則。每條 finding 帶有 `pageId`、元素 `id`、`text.ink`，以及相應的 `overflow`、`container` 或 `other` 證據。`fingerprint` 保持穩定，便於對比多輪修復的結果。目前所有 finding 均為 warning，需要結合截圖一併檢視；列表為空僅說明所選範圍沒有觸發這幾條規則。
+報告中的 `coverage.pages` 與 `coverage.rules` 分別列出已檢查的頁面及已執行的規則。每筆診斷結果都包含 `pageId`、元素 `id`、`text.ink` 及對應的 `overflow`、`container` 或 `other` 資料。可透過 `fingerprint` 追蹤同一問題在多次修正後的變化。目前這些規則只會發出警告，請對照擷取的畫面判斷。結果為空僅表示選取範圍內未觸發這些規則。
 
-## Canvases：驗證實際連線路徑 [#board-analysis]
+## 畫板：核對渲染後的連接線路徑 [#board-analysis]
 
-Canvases 的截圖還會額外返回 `layoutAnalysis`，其中包含瀏覽器解析得到的 routes、issues 與 summary。這與只支援 Slide 的 `unit-layout-lint` 是兩個不同的入口。模型中的自動連線路徑可能尚未解析，如需檢視最終走向，應使用 `source: 'rendered'` 的結果。
+擷取畫板時可一併取得 `layoutAnalysis`，其中包含連接線路徑、問題清單與摘要。自動配置的連接線可能在渲染時才確定最終路徑，請查看 `source: 'rendered'` 的結果。也可以使用 `@univer-cli/unit-layout-lint` 單獨檢查簡報與畫板的版面配置。畫板支援 `model`、`rendered` 和 `both` 三種模式，預設為 `both`。
 
 診斷可以指出穿過元素的連線、交叉位置、箭頭碰撞與標籤衝突，並給出對應的 `connectorIds`、`elementIds` 和 `focusBounds`。修正涉及的物件後，先擷取一塊區域或一組元素進行檢查，再回到整張畫布確認。這樣就能把一處視覺問題對應到一次具體的 Facade 修改。
 

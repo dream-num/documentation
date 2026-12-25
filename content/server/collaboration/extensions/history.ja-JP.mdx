@@ -1,7 +1,7 @@
 ---
 icon: Clock
 title: バージョン履歴
-description: バージョン履歴の派生インデックス構成、グルーピング仕様、Middleware 境界を理解し、サーバーとブラウザーを統合します。
+description: バージョン履歴のインデックスと権限を設定し、編集内容をまとめる仕組みや過去のバージョンを検索、復元する方法を確認します。
 ---
 
 [共同編集コア](/server/collaboration/quick-start)に History モジュールを追加すると、確定した編集内容がバージョン履歴に記録されます。タイムラインで履歴をたどり、編集者で絞り込んだり、各バージョンの変更内容をプレビューしたりできます。任意の過去のバージョンにドキュメントを復元することもできます。
@@ -142,18 +142,23 @@ historyService.use("getHistoryChangesets", requireHistoryRead);
 import { RevisionRestoreReloadError } from "@univerjs-pro/collaboration";
 import "@univerjs-pro/edit-history/facade";
 
-const page = await univerAPI.getUnitHistory(unitId);
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+// 絞り込み前の先頭は現在のバージョンです。直前のバージョンがあれば読み込みます。
+let page = await univerAPI.getUnitHistory(unitId);
+const versions = [...page.versions];
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+  versions.push(...page.versions);
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // 復元はサーバー側の error.committedRevision でコミット済みのため、続行前にユニットを再読み込み
-    console.warn("Reload required after restoring to revision:", error.committedRevision);
-  } else {
+const targetEntry = versions[1];
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // サーバーで復元が完了したので、続行する前に Unit を再読み込みします。
+      console.warn("Reload required at revision:", error.committedRevision);
+    }
     throw error;
   }
 }

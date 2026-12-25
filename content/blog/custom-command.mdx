@@ -162,79 +162,35 @@ Use these hooks to customize pasting.
 
 Univer Sheets stores number formats separately from cell data. When copying and pasting within Univer, save the formats during the copy and reapply them during the paste. This requires only two hooks, `onBeforeCopy` and `onPasteCells`. In `onPasteCells`, check whether the user copied or cut the cells.
 
-```tsx
-import type { IRange } from '@univerjs/core'
-import { Disposable, Inject, Injector } from '@univerjs/core'
-import {
-  factoryRemoveNumfmtUndoMutation,
-  factorySetNumfmtUndoMutation,
-  IRemoveNumfmtMutationParams,
-  ISetNumfmtMutationParams,
-  RemoveNumfmtMutation,
-  SetNumfmtMutation,
-} from '@univerjs/sheets'
+In this example the host provides the format cache and mutation builders. The second argument to `onPasteCells` is the destination. The fourth is the payload. If the clipboard has no internal source, skip the cached formats.
+
+```typescript
+import type { ISheetClipboardHook, ISheetDiscreteRangeLocation } from '@univerjs/sheets-ui'
 import { COPY_TYPE, ISheetClipboardService } from '@univerjs/sheets-ui'
 
-export class NumfmtCopyPasteController extends Disposable {
-  constructor(
-    @Inject(Injector) private _injector: Injector,
-    @Inject(ISheetClipboardService) private _sheetClipboardService: ISheetClipboardService,
-  ) {
-    super()
-    this._initClipboardHook()
-  }
+type IFormatMutations = ReturnType<NonNullable<ISheetClipboardHook['onPasteCells']>>
 
-  // register hook
-  private _initClipboardHook() {
-    this.disposeWithMe(
-      this._sheetClipboardService.addClipboardHook({
-        id: 'numfmt',
-        onBeforeCopy: (unitId, subUnitId, range) => this._collectNumfmt(unitId, subUnitId, range),
-        onPasteCells: (pastedRange, _m, _p, _copyInfo) =>
-          this._generateNumfmtMutations(pastedRange, { ..._copyInfo, pasteType: _p }),
-      }),
-    )
-  }
-
-  // collect number format info
-  private _collectNumfmt(unitId: string, subUnitId: string, range: IRange) {
-    // save number format info to private variable
-  }
-
-  // generate number format mutations
-  private _generateNumfmtMutations(
-    pastedRange: IRange,
-    copyInfo: {
-      copyType: COPY_TYPE
-      copyRange?: IRange
-      pasteType: string
+function registerFormatHook(
+  clipboard: ISheetClipboardService,
+  cacheFormats: NonNullable<ISheetClipboardHook['onBeforeCopy']>,
+  buildMutations: (
+    source: ISheetDiscreteRangeLocation,
+    target: ISheetDiscreteRangeLocation,
+    isCut: boolean,
+  ) => IFormatMutations,
+) {
+  return clipboard.addClipboardHook({
+    id: 'custom-number-formats',
+    onBeforeCopy: cacheFormats,
+    onPasteCells: (source, target, _data, payload) => {
+      if (!source) return { undos: [], redos: [] }
+      return buildMutations(source, target, payload.copyType === COPY_TYPE.CUT)
     },
-  ) {
-    if (copyInfo.copyType === COPY_TYPE.CUT) {
-      // remove number format info
-    }
-    if (copyInfo.pasteType === PASTE_TYPE.COPY) {
-      // add number format info
-
-      // const setRedos: ISetNumfmtMutationParams;
-      // const removeRedos: IRemoveNumfmtMutationParams;
-
-      return {
-        redos: [
-          { id: RemoveNumfmtMutation.id, params: removeRedos },
-          { id: SetNumfmtMutation.id, params: setRedos },
-        ],
-        undos: [
-          ...factorySetNumfmtUndoMutation(this._injector, setRedos),
-          ...factoryRemoveNumfmtUndoMutation(this._injector, removeRedos),
-        ],
-      }
-    }
-  }
+  })
 }
 ```
 
-Here is the detailed definition of the `ISheetClipboardHook` interface:
+Selected members of `ISheetClipboardHook` are shown below.
 
 ```typescript
 /**
@@ -271,7 +227,7 @@ export interface ISheetClipboardHook {
    * @param subUnitId
    * @param range
    */
-  onBeforeCopy?: (unitId: string, subUnitId: string, range: IRange) => void
+  onBeforeCopy?: (unitId: string, subUnitId: string, range: IRange, copyType: COPY_TYPE, discreteRange?: IDiscreteRange) => void
 
   /**
    * Properties that would be appended to the td element.
@@ -326,7 +282,7 @@ export interface ISheetClipboardHook {
    * @param pasteTo
    * @returns if it block copying it should return false
    */
-  onBeforePaste?: (pasteTo: ISheetDiscreteRangeLocation) => boolean
+  onBeforePaste?: (pasteTo: ISheetDiscreteRangeLocation, payload?: ICopyPastePayload) => boolean
 
   /**
    * Handles pasting cells, it needs to return Undo Mutations & Redo Mutations that handle the cell contents
@@ -351,15 +307,9 @@ export interface ISheetClipboardHook {
    * Handle the pasted row properties, it needs to return the Undo Mutations & Redo Mutations that handle the row properties
    *
    * @param pasteTo
-   * @param rowProperties
-   * @param payload
    * @returns undo and redo mutations
    */
-  onPasteRows?: (
-    pasteTo: ISheetDiscreteRangeLocation,
-    rowProperties: IClipboardPropertyItem[],
-    payload: ICopyPastePayload,
-  ) => {
+  onPasteRows?: (pasteTo: ISheetDiscreteRangeLocation) => {
     undos: IMutationInfo[]
     redos: IMutationInfo[]
   }
@@ -425,9 +375,9 @@ Like copy and paste, autofill uses hooks. Implement `ISheetAutoFillHook` to chan
 #### Create and Add a Hook
 
 ```tsx
-import type { ISheetAutoFillHook } from '@univerjs/sheets-ui'
+import type { ISheetAutoFillHook } from '@univerjs/sheets'
 import { Disposable } from '@univerjs/core'
-import { IAutoFillService } from '@univerjs/sheets-ui'
+import { AUTO_FILL_HOOK_TYPE, IAutoFillService } from '@univerjs/sheets'
 
 export class YourController extends Disposable {
   constructor(@IAutoFillService private readonly _autoFillService: IAutoFillService) {
@@ -436,9 +386,9 @@ export class YourController extends Disposable {
     const yourHook: ISheetAutoFillHook = {
       id: 'your-hook-id',
       priority: 1,
-      type: AutoFillHookType.Append, // This hook will be executed after the default one
+      type: AUTO_FILL_HOOK_TYPE.APPEND, // This hook will be executed after the default one
       onBeforeFillData: (location, direction) => {
-        // In this method, you can cache the date in source range in case of refilling
+        // In this method, you can cache the data in the source range in case of refilling
         console.log(`AutoFill will apply from Range-${location.source} to Range-${location.target}`)
       },
       onFillData: (location, direction, applyType) => {
@@ -465,13 +415,13 @@ export class YourController extends Disposable {
 
 The **default** autofill hook handles series and styles. Univer updates the selection separately.
 
-Only one hook of type `AutoFillHookType.Default` runs, and it runs first. To replace the built-in hook, register your own with a priority greater than 0.
+If an enabled `AUTO_FILL_HOOK_TYPE.ONLY` hook exists, Univer runs only the highest-priority one. Otherwise, it runs the highest-priority `AUTO_FILL_HOOK_TYPE.DEFAULT` hook first. Set your priority above the built-in default of 0 to replace it.
 
-```tsx
+```typescript
 const yourHook: ISheetAutoFillHook = {
   id: 'your-hook-id',
   priority: 1,
-  type: AutoFillHookType.Default,
+  type: AUTO_FILL_HOOK_TYPE.DEFAULT,
   onBeforeFillData: (location, direction) => {
     console.log(`AutoFill will apply from Range-${location.source} to Range-${location.target}`)
   },
@@ -489,14 +439,13 @@ const yourHook: ISheetAutoFillHook = {
 
 #### Add mutations to autofill [#add-mutations-to-the-drop-down-filling]
 
-To run extra mutations after the default hook, register a hook of type `AutoFillHookType.Append`. For example, you can fill custom values along with the selected cells. Use the disable method to turn off the hook.
+Register an `AUTO_FILL_HOOK_TYPE.APPEND` hook to apply additional mutations after the default hook. For example, fill custom data alongside the cell values. To skip a particular fill, return `true` from the optional `disable` callback.
 
-```tsx
+```typescript
 const yourHook: ISheetAutoFillHook = {
   id: 'your-hook-id',
   priority: 0,
-  type: AutoFillHookType.Append,
-  disable: (location, direction, applyType) => true,
+  type: AUTO_FILL_HOOK_TYPE.APPEND,
   onBeforeFillData: (location, direction) => {
     console.log(`AutoFill will apply from Range-${location.source} to Range-${location.target}`)
   },

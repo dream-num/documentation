@@ -154,18 +154,23 @@ Importez `@univerjs-pro/edit-history/facade` pour lister les pages d'historique 
 import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
 import '@univerjs-pro/edit-history/facade'
 
-const page = await univerAPI.getUnitHistory(unitId)
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+// La première entrée de la liste non filtrée est la version actuelle. Recherchez la version précédente.
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // Recharger l'Unit pour synchroniser avec error.committedRevision avant de continuer
-    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
-  } else {
+const targetEntry = versions[1]
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // Le serveur a enregistré la restauration. Rechargez le document avant de continuer.
+      console.warn('Reload required at revision:', error.committedRevision)
+    }
     throw error
   }
 }

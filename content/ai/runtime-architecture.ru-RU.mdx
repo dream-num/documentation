@@ -1,7 +1,7 @@
 ---
 icon: Workflow
 title: Повторное использование Runtime с помощью фонового процесса
-description: Как устроен жизненный цикл команды CLI и как фоновый процесс управляет пулом воркеров, чтобы повторно использовать загруженные документы.
+description: Как фоновый процесс управляет пулом рабочих процессов и позволяет повторно использовать загруженные документы при следующих вызовах CLI.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
@@ -48,7 +48,10 @@ try {
     if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
     commit = await runtime.commit();
   }
-  return { execution, commit };
+  if (commit.status !== "confirmed" && commit.status !== "nothing-to-commit") {
+    throw new Error(`Commit not confirmed: ${commit.status}`);
+  }
+  console.log(execution.value, commit.status);
 } finally {
   await runtime.close();
 }
@@ -103,7 +106,8 @@ const lease = await pool.acquire({
 });
 
 try {
-  await lease.pull();
+  const pulled = await lease.pull();
+  if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
   const result = await lease.execute({ mode: "read", code });
   console.log(result.value);
 } catch (error) {

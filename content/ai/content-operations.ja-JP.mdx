@@ -1,7 +1,7 @@
 ---
 icon: FilePenLine
 title: 文書の読み込みとコンテンツ操作
-description: Collaboration Runtime、Inspection、API Reference、Content Execution を組み合わせ、AI エージェントが文書を操作するための最小構成を作ります。
+description: 文書の読み込み、内容の確認、Facade API の検索、編集、結果の検証をエージェントが実行できる CLI を作成します。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.md
 ---
 
@@ -121,6 +121,8 @@ const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
 | Sheet | ブック概要 | シート識別情報、使用範囲、Table・Rule・Drawing の要約 |
 | Doc | ドキュメント概要 | モード、段落索引、テキストプレビュー、機能数 |
 | Slide | プレゼンテーション概要 | スライド索引、テキストプレビュー、要素数、サイズ、Layout 数 |
+| Base | テーブル一覧 | 表示順に並べたテーブル、フィールド、レコード数、ビュー。レコードの値は含みません。 |
+| Board | 要素の概要と詳細 | 要素の種類と数、背景、テーマ。`board-element` では ID を指定して要素を取得できます。 |
 
 Collaboration Runtime は、Inspection が要求する読み取り専用の実行インターフェースを実装しています。
 
@@ -154,7 +156,13 @@ program.addCommand(
   createContentInspectionCommand({
     async acquireRuntime({ unitId }) {
       const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
-      await runtime.pull();
+      try {
+        const pulled = await runtime.pull();
+        if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
 
       const lease: ContentInspectionLease = {
         unitId,
@@ -244,7 +252,8 @@ const executeCommand = new Command("execute")
 
     const runtime = await factory.load(unit, UniverInstanceType.UNIVER_SHEET);
     try {
-      await runtime.pull();
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
       const executionProgram = prepareContentExecutionProgram({
         unitId: unit,
         unitType: "sheet",
@@ -259,11 +268,12 @@ const executeCommand = new Command("execute")
 
       let committed = await runtime.commit();
       if (committed.status === "pull-required") {
-        await runtime.pull();
+        const repulled = await runtime.pull();
+        if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
         committed = await runtime.commit();
       }
-      if (committed.status !== "confirmed") {
-        throw new Error(`Commit failed: ${committed.status}`);
+      if (committed.status !== "confirmed" && committed.status !== "nothing-to-commit") {
+        throw new Error(`Commit not confirmed: ${committed.status}`);
       }
 
       process.stdout.write(
@@ -286,7 +296,7 @@ const executeCommand = new Command("execute")
 program.addCommand(executeCommand);
 ```
 
-このコマンドは既定で書き込みモードになります。読み取りモードでは Facade コードの戻り値だけを出力し、ミューテーションの生成や `commit()` の呼び出しは行いません。書き込みモードでは、エージェントが送信結果を正確に把握できるよう、コミットの確認後にのみミューテーション数、リビジョン、戻り値を出力します。引数とコマンドのライフサイクルは Commander が管理します。Runtime の取得、コミットの再試行、エラー表示、認可ポリシーはアプリケーション側で実装します。この例は Sheet 専用です。Doc、Slide、Base、Board にも対応するには、CLI の Unit の種類と `UniverInstanceType` の対応を明示してください。
+既定のモードは `write` です。`read` ではコミットせずに結果を出力します。`write` では、`confirmed` はサーバーが変更を受け付けたことを、`nothing-to-commit` は未送信の変更がなかったことを表します。それ以外のステータスには個別の処理が必要です。
 
 #### Inspection で取得できない情報だけを読み取りモードで取得する
 

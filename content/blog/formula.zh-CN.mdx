@@ -29,13 +29,9 @@ date: 2025-06-26
 
 ## Model
 
-主要管理公式字符串，通过引用化存储来优化内存占用。
+[公式数据模型](https://github.com/dream-num/univer/blob/dev/packages/engine-formula/src/models/formula-data.model.ts) 通过引用共享公式字符串，减少内存占用。它还负责管理数组公式及其所在的单元格区域。
 
-![formulaModelRef](./formula/formula-model-ref.png "多个单元格可以引用同一份公式字符串。")
-
-此外还对数组公式、数组公式范围的数据进行管理。
-
-代码见 [formula-data.model.ts](https://github.com/dream-num/univer/blob/dev/packages/engine-formula/src/models/formula-data.model.ts)。
+![共享公式引用](./formula/formula-model-ref.png "多个单元格可以引用同一份公式字符串。")
 
 ## Engine
 
@@ -105,26 +101,27 @@ Parser 的职责主要是对 Lexer 生成的 `LexerNode` 树进行以下转换�
 
 #### BaseValueObject
 
-BaseValueObject 是公式引擎计算非常重要的操作类型，它有下列继承类型：
+公式引擎用 `BaseValueObject` 的子类表示不同类型的值。
 
 #### NullValueObject
 
-代表空值，再与其他类型值进行计算时会被当做 false 或 0，如果无法计算会直接返回 `ErrorValueObject`
+`NullValueObject` 表示空值。根据运算类型，空值可以转换为 `false`、`0` 或空字符串。
 
 #### ErrorValueObject
 
 代表错误，类似 Excel 的 #VALUE!、#NAME!、#REF! 等，函数内可以直接返回 `ErrorValueObject` 代表公式计算错误。
 
-#### PrimitiveValueObject
+#### 基本值类型 [#primitivevalueobject]
 
-由可分为三种基础值类型，`NumberValueObject` `StingValueObject` 和 `BooleanValueObject`，分别实现了自己的数值计算方法，使用了 [decimal.js](https://github.com/MikeMcl/decimal.js) 处理底层计算的精度问题。
+`NumberValueObject`、`StringValueObject` 和 `BooleanValueObject` 分别表示数字、字符串和布尔值。运算结果的类型取决于具体操作。
 
 ```typescript
-new NumberValueObject(100).plus(new NumberValueObject(100)) // return NumberValueObject
+import { NumberValueObject, StringValueObject } from '@univerjs/engine-formula'
 
-new StringValueObject(100).concatenateFront(new NumberValueObject(100)) // return StringValueObject
-
-new NumberValueObject(100).isEqual(new NumberValueObject(100)) // return BooleanValueObject
+const n = NumberValueObject.create(100)
+n.plus(n).getValue() // 200
+StringValueObject.create('a').concatenateFront(n).getValue() // '100a'
+n.isEqual(n).getValue() // true
 ```
 
 #### LambdaValueObject
@@ -133,34 +130,22 @@ new NumberValueObject(100).isEqual(new NumberValueObject(100)) // return Boolean
 
 #### ArrayValueObject
 
-是实现矩阵计算的核心，可以与任何 `PrimitiveValueObject` 或 其他 `ArrayValueObject` 进行计算，计算演示如下图：
+`ArrayValueObject` 用于矩阵运算，可以和标量或另一个数组进行计算。
 
 ![数组与标量、数组与数组的运算示例](./formula/array-object-calculate.png "ArrayValueObject 既可以与单个值运算，也可以与另一个数组运算。")
 
 其自身也支持如：sum、average、min、max、std、var、power 等计算，并且针对 vlookup、xlookup、match 等函数实现了如 Numpy 的 [slice](https://www.w3schools.com/python/numpy/numpy_array_slicing.asp) 和 [filter](https://www.w3schools.com/python/numpy/numpy_array_filter.asp) 能力：
 
+以下示例演示精确查找。用第一列与查找值逐行比较，筛选出第二列中对应的值，再取首个匹配结果。
+
 ```typescript
-export class Vlookup extends BaseFunction {
-  override calculate(
-    lookupValue: BaseValueObject,
-    tableArray: BaseValueObject,
-    colIndexNum: BaseValueObject,
-    rangeLookup?: BaseValueObject,
-  ) {
-    const colIndexNumValue = this.getIndexNumValue(colIndexNum)
+import { ArrayValueObject, NumberValueObject } from '@univerjs/engine-formula'
 
-    // 对 tableArray 进行切片操作，获取第一列的矩阵
-    const searchArray = (tableArray as ArrayValueObject).slice(0, [0, 1])
-
-    // 对 tableArray 进行切片操作，获取 colIndexNumValue 指定列的矩阵
-    const resultArray = (tableArray as ArrayValueObject).slice(0, [colIndexNumValue - 1, colIndexNumValue])
-
-    // searchArray.isEqual(value) ，得到一个 true or false 的矩阵
-    // resultArray.pick，调用 array 的 pick 方法从 true or false 的矩阵中范围对应索引的结果。相当于 numpy 的 filter
-    // 最后通过 getFirstCell 返回匹配到的第一个结果值
-    return resultArray.pick(searchArray.isEqual(lookupValue) as ArrayValueObject).getFirstCell()
-  }
-}
+const table = ArrayValueObject.create('{1,2;3,4}') as ArrayValueObject
+const keys = table.slice(null, [0, 1]) as ArrayValueObject
+const values = table.slice(null, [1, 2]) as ArrayValueObject
+const matches = keys.isEqual(NumberValueObject.create(3)) as ArrayValueObject
+values.pick(matches).getFirstCell().getValue() // 4
 ```
 
 在公式数量较多的情况下，`ArrayValueObject` 实现了对列的倒排索引，以便于提升迭代性能：
@@ -223,7 +208,7 @@ Service 为计算过程提供各种各样的服务，这里介绍几个重要的
 export class Sum extends BaseFunction {
   override calculate(...variants: BaseValueObject[]) {
     // 新建一个用于累加的 0 变量
-    let accumulatorAll: BaseValueObject = new NumberValueObject(0)
+    let accumulatorAll: BaseValueObject = NumberValueObject.create(0)
 
     // Sum 函数的入参数量由用户决定，这里循环获取并计算。
     for (let i = 0; i < variants.length; i++) {

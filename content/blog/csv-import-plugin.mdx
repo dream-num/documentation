@@ -59,6 +59,7 @@ class ImportCSVButtonPlugin extends Plugin {
   static override pluginName = 'import-csv-plugin'
 
   constructor(
+    _config: unknown,
     // inject injector, required
     @Inject(Injector) override readonly _injector: Injector,
   ) {
@@ -94,7 +95,7 @@ In this example, we register the plugin in `src/index.ts`.
 
 ```typescript
 import { Univer } from '@univerjs/core'
-import ImportCSVButtonPlugin from '../plugins/ImportCSVButton'
+import ImportCSVButtonPlugin from './plugins/ImportCSVButton'
 //  ...omit other code
 
 const univer = new Univer()
@@ -122,11 +123,12 @@ First, inject `IMenuManagerService` into the plugin constructor.
 
 ```typescript
 // ...omit other code
-import { FolderSingle } from '@univerjs/icons'
+import { FolderIcon } from '@univerjs/icons'
 import { ComponentManager, IMenuManagerService, MenuItemType, RibbonStartGroup } from '@univerjs/ui'
 
 class ImportCSVButtonPlugin extends Plugin {
   constructor(
+    _config: unknown,
     // inject injector, required
     @Inject(Injector) override readonly _injector: Injector,
     // inject menu service, to add toolbar button
@@ -150,7 +152,7 @@ class ImportCSVButtonPlugin extends Plugin {
   // ...omit other code
   onStarting() {
     // register icon component
-    this.componentManager.register('FolderSingle', FolderSingle)
+    this.disposeWithMe(this.componentManager.register('ImportCsvFolderIcon', FolderIcon))
 
     const buttonId = 'import-csv-button'
 
@@ -158,7 +160,7 @@ class ImportCSVButtonPlugin extends Plugin {
       id: buttonId, // button id, also used as the click event command id
       title: 'Import CSV', // button text
       tooltip: 'Import CSV', // tooltip text
-      icon: 'FolderSingle', // button icon name
+      icon: 'ImportCsvFolderIcon', // button icon name
       type: MenuItemType.BUTTON, // button type
     })
 
@@ -219,7 +221,7 @@ class ImportCSVButtonPlugin extends Plugin {
     }
 
     // register command handler
-    this.commandService.registerCommand(command)
+    this.disposeWithMe(this.commandService.registerCommand(command))
   }
   // ...omit other code
 }
@@ -269,7 +271,7 @@ function parseCSV2UniverData(csv: string[][]): ICellData[][] {
 
 ### 4. Write the data to the worksheet [#4-set-the-data-to-the-table]
 
-Finally, use `ICommandService.executeCommand` to run `SetRangeValuesCommand` and write the CSV data to the active worksheet.
+The example uses `SetWorksheetRowCountMutation`, `SetWorksheetColumnCountMutation`, and `SetRangeValuesMutation` to resize the active worksheet and write the CSV data. It groups all three changes into one undo step.
 
 <Callout>
 Univer uses commands for most operations. This gives developers a consistent way to extend and maintain those operations.
@@ -290,7 +292,8 @@ import type {
   ISetWorksheetColumnCountMutationParams,
   ISetWorksheetRowCountMutationParams,
 } from '@univerjs/sheets'
-import { ICommandService, IUndoRedoService, IUniverInstanceService, UniverInstanceType } from '@univerjs/core'
+import type { IMutationInfo, Workbook } from '@univerjs/core'
+import { covertCellValues, ICommandService, IUndoRedoService, IUniverInstanceService, sequenceExecute, UniverInstanceType } from '@univerjs/core'
 import {
   SetRangeValuesMutation,
   SetRangeValuesUndoMutationFactory,
@@ -302,6 +305,8 @@ import {
 
 // ...omit other code
 const command: ICommand = {
+  id: buttonId,
+  type: CommandType.OPERATION,
   handler: (accessor: IAccessor) => {
     // ...omit other code
 
@@ -314,8 +319,9 @@ const command: ICommand = {
 
     // get current sheet
     const worksheet = univerInstanceService
-      .getCurrentUnitOfType<Workbook>(UniverInstanceType.UNIVER_SHEET)!
-      .getActiveSheet()
+      .getCurrentUnitOfType<Workbook>(UniverInstanceType.UNIVER_SHEET)
+      ?.getActiveSheet()
+    if (!worksheet) return false
     const unitId = worksheet.getUnitId()
     const subUnitId = worksheet.getSheetId()
 

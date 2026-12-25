@@ -154,18 +154,23 @@ if (!workbook) throw new Error('Document could not be loaded')
 import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
 import '@univerjs-pro/edit-history/facade'
 
-const page = await univerAPI.getUnitHistory(unitId)
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+// 필터링 전 목록의 첫 항목은 현재 버전입니다. 이전 버전이 있으면 불러옵니다.
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // Reload the unit to synchronize with error.committedRevision before continuing
-    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
-  } else {
+const targetEntry = versions[1]
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // 서버에서 복원이 완료되었으므로 계속하기 전에 Unit을 다시 불러옵니다.
+      console.warn('Reload required at revision:', error.committedRevision)
+    }
     throw error
   }
 }

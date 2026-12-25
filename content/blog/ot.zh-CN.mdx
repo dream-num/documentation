@@ -80,31 +80,11 @@ const insertCell = {
 
 ### 操作的顺序和版本号
 
-同样的一组操作以不同的顺序应用在同一副本上，会得到不同的结果。因此为了
+同一组操作按不同顺序应用到副本上，可能得到不同的结果。为了让所有副本最终一致，协调服务器会按顺序为接受的操作分配版本号 `revision`。例如，在版本 `10085` 上应用下一个操作后，副本的版本号变为 `10086`。
 
-> 各个副本的内容最终一致
+`baseRevision` 记录客户端发起操作时所依据的版本。假设客户端编辑的是版本 `10000`，服务器在收到该操作前已经处理了其他操作。经过转换后，这个操作可能获得版本号 `10086`。
 
-需要确定操作的顺序。
-
-<Callout title="ℹ️">
-  换句话说，大部分的操作不满足[交换律](https://en.wikipedia.org/wiki/Commutative_property)。与之相对，CRDT
-  类算法通过定义满足交换律的一些操作，来使得操作可以交换顺序，因此无需引入协同服务器。
-</Callout>
-
-我们这里引入版本号的概念：定义一个副本的版本号为 `x`，应用一个操作之后，副本的版本号为 `x+1`，此时应用的这个操作的版本号就定义为 `x+1`，用代码的来描述就是把这个操作的 `revision` 属性赋值为 `x+1`。这样，我们就可以通过版本号来定义操作的顺序了。
-
-```typescript {5}
-const insertCell = {
-  type: 'insertCell',
-  coord: { row: 1, col: 2 },
-  params: { content: 'text' },
-  revision: 10086,
-}
-```
-
-另外，如果一个操作发生时，发生操作的这个副本的版本号为 `y`，那么就说这个操作的 `baseRevision` 为 `y`。这样我们也可以用 `baseRevision` 来定义并发的操作，即两个操作拥有相同的 `baseRevision`。
-
-```typescript {6}
+```typescript {5,6}
 const insertCell = {
   type: 'insertCell',
   coord: { row: 1, col: 2 },
@@ -114,15 +94,12 @@ const insertCell = {
 }
 ```
 
-注意，一个操作的 `baseRevision` 为 `y` 并不意味着它的 `revision` 一定为 `y+1`，这一点我们下一小节就来介绍。
-
 ### 协调服务器
 
-现在的问题是，当多个副本同时发生操作时（或者说有多个相同 `baseRevision` 的操作时），我们如何给这些操作分配版本号呢？在 OT 中，**版本号不能由客户端赋予**，客户端仅能赋值操作的 `baseRevision`。这里我们引入一个协调服务器，这个服务器将会负责给每个操作分配一个版本号，即给它们的 `revision` 属性赋值，通过服务端的分配，我们能保证所有的 `revision` 是全局唯一且全局一致的。
+两个副本基于同一版本编辑时，提交的操作具有相同的 `baseRevision`。客户端标记操作所依据的版本，协调服务器为每个接受的操作分配 `revision`，确保同一文档的所有副本按相同的顺序应用操作。
 
 <Callout title="ℹ️">
-  换句话说，OT
-  中的所有副本的操作整体具有[全序关系](https://en.wikipedia.org/wiki/Total_order)，即任意两个操作都可以比较出先后顺序。与之相对，CRDT
+  换句话说，OT 中的所有副本的操作整体具有[全序关系](https://en.wikipedia.org/wiki/Total_order)，即任意两个操作都可以比较出先后顺序。与之相对，CRDT
   并不要求所有副本的操作具有全序关系，仅需要[偏序关系](https://en.wikipedia.org/wiki/Partially_ordered_set)。
 </Callout>
 
@@ -184,13 +161,12 @@ const opc = {
 ```
 
 <Callout title="ℹ️">
-  你可能想知道服务端如何给操作分配版本号，其实这里的依据是无关紧要的，只要版本号是全局唯一的就可以了，可以按照时间顺序来分配，也可以按照操作发起者的
-  ID 来分配。
+  Univer 为每个文档单独分配连续的版本号。如果某个文档最新提交的版本是 12，下一个成功提交的变更集的版本号就是 13。不同文档可以各自拥有版本 13。
 </Callout>
 
 小结一下：
 
-- 服务端来决定所有操作的应用顺序，从而做到操作版本号的全局唯一和全局一致
+- 服务端决定同一文档中各项操作的应用顺序，并依次分配连续的版本号。
 - 多个副本以相同的顺序应用同一批操作，那么副本的内容也完全一致，所以现在的协同方案已经满足了强最终一致性
 
 但现在的方案有两个很明显的问题：
@@ -412,30 +388,14 @@ C 对于 `a` 的处理和 B 类似，不再赘述。
 
 在 Univer 当中，协同并没有侵入 Univer 的内核，而是作为一个插件存在的，这样的设计允许我们在不改动 Univer 内核的情况下支持多种协同编辑算法。
 
-Univer 技术栈中的所使用的依赖注入框架支持插件对一些内核服务进行覆盖，协同编辑对于 undo redo 的处理依赖这一特性。Univer 当中 undo redo 服务的依赖注入 token 为 `IUndoRedoService`，默认实现为 `LocalUndoRedoService`，它并不支持对 undo redo 栈中的操作做转换，而 Univer 的协同编辑插件会将实现替换为 `CollaborativeUndoRedoService` 以支持 undo redo 转换：
+默认的 `LocalUndoRedoService` 不会根据远端修改转换撤销和重做栈中的操作。在插件模式下，先取消内核对本地服务的注册，再由 `UniverCollaborationClientPlugin` 为 `IUndoRedoService` 注册支持操作转换的 `CollaborativeUndoRedoService`。以下示例仅展示撤销和重做服务的配置，完整流程见[浏览器端集成](/server/collaboration/browser-integration)。
 
-```typescript {17}
-export class CollaborativeUndoRedoService extends LocalUndoRedoService implements ICollaborativeUndoRedoService {
-  // ...
-}
+```typescript
+import { IUndoRedoService, Univer } from '@univerjs/core'
 
-export class CollaborationClientPlugin extends Plugin {
-  static override type: PluginType = PluginType.Univer
-
-  constructor(
-    _config: unknown,
-    @Inject(Injector) protected override _injector: Injector,
-    @Inject(LocaleService) private readonly _localeService: LocaleService,
-  ) {
-    // ...
-  }
-
-  override onStarting(): void {
-    injector.replace([IUndoRedoService, { useClass: CollaborativeUndoRedoService }])
-
-    // ...
-  }
-}
+const univer = new Univer({
+  override: [[IUndoRedoService, null]],
+})
 ```
 
 ### 文档类型无关的协同调度算法

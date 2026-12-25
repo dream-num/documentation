@@ -160,79 +160,35 @@ Hook 中暴露如下方法来处理粘贴过程：
 
 在 Univer 表格中，数字格式是一个上层模块，其信息独立于单元格信息之外。在只考虑内部复制粘贴的情况下，它需要在复制时主动去保存格式信息，并在粘贴时执行对应的添加数字格式的操作，因此只需实现 Hook 中的 onBeforeCopy 和 onPasteCells。在 onPasteCells 的实现中，需要区分是剪切还是复制。
 
-```tsx
-import type { IRange } from '@univerjs/core'
-import { Disposable, Inject, Injector } from '@univerjs/core'
-import {
-  factoryRemoveNumfmtUndoMutation,
-  factorySetNumfmtUndoMutation,
-  IRemoveNumfmtMutationParams,
-  ISetNumfmtMutationParams,
-  RemoveNumfmtMutation,
-  SetNumfmtMutation,
-} from '@univerjs/sheets'
+本例由宿主提供缓存格式和生成变更的函数。`onPasteCells` 的第二个参数是粘贴目标，第四个参数携带复制或剪切信息。若没有内部复制源，则跳过缓存的格式。
+
+```typescript
+import type { ISheetClipboardHook, ISheetDiscreteRangeLocation } from '@univerjs/sheets-ui'
 import { COPY_TYPE, ISheetClipboardService } from '@univerjs/sheets-ui'
 
-export class NumfmtCopyPasteController extends Disposable {
-  constructor(
-    @Inject(Injector) private _injector: Injector,
-    @Inject(ISheetClipboardService) private _sheetClipboardService: ISheetClipboardService,
-  ) {
-    super()
-    this._initClipboardHook()
-  }
+type IFormatMutations = ReturnType<NonNullable<ISheetClipboardHook['onPasteCells']>>
 
-  // register hook
-  private _initClipboardHook() {
-    this.disposeWithMe(
-      this._sheetClipboardService.addClipboardHook({
-        id: 'numfmt',
-        onBeforeCopy: (unitId, subUnitId, range) => this._collectNumfmt(unitId, subUnitId, range),
-        onPasteCells: (pastedRange, _m, _p, _copyInfo) =>
-          this._generateNumfmtMutations(pastedRange, { ..._copyInfo, pasteType: _p }),
-      }),
-    )
-  }
-
-  // collect number format info
-  private _collectNumfmt(unitId: string, subUnitId: string, range: IRange) {
-    // save number format info to private variable
-  }
-
-  // generate number format mutations
-  private _generateNumfmtMutations(
-    pastedRange: IRange,
-    copyInfo: {
-      copyType: COPY_TYPE
-      copyRange?: IRange
-      pasteType: string
+function registerFormatHook(
+  clipboard: ISheetClipboardService,
+  cacheFormats: NonNullable<ISheetClipboardHook['onBeforeCopy']>,
+  buildMutations: (
+    source: ISheetDiscreteRangeLocation,
+    target: ISheetDiscreteRangeLocation,
+    isCut: boolean,
+  ) => IFormatMutations,
+) {
+  return clipboard.addClipboardHook({
+    id: 'custom-number-formats',
+    onBeforeCopy: cacheFormats,
+    onPasteCells: (source, target, _data, payload) => {
+      if (!source) return { undos: [], redos: [] }
+      return buildMutations(source, target, payload.copyType === COPY_TYPE.CUT)
     },
-  ) {
-    if (copyInfo.copyType === COPY_TYPE.CUT) {
-      // remove number format info
-    }
-    if (copyInfo.pasteType === PASTE_TYPE.COPY) {
-      // add number format info
-
-      // const setRedos: ISetNumfmtMutationParams;
-      // const removeRedos: IRemoveNumfmtMutationParams;
-
-      return {
-        redos: [
-          { id: RemoveNumfmtMutation.id, params: removeRedos },
-          { id: SetNumfmtMutation.id, params: setRedos },
-        ],
-        undos: [
-          ...factorySetNumfmtUndoMutation(this._injector, setRedos),
-          ...factoryRemoveNumfmtUndoMutation(this._injector, removeRedos),
-        ],
-      }
-    }
-  }
+  })
 }
 ```
 
-关于`ISheetClipboardHook`接口的详细定义如下
+以下列出 `ISheetClipboardHook` 的部分成员。
 
 ```typescript
 /**
@@ -269,7 +225,7 @@ export interface ISheetClipboardHook {
    * @param subUnitId
    * @param range
    */
-  onBeforeCopy?: (unitId: string, subUnitId: string, range: IRange) => void
+  onBeforeCopy?: (unitId: string, subUnitId: string, range: IRange, copyType: COPY_TYPE, discreteRange?: IDiscreteRange) => void
 
   /**
    * 需要附加到 td 元素的属性。
@@ -324,7 +280,7 @@ export interface ISheetClipboardHook {
    * @param pasteTo
    * @returns 如果阻止复制，应该返回 false
    */
-  onBeforePaste?: (pasteTo: ISheetDiscreteRangeLocation) => boolean
+  onBeforePaste?: (pasteTo: ISheetDiscreteRangeLocation, payload?: ICopyPastePayload) => boolean
 
   /**
    * 处理粘贴单元格，需要返回处理单元格内容的撤销和重做变更。
@@ -349,15 +305,9 @@ export interface ISheetClipboardHook {
    * 处理粘贴的行属性，需要返回处理行属性的撤销和重做变更。
    *
    * @param pasteTo
-   * @param rowProperties
-   * @param payload
    * @returns 撤销和重做变更
    */
-  onPasteRows?: (
-    pasteTo: ISheetDiscreteRangeLocation,
-    rowProperties: IClipboardPropertyItem[],
-    payload: ICopyPastePayload,
-  ) => {
+  onPasteRows?: (pasteTo: ISheetDiscreteRangeLocation) => {
     undos: IMutationInfo[]
     redos: IMutationInfo[]
   }
@@ -423,9 +373,9 @@ Univer 中的下拉填充也是通过插件化的方式添加的，类似复制�
 #### 创建和添加 Hook
 
 ```tsx
-import type { ISheetAutoFillHook } from '@univerjs/sheets-ui'
+import type { ISheetAutoFillHook } from '@univerjs/sheets'
 import { Disposable } from '@univerjs/core'
-import { IAutoFillService } from '@univerjs/sheets-ui'
+import { AUTO_FILL_HOOK_TYPE, IAutoFillService } from '@univerjs/sheets'
 
 export class YourController extends Disposable {
   constructor(@IAutoFillService private readonly _autoFillService: IAutoFillService) {
@@ -434,9 +384,9 @@ export class YourController extends Disposable {
     const yourHook: ISheetAutoFillHook = {
       id: 'your-hook-id',
       priority: 1,
-      type: AutoFillHookType.Append, // This hook will be executed after the default one
+      type: AUTO_FILL_HOOK_TYPE.APPEND, // This hook will be executed after the default one
       onBeforeFillData: (location, direction) => {
-        // In this method, you can cache the date in source range in case of refilling
+        // In this method, you can cache the data in the source range in case of refilling
         console.log(`AutoFill will apply from Range-${location.source} to Range-${location.target}`)
       },
       onFillData: (location, direction, applyType) => {
@@ -463,13 +413,13 @@ export class YourController extends Disposable {
 
 除了选区变更以外，Univer 的默认下拉填充行为都是以 Hook 的形式添加的，在它的 Hook Function 中处理了扩充序列内容、样式等逻辑。
 
-这个 Hook 与其他的 Hook 没什么不同，只是`type: AutoFillHookType.Default`而已，这类 Hook 只会有一个生效，并会第一个执行。因此，你完全可以自己写一个`type: AutoFillHookType.Default`的 Hook，只要它的 Priority 比默认的 0 大就行。
+如果存在已启用的 `AUTO_FILL_HOOK_TYPE.ONLY` 钩子，Univer 只执行其中优先级最高的一个。否则，Univer 先执行优先级最高的 `AUTO_FILL_HOOK_TYPE.DEFAULT` 钩子。内置默认钩子的优先级为 0，设置更高的优先级即可替换它。
 
 ```typescript
 const yourHook: ISheetAutoFillHook = {
   id: 'your-hook-id',
   priority: 1,
-  type: AutoFillHookType.Default,
+  type: AUTO_FILL_HOOK_TYPE.DEFAULT,
   onBeforeFillData: (location, direction) => {
     console.log(`AutoFill will apply from Range-${location.source} to Range-${location.target}`)
   },
@@ -487,14 +437,13 @@ const yourHook: ISheetAutoFillHook = {
 
 #### 拓展下拉填充
 
-如果在下拉填充时，希望执行一些额外的逻辑，比如让第三方的值也会跟随着下拉一起填充，你可以添加一个`type: AutoFillHookType.Append`的 Hook 对象，并在对应的 Hook Function 处理你的逻辑。这类 Hook 会在 AutoFillHookType.Default 后跟随执行，也可以通过 disable 方法去让它禁用。
+注册 `AUTO_FILL_HOOK_TYPE.APPEND` 钩子，可在默认钩子之后执行额外的变更，例如在填充单元格值时同步填充自定义数据。若要跳过某次填充，请在可选的 `disable` 回调中返回 `true`。
 
 ```typescript
 const yourHook: ISheetAutoFillHook = {
   id: 'your-hook-id',
   priority: 0,
-  type: AutoFillHookType.Append,
-  disable: (location, direction, applyType) => true,
+  type: AUTO_FILL_HOOK_TYPE.APPEND,
   onBeforeFillData: (location, direction) => {
     console.log(`AutoFill will apply from Range-${location.source} to Range-${location.target}`)
   },

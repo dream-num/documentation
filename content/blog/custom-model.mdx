@@ -4,93 +4,86 @@ author: Univer Engineering Team
 date: 2025-07-12
 ---
 
-Univer can save and load custom plugin data along with a document snapshot.
+Univer can save custom plugin data in a snapshot and load it when the unit reopens.
 
 ## Create a CustomerService
 
-Register hooks with the `ResourceManagerService` in `@univerjs/core` to include your plugin's data in the snapshot.
+Register a resource hook with `IResourceManagerService` from `@univerjs/core`. The service stores separate data for each unit because one Univer instance can contain multiple workbooks, documents, and presentations.
 
 ```typescript
-import { Inject, IResourceManagerService, LifecycleStages } from '@univerjs/core'
-import { UniverType } from '@univerjs/protocol'
+import { Disposable, IResourceLoaderService, IResourceManagerService, UniverInstanceType } from '@univerjs/core'
 
 interface IResource {
   testResource: string
 }
 
-class CustomerService {
-  private _model: IResource = { testResource: '' }
+class CustomerService extends Disposable {
+  private readonly _models = new Map<string, IResource>()
 
-  constructor(@Inject(IResourceManagerService) private _resourceManagerService: IResourceManagerService) {
-    this._resourceManagerService.registerPluginResource<IResource>({
-      toJson: (_unitId) => this._toJson(_unitId),
-      parseJson: (json) => this._parseJson(json),
+  constructor(
+    @IResourceManagerService resources: IResourceManagerService,
+    @IResourceLoaderService private readonly _loader: IResourceLoaderService,
+  ) {
+    super()
+    this.disposeWithMe(resources.registerPluginResource<IResource>({
       pluginName: 'SHEET_CustomerService_PLUGIN',
-      businesses: [UniverType.UNIVER_SHEET, UniverType.UNIVER_DOC, UniverType.UNIVER_SLIDE],
-      onLoad: (_unitId, resource) => {
-        this._model = resource
+      businesses: [
+        UniverInstanceType.UNIVER_SHEET,
+        UniverInstanceType.UNIVER_DOC,
+        UniverInstanceType.UNIVER_SLIDE,
+      ],
+      toJson: (unitId) => JSON.stringify(this._models.get(unitId) ?? { testResource: '' }),
+      parseJson: (json) => JSON.parse(json),
+      onLoad: (unitId, resource) => {
+        this._models.set(unitId, resource)
       },
-      onUnLoad: (_unitId) => {
-        this._model = { testResource: '' }
+      onUnLoad: (unitId) => {
+        this._models.delete(unitId)
       },
-    })
+    }))
   }
 
-  private _toJson(_unitID: string) {
-    const model = this._model
-    return JSON.stringify(model)
+  setValue(unitId: string, value: string) {
+    this._models.set(unitId, { testResource: value })
   }
 
-  private _parseJson(json: string) {
-    return JSON.parse(json)
+  save(unitId: string) {
+    return this._loader.saveUnit(unitId)
   }
 }
 ```
 
-1. Define `IResource` to match the data your plugin stores.
-2. Use `toJson` to serialize the resource and `parseJson` to deserialize it. You can use the built-in JSON methods or add compression or obfuscation.
-3. One `Univer` instance can contain multiple Units, including workbooks, documents, and presentations. The `unitId` parameter tells `toJson`, `onLoad`, and `onUnLoad` which Unit to use.
-4. The `businesses` option specifies which Unit types need the resource. For example, a Sheets-only plugin can skip loading its resources for Docs.
+Keep `pluginName` unique and stable. The loader uses it to match saved data to the hook. `toJson` serializes the data for one unit, and `parseJson` decodes it before `onLoad` runs. When the unit closes, `onUnLoad` clears only its data.
 
 ## Register CustomerService in your plugin [#inject-customerplugin]
 
-Add `CustomerService` to the dependency injector in the plugin constructor. This example uses `UniverSheetsPlugin`.
+Register the service with the injector and resolve it during startup so its constructor registers the hook before you open a unit.
 
 ```typescript
 import { Inject, Injector, Plugin } from '@univerjs/core'
 
-export class UniverSheetsPlugin extends Plugin {
-  constructor(@Inject(Injector) override readonly _injector: Injector) {
+export class CustomerPlugin extends Plugin {
+  static override pluginName = 'customer-plugin'
+
+  constructor(_config: unknown, @Inject(Injector) protected override readonly _injector: Injector) {
     super()
+  }
+
+  override onStarting() {
     this._injector.add([CustomerService])
+    this._injector.get(CustomerService)
   }
 }
 ```
 
 ## Register the plugin in Univer
 
-```typescript
-const univer = new Univer()
-univer.registerPlugin(UniverSheetsPlugin)
-// Performs additional initialization logic
-```
-
-## How to obtain a snapshot containing the `Resources`?
-
-Use `saveWorkbook` or `saveDoc` on `ResourceLoaderService` from `@univerjs/core` to save the latest snapshot. Restore it later with `univer.createUnit`.
-Look up your plugin's data in `snapshot.resources` by `pluginName`.
+Register the plugin on the Univer instance that opens your units.
 
 ```typescript
-import { Inject, IResourceLoaderService, IUniverInstanceService, LifecycleStages } from '@univerjs/core'
-import { UniverType } from '@univerjs/protocol'
-
-class CustomerService {
-  constructor(
-    @Inject(IResourceLoaderService) private _resourceLoaderService: IResourceLoaderService,
-    @Inject(IUniverInstanceService) private _univerInstanceService: IUniverInstanceService,
-  ) {
-    const workbook = this._univerInstanceService.getCurrentUnitForType(UniverType.UNIVER_SHEET)!
-    const snapshot = this._resourceLoaderService.saveWorkbook(workbook.getUnitId())
-  }
-}
+univer.registerPlugin(CustomerPlugin)
 ```
+
+## Save the snapshot [#how-to-obtain-a-snapshot-containing-the-resources]
+
+After editing the unit, call `CustomerService.save(unitId)` on the injected service instance. It calls `IResourceLoaderService.saveUnit(unitId)`, which returns `null` if the unit does not exist. Otherwise, find the entry with `name === 'SHEET_CustomerService_PLUGIN'` in `snapshot.resources`. Save the complete snapshot and pass it to `univer.createUnit` with the matching unit type to reopen it.

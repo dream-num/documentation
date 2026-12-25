@@ -1,7 +1,7 @@
 ---
 icon: Gauge
 title: Rapport de tests de performance d'import/export
-description: Environnement de test, métriques et résultats de conversion de fichiers côté serveur avec @univerjs-pro/exchange-node, ainsi que le dimensionnement par pools, l'isolation des workers et la gestion des délais d'expiration.
+description: Appuyez-vous sur les mesures de latence et de mémoire de classeurs de différentes tailles pour dimensionner les groupes de processus et fixer les délais et les limites de mémoire.
 ---
 
 Ce rapport documente la latence de conversion de fichiers côté serveur, la consommation mémoire par processus et les pratiques d'isolation en production pour `@univerjs-pro/exchange-node`. Les principes de dimensionnement, de séparation par pools et de délai d'expiration s'appliquent à l'ensemble des [produits et formats pris en charge](/server/import-export#supported-formats). Les mesures ci-dessous couvrent actuellement **Sheets (`.xlsx`)**.
@@ -29,11 +29,11 @@ Chaque jeu de test a été exécuté dans un processus Node.js isolé sur une in
 
 ### Classeurs de test
 
-Les classeurs mono-feuille comportent des styles légers et 20 colonnes par ligne : 17 colonnes de valeurs (nombres et texte en ligne) et 3 colonnes de formules par ligne (`SUM`, arithmétique et `AVERAGE`, soit 15 % des cellules). Le jeu multi-feuilles à styles complexes `realistic-complex-100k` est également mesuré.
+Quatre classeurs contiennent une seule feuille de 20 colonnes. Dix-sept colonnes contiennent des nombres ou du texte en ligne. Les trois autres contiennent des formules portant sur la même ligne (`SUM`, opérations arithmétiques et `AVERAGE`), soit 15 % des cellules. Le cinquième classeur, `realistic-complex-100k`, contient deux feuilles, plusieurs styles, des cellules fusionnées et des formules faisant référence à l'autre feuille.
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| Jeu de test | Taille | Cellules remplies | Formules (15 %) | Charge type |
+| Jeu de test | Taille du fichier | Cellules renseignées | Nombre ou type de formules | Charge typique |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66,3 Kio | 10 000 (500×20) | 1 500 | Feuilles opérationnelles fréquentes |
 | `medium-100k` | 655,1 Kio | 100 000 (5 000×20) | 15 000 | Rapports financiers et ERP |
@@ -46,7 +46,7 @@ Les classeurs mono-feuille comportent des styles légers et 20 colonnes par lign
 ### Méthode
 
 - **Préchauffage** : chaque processus isolé effectue une passe de préchauffage avant la mesure afin que l'initialisation unique ne biaise pas les percentiles.
-- **Échantillonnage** : les tests à concurrence unique (`concurrency = 1`) et concurrents (4 et 8 requêtes simultanées) exécutent 5 cycles mesurés par jeu de test.
+- **Échantillonnage** : cinq mesures par combinaison de classeur et de niveau de concurrence (1, 4, 8 ou 16 requêtes simultanées).
 - **Flux de conversion par défaut** : chaque cycle appelle directement `importBuffer` et `exportToBuffer` par défaut, qui recalculent les formules avec le moteur Rust intégré lors de l'import et de l'export (en conservant les caches enregistrés lorsque les données externes/en ligne sont indisponibles ou que le calcul itératif des références circulaires est désactivé) :
 
 ```ts
@@ -71,7 +71,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### Montée en charge à concurrence unique (`concurrency = 1`)
 
-Latence P95 de bout en bout et RSS pic par gabarit d'instance (incluant le recalcul des formules à l'import et à l'export, de 1 500 à 150 000 formules) :
+Latence de bout en bout au 95e centile et pic de mémoire résidente (RSS) par taille d'instance, avec recalcul de 1 500 à 150 000 formules à l'importation comme à l'exportation :
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
@@ -119,7 +119,7 @@ Latence P95 de bout en bout et RSS pic par gabarit d'instance (incluant le recal
 
 ### Débit concurrent (4, 8 et 16 requêtes simultanées, 5 cycles)
 
-Le tableau compare la concurrence mono-processus (pool libuv par défaut `UV_THREADPOOL_SIZE=4` et `UV_THREADPOOL_SIZE=8`) à un pool de workers en processus enfants persistants (1 tâche par worker) avec `importBuffer`/`exportToBuffer` (API Workbook) et `importBufferToSnapshot`/`exportSnapshotToBuffer` (API Snapshot) :
+Le tableau compare un processus unique utilisant le pool de threads libuv de Node.js (`UV_THREADPOOL_SIZE=4` par défaut, ou 8 ou 16 threads) à un groupe de processus enfants déjà initialisés (une tâche par processus). Les tests couvrent `importBuffer` et `exportToBuffer` (API des classeurs) ainsi que `importBufferToSnapshot` et `exportSnapshotToBuffer` (API des instantanés) :
 
 #### 16 vCPU / 32 Gio (`ecs.c9i.4xlarge`)
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-Dans `workerScript`, appelez `importFile` et `exportToFile` depuis `@univerjs-pro/exchange-node`, renvoyez `{ ok: true }` via `process.send` et terminez par `process.exit(0)` pour un worker à usage unique.
+Dans `workerScript`, utilisez `importFile` et `exportToFile` de `@univerjs-pro/exchange-node`. Signalez la réussite avec `process.send({ ok: true })`. Si le processus ne traite qu'une tâche, attendez l'exécution de la fonction de rappel de l'envoi avant de quitter pour que le processus parent reçoive le résultat.
 
 En production :
 

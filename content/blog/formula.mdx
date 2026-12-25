@@ -27,6 +27,12 @@ The architecture diagram is presented as follows:
 4. `Command` and `Controller`: Coordinate the formula modules.
 5. `Function`: Implements individual functions.
 
+## Model
+
+The [formula data model](https://github.com/dream-num/univer/blob/dev/packages/engine-formula/src/models/formula-data.model.ts) stores shared formulas by reference to save memory. It also tracks array formulas and the ranges they occupy.
+
+![Shared formula references](./formula/formula-model-ref.png "Multiple cells can reference the same formula string.")
+
 ## Engine
 
 The engine performs four main tasks.
@@ -93,19 +99,30 @@ The interpreter evaluates one expression at a time by recursively calling method
 5. Asynchronous calculations will be awaited for results in the upper layer and passed to the lower layer, so there is no need to write asynchronous methods in the function, just passing the Promise as a parameter to `AsyncValueObject` and returning
 6. For INDIRECT, OFFSET, and other reference functions, return `ReferenceObject`.
 
+#### BaseValueObject
+
 The engine represents values with the following subclasses of `BaseValueObject`.
 
 #### NullValueObject
 
-Representing a null value, treated as false or 0 when calculated with other value types. An `ErrorValueObject` is returned directly if unable to calculate.
+`NullValueObject` represents a blank value. Depending on the operation, a blank can be treated as `false`, `0`, or an empty string.
 
 #### ErrorValueObject
 
 An `ErrorValueObject` represents an error such as `#VALUE!`, `#NAME!`, or `#REF!`. Functions can return one directly to report a calculation error.
 
-#### PrimitiveValueObject
+#### Primitive values [#primitivevalueobject]
 
-Comprised of three basic value types: `NumberValueObject`, `StringValueObject`, and `BooleanValueObject`, each implementing their respective numeric calculation methods. The precision of the underlying computation is handled by [decimal.js](https://github.com/MikeMcl/decimal.js).
+`NumberValueObject`, `StringValueObject`, and `BooleanValueObject` represent numbers, strings, and Boolean values. The operation determines the result type.
+
+```typescript
+import { NumberValueObject, StringValueObject } from '@univerjs/engine-formula'
+
+const n = NumberValueObject.create(100)
+n.plus(n).getValue() // 200
+StringValueObject.create('a').concatenateFront(n).getValue() // '100a'
+n.isEqual(n).getValue() // true
+```
 
 #### LambdaValueObject
 
@@ -113,33 +130,22 @@ Passing lambda functions as arguments to lower-level functions allows them to be
 
 #### ArrayValueObject
 
-Matrix calculations use `ArrayValueObject`. The other operand can be a `PrimitiveValueObject` or another `ArrayValueObject`, as shown below.
+Matrix calculations use `ArrayValueObject`. The other operand can be a scalar or another `ArrayValueObject`, as shown below.
 
 ![Array operations with scalar and array operands](./formula/array-object-calculate.png "An ArrayValueObject can be combined with a single value or another array.")
 
 It also supports calculations such as sum, average, min, max, std, var, power, and more. Furthermore, it has implemented capabilities like Numpy's [slice](https://www.w3schools.com/python/numpy/numpy_array_slicing.asp) and [filter](https://www.w3schools.com/python/numpy/numpy_array_filter.asp) for functions such as vlookup, xlookup, match, and others.
 
+For an exact lookup, compare each entry in the first column with the lookup value. Use the resulting mask to filter the second column and return the first match.
+
 ```typescript
-export class Vlookup extends BaseFunction {
-  override calculate(
-    lookupValue: BaseValueObject,
-    tableArray: BaseValueObject,
-    colIndexNum: BaseValueObject,
-    rangeLookup: BaseValueObject = new PrimitiveValueObject(false),
-  ) {
-    const colIndexNumValue = this.getIndexNumValue(colIndexNum)
+import { ArrayValueObject, NumberValueObject } from '@univerjs/engine-formula'
 
-    // Extract the first column of the tableArray
-    const searchArray = (tableArray as ArrayValueObject).slice(0, 1)
-
-    // Extract the column specified by colIndexNumValue
-    const resultArray = (tableArray as ArrayValueObject).slice(colIndexNumValue - 1, colIndexNumValue)
-
-    // Use the pick method of the resultArray to filter the matrix based on the lookupValue
-    // Return the first result value found
-    return resultArray.pick((searchArray as ArrayValueObject).isEqual(lookupValue) as ArrayValueObject).getFirstCell()
-  }
-}
+const table = ArrayValueObject.create('{1,2;3,4}') as ArrayValueObject
+const keys = table.slice(null, [0, 1]) as ArrayValueObject
+const values = table.slice(null, [1, 2]) as ArrayValueObject
+const matches = keys.isEqual(NumberValueObject.create(3)) as ArrayValueObject
+values.pick(matches).getFirstCell().getValue() // 4
 ```
 
 For large formula workloads, `ArrayValueObject` uses an inverted index to speed up lookups.
@@ -202,7 +208,7 @@ Here is how the engine implements `SUM`.
 export class Sum extends BaseFunction {
   override calculate(...variants: BaseValueObject[]) {
     // Initialize an accumulator variable for summing
-    let accumulatorAll: BaseValueObject = new NumberValueObject(0)
+    let accumulatorAll: BaseValueObject = NumberValueObject.create(0)
 
     // The number of parameters for the Sum function is determined by the user. The following loop obtains and calculates.
     for (let i = 0; i < variants.length; i++) {

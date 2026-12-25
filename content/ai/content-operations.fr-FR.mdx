@@ -1,7 +1,7 @@
 ---
 icon: FilePenLine
 title: Chargement des documents et opérations sur le contenu
-description: Découvrez le parcours minimal d'un AI Agent et assemblez Collaboration Runtime, Inspection, API Reference et Content Execution.
+description: Créez une CLI qui permet à un agent de charger des documents, d'en examiner le contenu, de consulter l'API Facade, puis de modifier les documents et de vérifier le résultat.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.md
 ---
 
@@ -26,7 +26,7 @@ Le nœud `api find` / `api show`, le mode de lecture et l'examen final sont les 
 
 Envisagez une tâche qui met à jour `Data!A2:B2` dans `book-1` à `[["East", 128000]]`. Si l'entreprise CLI a été assemblée comme décrit plus loin sur cette page, l'agent procède comme suit.
 
-1. Utilisez Inspection pour comprendre le cahier de travail et la plage cible :
+1. Utilisez Inspection pour comprendre le classeur et la plage cible :
 
 ```bash
 UNIT_ID="book-1"
@@ -120,7 +120,9 @@ Les tâches courantes de lecture n'exigent pas que l'agent écrive le code Facad
 | --- | --- | --- |
 | Sheet | Classeur | Identités des feuilles, plages utilisées, résumés Table, Rule et Drawing |
 | Doc | Document | Mode, index des paragraphes, aperçus de texte et décomptes de fonctions |
-| Slide | Présentation | Index des diapositives, aperçus de texte, nombre d'éléments, taille et nombre de Layouts |
+| Slide | Présentation | Index des diapositives, aperçus, nombre d'éléments, dimensions et nombre de dispositions |
+| Base | Aperçu des tables | Tables dans l'ordre, configuration des champs, nombre d'enregistrements et vues, sans les valeurs des enregistrements. |
+| Board | Aperçu ou détail des éléments | Types et nombre d'éléments, arrière-plan et thème. Utilisez `board-element` avec l'identifiant d'un élément pour en obtenir le détail. |
 
 Collaboration Runtime satisfait déjà à l'interface d'exécution en lecture seule que l'inspection s'attend à :
 
@@ -142,7 +144,7 @@ const workbook = await inspectContent(
 
 `inspectContent()` compile `unitId` dans un programme Facade en lecture seule et localise le manuel cible via `univerAPI.getWorkbook(unitId)`. `unitType` vérifie que la requête correspond au type Unit.
 
-Commencez par une requête d'aperçu pour établir la structure et le contenu principal de l'unité, puis utilisez la feuille de travail, la plage, le paragraphe et les sélecteurs de diapositives pour le contenu standard que couvre Inspection. Lorsque la configuration ou le détail requis est absent des résultats de l'inspection, comme une règle de formatage conditionnel complète ou une configuration graphique, lancez une petite requête ciblée via `execute({ mode: "read" })`.
+Commencez par une requête d'aperçu pour établir la structure et le contenu principal de l'unité, puis utilisez la feuille de calcul, la plage, le paragraphe et les sélecteurs de diapositives pour le contenu standard que couvre Inspection. Lorsque la configuration ou le détail requis est absent des résultats de l'inspection, comme une règle de formatage conditionnel complète ou une configuration graphique, lancez une petite requête ciblée via `execute({ mode: "read" })`.
 
 Pour l'expérience Commander par défaut, ajoutez le préréglage `inspect`. L'application doit uniquement fournir un bail Runtime:
 
@@ -154,7 +156,13 @@ program.addCommand(
   createContentInspectionCommand({
     async acquireRuntime({ unitId }) {
       const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
-      await runtime.pull();
+      try {
+        const pulled = await runtime.pull();
+        if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
 
       const lease: ContentInspectionLease = {
         unitId,
@@ -244,7 +252,8 @@ const executeCommand = new Command("execute")
 
     const runtime = await factory.load(unit, UniverInstanceType.UNIVER_SHEET);
     try {
-      await runtime.pull();
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
       const executionProgram = prepareContentExecutionProgram({
         unitId: unit,
         unitType: "sheet",
@@ -259,11 +268,12 @@ const executeCommand = new Command("execute")
 
       let committed = await runtime.commit();
       if (committed.status === "pull-required") {
-        await runtime.pull();
+        const repulled = await runtime.pull();
+        if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
         committed = await runtime.commit();
       }
-      if (committed.status !== "confirmed") {
-        throw new Error(`Commit failed: ${committed.status}`);
+      if (committed.status !== "confirmed" && committed.status !== "nothing-to-commit") {
+        throw new Error(`Commit not confirmed: ${committed.status}`);
       }
 
       process.stdout.write(
@@ -286,11 +296,11 @@ const executeCommand = new Command("execute")
 program.addCommand(executeCommand);
 ```
 
-Cette commande par défaut permet d'écrire en mode. Le mode de lecture imprime la valeur de retour du code Facade et rien d'autre : aucune mutation et aucun `commit()`. Le mode d'écriture n'imprime la valeur de mutation, de révision et de retour qu'après confirmation du commit, de sorte que l'agent peut déterminer le résultat exact de la soumission. Commander possède les arguments et le cycle de vie de la commande. L'application possède l'acquisition de Runtime, commit les récupérations, la présentation d'erreurs et la politique d'autorisation. Ce fragment minimal est fixé à Sheet; lorsque l'application supporte Doc, Slide, Base ou Board, ajoutez un mapping explicite des types CLI Unit à `UniverInstanceType` .
+La commande utilise le mode `write` par défaut. En mode `read`, elle affiche le résultat sans envoyer de modifications. En mode `write`, `confirmed` indique que le serveur a confirmé les modifications et `nothing-to-commit` qu'aucune modification n'était en attente. Les autres états nécessitent un traitement spécifique.
 
 #### Réserver le mode lecture aux contenus non couverts
 
-L'inspection indique combien de règles de formatage conditionnel une feuille de travail contient, mais pas la configuration complète de chaque règle. Lorsque l'agent a besoin de ce détail, il confirme l'API et exécute un extrait minimal de Facade en mode lecture:
+L'inspection indique combien de règles de formatage conditionnel une feuille de calcul contient, mais pas la configuration complète de chaque règle. Lorsque l'agent a besoin de ce détail, il confirme l'API et exécute un extrait minimal de Facade en mode lecture:
 
 ```bash
 my-cli api find getConditionalFormattingRules --unit sheet
@@ -302,7 +312,7 @@ if (!sheet) throw new Error("Worksheet Data not found");
 return sheet.getConditionalFormattingRules();'
 ```
 
-L'inspection indique également le nombre de diagrammes qu'une feuille de travail contient. Lorsque la tâche nécessite une configuration graphique complète, une requête ciblée peut renvoyer `sheet.getCharts().map((chart) => chart.getInfo())`. Le mode de lecture ne produit jamais de mutations; son rôle est de combler les lacunes que l'inspection laisse, et non de remplacer l'inspection.
+L'inspection indique également le nombre de diagrammes qu'une feuille de calcul contient. Lorsque la tâche nécessite une configuration graphique complète, une requête ciblée peut renvoyer `sheet.getCharts().map((chart) => chart.getInfo())`. Le mode de lecture ne produit jamais de mutations; son rôle est de combler les lacunes que l'inspection laisse, et non de remplacer l'inspection.
 
 ## Bilan
 

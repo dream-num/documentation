@@ -96,15 +96,20 @@ date: 2025-07-10
    ```typescript
    import { LocaleType, mergeLocales } from '@univerjs/core'
    import DesignEnUS from '@univerjs/design/locale/en-US'
+   import DesignZhCN from '@univerjs/design/locale/zh-CN'
    import DocsUIEnUS from '@univerjs/docs-ui/locale/en-US'
+   import DocsUIZhCN from '@univerjs/docs-ui/locale/zh-CN'
    import SheetsUIEnUS from '@univerjs/sheets-ui/locale/en-US'
+   import SheetsUIZhCN from '@univerjs/sheets-ui/locale/zh-CN'
    import SheetsEnUS from '@univerjs/sheets/locale/en-US'
+   import SheetsZhCN from '@univerjs/sheets/locale/zh-CN'
    import UIEnUS from '@univerjs/ui/locale/en-US'
+   import UIZhCN from '@univerjs/ui/locale/zh-CN'
    import { functionEnUS, functionZhCN } from './custom-function'
 
    export const locales = {
      [LocaleType.EN_US]: mergeLocales(SheetsEnUS, DocsUIEnUS, SheetsUIEnUS, UIEnUS, DesignEnUS, functionEnUS),
-     [LocaleType.ZH_CN]: mergeLocales(functionZhCN),
+     [LocaleType.ZH_CN]: mergeLocales(SheetsZhCN, DocsUIZhCN, SheetsUIZhCN, UIZhCN, DesignZhCN, functionZhCN),
    }
    ```
 
@@ -195,7 +200,7 @@ date: 2025-07-10
      }
 
      // Mapping of algorithms and names
-     export const functionUser = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
+     export const functionUser: [typeof Customsum, string][] = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
      ```
 
    - 异步计算
@@ -424,16 +429,15 @@ date: 2025-07-10
      }
    }
 
-   export const functionUser = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
+   export const functionUser: [typeof Customsum, string][] = [[Customsum, FUNCTION_NAMES_USER.CUSTOMSUM]]
    ```
 
 2. `controllers` 文件夹下新建 `custom-description.controller.ts` 用于注册公式国际化内容和描述。
 
    ```typescript
-   import { Disposable, Inject, LifecycleStages, LocaleService, LocaleType } from '@univerjs/core'
-
+   import { Disposable, Inject, LocaleService, LocaleType } from '@univerjs/core'
+   import { IDescriptionService } from '@univerjs/engine-formula'
    import { FUNCTION_LIST_USER, functionEnUS, functionZhCN } from '../common/custom-function'
-   import { IDescriptionService } from '../services/description.service'
 
    export class CustomDescriptionController extends Disposable {
      constructor(
@@ -458,7 +462,7 @@ date: 2025-07-10
      }
 
      private _registerCustomDescriptions() {
-       this._descriptionService.registerDescription(FUNCTION_LIST_USER)
+       this.disposeWithMe(this._descriptionService.registerDescriptions(FUNCTION_LIST_USER))
      }
    }
    ```
@@ -468,9 +472,8 @@ date: 2025-07-10
    ```typescript
    import type { Ctor } from '@univerjs/core'
    import type { BaseFunction, IFunctionNames } from '@univerjs/engine-formula'
-   import { Disposable, LifecycleStages } from '@univerjs/core'
+   import { Disposable } from '@univerjs/core'
    import { IFunctionService } from '@univerjs/engine-formula'
-
    import { functionUser } from '../common/custom-function'
 
    export class CustomFunctionController extends Disposable {
@@ -497,25 +500,22 @@ date: 2025-07-10
    }
    ```
 
-4. 在插件入口文件 `plugin.ts` 中，将 `custom-description.controller.ts` 和 `custom-function.controller.ts` 注册到 DI 系统中。
+4. 在现有插件的 `onStarting()` 中调用下面的函数，传入 `this._injector`。先注册两个控制器，再通过注入器实例化它们。
 
    ```typescript
-   export class UniverSheetsCustomFunctionPlugin extends Plugin {
-     initialize(): void {
-       // ... 其它逻辑
+   import type { Injector } from '@univerjs/core'
+   import { CustomDescriptionController } from './controllers/custom-description.controller'
+   import { CustomFunctionController } from './controllers/custom-function.controller'
 
-       const dependencies: Dependency[] = [
-         // ... 其它模块
-         [CustomFunctionController],
-         [CustomDescriptionController],
-       ]
-
-       dependencies.forEach((dependency) => this._injector.add(dependency))
-     }
+   function registerCustomFunctions(injector: Injector) {
+     injector.add([CustomFunctionController])
+     injector.add([CustomDescriptionController])
+     injector.get(CustomFunctionController)
+     injector.get(CustomDescriptionController)
    }
    ```
 
-   启动 Univer，任一空白单元格输入 `=CUSTOMSUM` 即可测试这个新添加的公式。
+   启动 Univer，在空白单元格中输入 `=CUSTOMSUM(1,2)` 并按回车。预期结果为 `3`。
 
 ## 编写一个插件用来注册公式
 
@@ -524,43 +524,29 @@ date: 2025-07-10
 首先 `plugin.ts` 中就不需要注册 `CustomFunctionController` 了，同级目录新建一个 `custom-function-plugin.ts`，专门用于注册 `CustomFunctionController`。
 
 ```typescript
-import type { Dependency } from '@univerjs/core'
-import { Inject, Injector, Plugin, PluginType } from '@univerjs/core'
-
-import { FORMULA_UI_PLUGIN_NAME } from './common/plugin-name'
+import { Inject, Injector, Plugin, UniverInstanceType } from '@univerjs/core'
 import { CustomFunctionController } from './controllers/custom-function.controller'
 
 export class UniverSheetsCustomFunctionPlugin extends Plugin {
-  static override type = PluginType.Sheet
+  static override pluginName = 'sheets-custom-function'
+  static override type = UniverInstanceType.UNIVER_SHEET
 
-  constructor(@Inject(Injector) override readonly _injector: Injector) {
-    super(FORMULA_UI_PLUGIN_NAME)
+  constructor(_config: unknown, @Inject(Injector) protected override readonly _injector: Injector) {
+    super()
   }
 
-  initialize(): void {
-    const dependencies: Dependency[] = [[CustomFunctionController]]
-
-    dependencies.forEach((dependency) => this._injector.add(dependency))
-  }
-
-  override onReady(): void {
-    this.initialize()
+  override onStarting() {
+    this._injector.add([CustomFunctionController])
+    this._injector.get(CustomFunctionController)
   }
 }
 ```
 
-然后在 `index.ts` 中导出
+从刚创建的文件导入插件，并将其注册到 Univer 实例上。
 
 ```typescript
-export { UniverSheetsCustomFunctionPlugin } from './custom-function-plugin'
-```
+import { UniverSheetsCustomFunctionPlugin } from './custom-function-plugin'
 
-注册插件
-
-```typescript
-import { UniverSheetsCustomFunctionPlugin } from '@univerjs/sheets-formula'
-
-// ... 初始化其他插件
 univer.registerPlugin(UniverSheetsCustomFunctionPlugin)
 ```
 

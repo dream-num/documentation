@@ -1,7 +1,7 @@
 ---
 icon: Clock
 title: Historique des versions
-description: Découvrez l'architecture d'index dérivé, le regroupement en segments et les Middleware de l'historique, puis connectez backend et frontend.
+description: Configurez l'index des versions et les autorisations, découvrez comment les modifications sont regroupées et apprenez à répertorier et à restaurer les versions précédentes.
 ---
 
 Le module History fournit l'historique des versions aux documents déjà reliés au [cœur collaboratif](/server/collaboration/quick-start) : il enregistre l'historique des modifications confirmées, permet de parcourir la chronologie des versions, de filtrer par auteur, de prévisualiser les changements et de restaurer un document vers n'importe quelle version antérieure.
@@ -142,18 +142,23 @@ Pour interroger des pages d'historique ou restaurer une révision par programme 
 import { RevisionRestoreReloadError } from "@univerjs-pro/collaboration";
 import "@univerjs-pro/edit-history/facade";
 
-const page = await univerAPI.getUnitHistory(unitId);
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+// La première entrée de la liste non filtrée est la version actuelle. Recherchez la version précédente.
+let page = await univerAPI.getUnitHistory(unitId);
+const versions = [...page.versions];
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel });
+  versions.push(...page.versions);
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // La restauration a été validée sur le serveur à error.committedRevision ; rechargez l'Unit avant de continuer
-    console.warn("Reload required after restoring to revision:", error.committedRevision);
-  } else {
+const targetEntry = versions[1];
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision);
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // Le serveur a enregistré la restauration. Rechargez le document avant de continuer.
+      console.warn("Reload required at revision:", error.committedRevision);
+    }
     throw error;
   }
 }

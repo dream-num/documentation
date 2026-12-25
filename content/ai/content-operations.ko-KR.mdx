@@ -1,7 +1,7 @@
 ---
 icon: FilePenLine
 title: 문서 로드와 콘텐츠 작업
-description: 에이전트의 기본 작업 흐름을 살펴보고 Collaboration Runtime, Inspection, API Reference, Content Execution을 하나의 CLI에 연결합니다.
+description: 에이전트가 문서를 불러오고 내용을 확인한 후 Facade API를 검색해 문서를 수정하고 결과를 검증할 수 있는 CLI를 만듭니다.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.md
 ---
 
@@ -121,6 +121,8 @@ const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
 | Sheet | 통합 문서 개요 | 워크시트 식별 정보, 사용 범위, 표·규칙·그리기 개체 요약 |
 | Doc | 문서 개요 | 문서 모드, 문단 인덱스, 텍스트 미리보기, 기능 개수 |
 | Slide | 프레젠테이션 개요 | 슬라이드 인덱스, 텍스트 미리보기, 요소 개수, 크기, Layout 개수 |
+| Base | 테이블 목록 | 표시 순서대로 나열한 테이블, 필드, 레코드 수, 뷰. 레코드 값은 포함하지 않습니다. |
+| Board | 요소 개요 및 세부 정보 | 요소 유형과 개수, 배경, 테마. `board-element`로 ID에 해당하는 요소를 조회할 수 있습니다. |
 
 Collaboration Runtime은 Inspection에 필요한 읽기 전용 실행 인터페이스를 이미 구현하고 있습니다.
 
@@ -154,7 +156,13 @@ program.addCommand(
   createContentInspectionCommand({
     async acquireRuntime({ unitId }) {
       const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
-      await runtime.pull();
+      try {
+        const pulled = await runtime.pull();
+        if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
 
       const lease: ContentInspectionLease = {
         unitId,
@@ -244,7 +252,8 @@ const executeCommand = new Command("execute")
 
     const runtime = await factory.load(unit, UniverInstanceType.UNIVER_SHEET);
     try {
-      await runtime.pull();
+      const pulled = await runtime.pull();
+      if (pulled.status === "conflict") throw new Error(pulled.conflict.message);
       const executionProgram = prepareContentExecutionProgram({
         unitId: unit,
         unitType: "sheet",
@@ -259,11 +268,12 @@ const executeCommand = new Command("execute")
 
       let committed = await runtime.commit();
       if (committed.status === "pull-required") {
-        await runtime.pull();
+        const repulled = await runtime.pull();
+        if (repulled.status === "conflict") throw new Error(repulled.conflict.message);
         committed = await runtime.commit();
       }
-      if (committed.status !== "confirmed") {
-        throw new Error(`Commit failed: ${committed.status}`);
+      if (committed.status !== "confirmed" && committed.status !== "nothing-to-commit") {
+        throw new Error(`Commit not confirmed: ${committed.status}`);
       }
 
       process.stdout.write(
@@ -286,7 +296,7 @@ const executeCommand = new Command("execute")
 program.addCommand(executeCommand);
 ```
 
-이 명령의 기본값은 쓰기 모드입니다. 읽기 모드는 Facade 코드의 반환값만 출력하며 변경 사항을 생성하거나 `commit()`을 호출하지 않습니다. 쓰기 모드는 커밋이 확인된 뒤에만 변경 건수, 리비전, 반환값을 출력하므로 에이전트가 제출 결과를 정확히 알 수 있습니다. Commander는 인수와 명령 수명 주기를, 애플리케이션은 런타임 확보, 커밋 재시도, 오류 표시, 권한 정책을 담당합니다. 이 예제는 Sheet 전용입니다. Doc, Slide, Base, Board도 지원하려면 CLI의 Unit 유형을 `UniverInstanceType`에 명시적으로 매핑하세요.
+기본 모드는 `write`입니다. `read` 모드에서는 커밋하지 않고 결과를 출력합니다. `write` 모드에서 `confirmed`는 서버가 변경 사항을 수락했다는 뜻이며, `nothing-to-commit`은 커밋할 변경 사항이 없다는 뜻입니다. 나머지 상태는 별도로 처리해야 합니다.
 
 #### Inspection이 다루지 않는 내용에만 읽기 모드 사용
 

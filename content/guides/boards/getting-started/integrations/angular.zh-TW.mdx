@@ -23,7 +23,7 @@ title: 在 Angular 中整合
 
    請保持 `@univerjs/design` 與 `@univerjs/ui` 位於產品 UI 樣式之前，以優先定義基礎設計變數。
 
-2. **在 `tsconfig.json` 中啟用 `skipLibCheck`**：Univer 的部分 `.d.ts` 型別宣告引用了 `react` 型別，而 Angular 專案預設不會安裝 `@types/react`。若將 `skipLibCheck` 設為 `false`（或未顯式設定，TypeScript 預設值即為 `false`），`ng serve` 與 `ng build` 會檢查 `node_modules/@univerjs/*` 內的宣告檔並報型別錯誤。請確認 `tsconfig.json` 中已啟用 `"skipLibCheck": true`：
+2. **檢查 React 型別相依性**。部分 Univer 型別宣告會引用 React 型別。若 Angular 專案提示缺少 React 型別，請安裝與目前 React 版本相符的 `@types/react`。若要略過所有宣告檔的型別檢查，也可以在 `tsconfig.json` 中啟用 `skipLibCheck`：
 
    ```json title="tsconfig.json"
    {
@@ -50,7 +50,8 @@ title: 在 Angular 中整合
 
 ```typescript title="univer.component.ts"
 import type { AfterViewInit, ElementRef, OnDestroy } from '@angular/core'
-import { Component, ViewChild } from '@angular/core'
+import { isPlatformBrowser } from '@angular/common'
+import { Component, inject, NgZone, PLATFORM_ID, ViewChild } from '@angular/core'
 import { UniverBoardsPlugin } from '@univerjs-pro/boards'
 import { UniverBoardsUIPlugin } from '@univerjs-pro/boards-ui'
 import BoardsUIZhTW from '@univerjs-pro/boards-ui/locale/zh-TW'
@@ -75,9 +76,16 @@ import UIZhTW from '@univerjs/ui/locale/zh-TW'
 })
 export class UniverComponent implements AfterViewInit, OnDestroy {
   @ViewChild('container') containerRef!: ElementRef<HTMLDivElement>
+  private readonly platformId = inject(PLATFORM_ID)
+  private readonly ngZone = inject(NgZone)
   private univer?: Univer
 
   ngAfterViewInit() {
+    if (!isPlatformBrowser(this.platformId)) return
+    this.ngZone.runOutsideAngular(() => this.initializeUniver())
+  }
+
+  private initializeUniver() {
     const container = this.containerRef.nativeElement
 
     const univer = new Univer({
@@ -120,11 +128,11 @@ export class UniverComponent implements AfterViewInit, OnDestroy {
 
 ### 脫離 `NgZone` 執行以最佳化效能
 
-在基於 Zone.js 的 Angular 應用中，Univer 內部高頻觸發的 `requestAnimationFrame`、計時器與指標事件會持續喚醒 Angular 的全域變更偵測。將初始化邏輯包裹在 `NgZone.runOutsideAngular` 中，可避免多餘的效能開銷（Zoneless 應用無需此步驟）：
+範例在 `NgZone.runOutsideAngular()` 中初始化 Univer，避免頻繁的算繪和指標事件觸發 Angular 變更偵測。未使用 Zone.js 的應用程式可以省略這層呼叫。
 
 ### 伺服器端渲染（`@angular/ssr`）
 
-當專案啟用 `@angular/ssr` 或建置期預渲染時，伺服器環境不存在 `window` 與 Canvas API。請結合 `isPlatformBrowser` 判斷執行平台，確保僅在瀏覽器中初始化編輯器：
+啟用 `@angular/ssr` 或預先算繪時，範例會在 `ngAfterViewInit` 中透過 `isPlatformBrowser()` 判斷執行環境，避免編輯器在伺服器端存取 DOM 和 Canvas。
 
 ### 同伴依賴（Peer dependencies）
 

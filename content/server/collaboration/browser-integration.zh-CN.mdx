@@ -154,18 +154,23 @@ if (!workbook) throw new Error('Document could not be loaded')
 import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
 import '@univerjs-pro/edit-history/facade'
 
-const page = await univerAPI.getUnitHistory(unitId)
-if (page.hasMore) {
-  await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+// 未筛选的列表按时间倒序排列。跳过当前版本，查找上一个版本。
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+while (versions.length < 2 && page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
 }
 
-try {
-  await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
-} catch (error) {
-  if (error instanceof RevisionRestoreReloadError) {
-    // 重新加载 Unit 以同步到 error.committedRevision 后再继续
-    console.warn('Unit reload required after restoring to revision:', error.committedRevision)
-  } else {
+const targetEntry = versions[1]
+if (targetEntry) {
+  try {
+    await univerAPI.restoreUnitRevision(unitId, targetEntry.endRevision)
+  } catch (error) {
+    if (error instanceof RevisionRestoreReloadError) {
+      // 服务端已提交恢复操作，继续编辑前请重新加载该文档。
+      console.warn('Reload required at revision:', error.committedRevision)
+    }
     throw error
   }
 }

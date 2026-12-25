@@ -1,14 +1,14 @@
 ---
 icon: Gauge
 title: 导入导出性能测试报告
-description: "@univerjs-pro/exchange-node 服务端文件转换的测试环境、指标与实测结果，以及适用于多格式的分池规格、子进程隔离与超时控制方案。"
+description: 根据不同规模工作簿的转换耗时和内存占用，配置工作进程池、超时和内存限制。
 ---
 
 本报告记录 `@univerjs-pro/exchange-node` 服务端文件转换的延迟、进程内存占用与生产隔离实践。文中的分池部署、子进程隔离与硬超时策略适用于全部[支持的产品与格式](/server/import-export#supported-formats)；当前实测数据分节覆盖 **Sheets（`.xlsx`）**。
 
 ## 测试环境
 
-每个测试样章都在阿里云第 9 代计算型 ECS 独占节点的独立 Node.js 进程中运行，避免不同规模样章之间的峰值内存（Peak RSS）互相残留。
+每个测试样本都在阿里云第 9 代计算型 ECS 独占节点的独立 Node.js 进程中运行，避免不同规模样本之间的峰值内存（Peak RSS）互相残留。
 
 | 组件 | 配置 |
 | --- | --- |
@@ -27,13 +27,13 @@ description: "@univerjs-pro/exchange-node 服务端文件转换的测试环境�
 
 ## Sheets（`.xlsx`）
 
-### 测试样章
+### 测试样本
 
-每个工作簿为单 Sheet、轻量样式，每行 20 列：17 列静态数据（数值与内联文本）+ 3 列同行公式（`SUM`、四则运算与 `AVERAGE`，占全部单元格的 15%）。
+四个单工作表样本每行有 20 列，其中 17 列是数值或内联文本，另外 3 列使用同行公式（`SUM`、四则运算和 `AVERAGE`），公式单元格占 15%。第五个样本 `realistic-complex-100k` 包含两张工作表、多种样式、合并单元格和跨表公式。
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap">
 
-| 样章 | 文件大小 | 有效单元格数 | 公式数（15%） | 典型业务场景 |
+| 样本 | 文件大小 | 有效单元格数 | 公式数量或类型 | 典型业务场景 |
 | --- | ---: | ---: | ---: | --- |
 | `small-10k` | 66.3 KiB | 10,000（500×20） | 1,500 | 高频中小业务表 |
 | `medium-100k` | 655.1 KiB | 100,000（5,000×20） | 15,000 | 财务与 ERP 报表 |
@@ -46,7 +46,7 @@ description: "@univerjs-pro/exchange-node 服务端文件转换的测试环境�
 ### 测试方法
 
 - **预热**：每个独立进程在采样前先完成预热，避免一次性初始化拉高延迟分位数。
-- **采样**：单并发与多并发（4 并发、8 并发）场景均按每个样章执行 5 轮测量。
+- **采样**：并发请求数为 1、4、8 或 16。每种实际测试的工作簿与并发数组合均测量 5 轮。
 - **默认转换链路**：每轮均直接调用默认 `importBuffer` 与 `exportToBuffer` 接口，导入与导出阶段自动通过内置 Rust 公式引擎重算公式（外部/在线数据源不可用或未开启循环引用迭代计算时沿用已有缓存值）：
 
 ```ts
@@ -71,11 +71,11 @@ const exported = await exportToBuffer(workbook, {
 
 ### 单并发不同规模工作簿（`concurrency = 1`）
 
-下表对比三种规格的单并发端到端 P95 耗时与典型峰值 RSS（含导入与导出两阶段公式重算，1,500 至 150,000 个公式）：
+下表对比四种实例规格的单并发端到端 P95 耗时与典型峰值 RSS（含导入与导出两阶段公式重算，1,500 至 150,000 个公式）：
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
-| 样章 | 2c4g P95 | 4c8g P95 | 8c16g P95 | 16c32g P95 | 峰值 RSS |
+| 样本 | 2c4g P95 | 4c8g P95 | 8c16g P95 | 16c32g P95 | 峰值 RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `small-10k` | 81.6 ms | 78.9 ms | **70.7 ms** | 71.2 ms | 356–397 MiB |
 | `medium-100k` | 661.1 ms | 628.6 ms | 557.2 ms | **535.5 ms** | 541–561 MiB |
@@ -90,7 +90,7 @@ const exported = await exportToBuffer(workbook, {
 
 <div className="[&_code]:whitespace-nowrap [&_td]:whitespace-nowrap">
 
-| 样章 | 规格 | 导入 | 导出 | P95 | 峰值 RSS |
+| 样本 | 规格 | 导入 | 导出 | P95 | 峰值 RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `small-10k` | `2c4g` | 34.3 ms | 42.9 ms | 81.6 ms | 355.8 MiB |
 | `small-10k` | `4c8g` | 34.8 ms | 40.7 ms | 78.9 ms | 374.0 MiB |
@@ -119,7 +119,7 @@ const exported = await exportToBuffer(workbook, {
 
 ### 多并发吞吐表现（4 / 8 / 16 并发，5 轮采样）
 
-下表对比单进程并发（Node.js 默认 libuv 线程池 `UV_THREADPOOL_SIZE=4` 与调大至 `UV_THREADPOOL_SIZE=8`）和常驻子进程 Worker 池（每子进程处理 1 任务），并包含 `importBuffer`/`exportToBuffer`（Workbook API）与 `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）两种接口：
+下表对比单进程并发（Node.js 默认 libuv 线程池 `UV_THREADPOOL_SIZE=4`，另测 8 和 16 个线程）和常驻子进程 Worker 池（每子进程处理 1 任务），并包含 `importBuffer`/`exportToBuffer`（Workbook API）与 `importBufferToSnapshot`/`exportSnapshotToBuffer`（Snapshot API）两种接口：
 
 #### 16 vCPU / 32 GiB（`ecs.c9i.4xlarge`）
 
@@ -239,7 +239,7 @@ export function convertInChild(
 }
 ```
 
-在 `workerScript` 中调用 `@univerjs-pro/exchange-node` 的 `importFile` 与 `exportToFile` 完成转换，通过 `process.send({ ok: true })` 返回结果；若为一次性子进程，发送后主动调用 `process.exit(0)` 退出。
+在 `workerScript` 中调用 `@univerjs-pro/exchange-node` 的 `importFile` 和 `exportToFile` 完成转换。通过 `process.send({ ok: true })` 通知父进程。一次性子进程应等待发送回调完成后再退出，以免结果丢失。
 
 生产环境建议同时落三条运维策略：
 
