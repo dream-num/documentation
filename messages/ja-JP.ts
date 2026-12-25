@@ -43,7 +43,7 @@ const jaJPMessages = {
       userInfo: 'ユーザー',
       content: '文字の内容',
       'user-note':
-        '現在のユーザーの名前を透かしとして表示します。メールアドレス、電話番号、UID には未対応です。サンプル名はプレビューにのみ使用します。',
+        '現在のユーザーの名前を透かしとして表示します。メールアドレス、電話番号、UID には未対応です。サンプル名はプレビュー専用で、エクスポートする設定には含まれません。',
       name: '名前を表示',
       'sample-name': 'サンプル名',
       url: '画像 URL',
@@ -139,8 +139,8 @@ const jaJPMessages = {
       resources: 'リソース',
       'advanced-formula': '高度な数式',
       'range-preprocess': '範囲の前処理',
-      'comment-storage': 'コメントの保存',
-      'comment-server': 'サーバーコメント',
+      'comment-storage': 'コメントのスナップショット',
+      'comment-server': 'サーバー側のコメント',
       toc: '目次',
       callout: 'コールアウト',
       code: 'コードブロック',
@@ -325,7 +325,7 @@ const jaJPMessages = {
     stories: {
       title: '活用例',
       progressTab: 'レポート',
-      quoteTab: '見積もり',
+      quoteTab: 'CRM の見積書',
       teamTab: '共同編集',
       reviewTab: 'AI による変更の確認',
       previous: '前の例',
@@ -342,7 +342,7 @@ const jaJPMessages = {
       quoteLink: 'PDF の注釈',
       teamTitle: 'ボード上でリリースについて相談',
       teamBody:
-        'Ava が Boards のレビュー工程にコメントを残します。Leo がリリースを承認し、スレッドを解決済みにします。',
+        'Ava が Boards のレビュー工程にコメントを残します。Leo がリリースしてよいと返信し、スレッドを解決済みにします。',
       teamLink: 'ボードのコメント',
       reviewTitle: 'エージェントが修正したリリース計画を確認',
       reviewBody:
@@ -407,7 +407,7 @@ const jaJPMessages = {
     projects: 'オープンソースの実装例',
     allProjects: 'すべての実装例',
     openworkspace:
-      '7 つの Office エディターと Drive、Chat、Meet、Mail、Projects、Flows を統合したセルフホスト型ワークスペース。',
+      'AI エージェント、7 つの Office エディター、Drive、Chat、Meet、Mail、Projects、Flows を統合したワークスペースを自社サーバーに構築できます。',
     officelab:
       'GitHub 風のリポジトリで Office ファイルを管理し、AI エージェントの Worktree PR をレビューしてマージできます。',
     copilot: 'React エディターにモデルを接続し、チャットでの質問やファイル編集に対応します。',
@@ -551,7 +551,7 @@ const jaJPMessages = {
     'not-specified': 'このガイドには記載がありません',
     'headless-supported': 'ヘッドレス対応',
     'headless-conditional': '条件付きでヘッドレス対応',
-    'headless-unknown': 'ヘッドレス対応は未確認',
+    'headless-unknown': 'ヘッドレス対応の記載なし',
     'headless-supported-desc':
       '必要な依存関係と Facade 拡張を登録すると、ヘッドレス環境で Univer のコンテンツを操作できます。',
     'headless-render-desc':
@@ -576,7 +576,7 @@ const jaJPMessages = {
     'server-optional-desc': 'Server SDK で機能を拡張できます',
     copied: 'コピーしました',
     locale: 'ロケール',
-    style: 'スタイル',
+    style: 'CSS',
     facade: 'Facade',
     'no-items': '利用可能な項目がありません',
   },

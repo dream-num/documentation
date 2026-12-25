@@ -6,7 +6,7 @@ import FormulaList from './components/formula-list'
 
 Les formules sont une partie centrale de Univer. Les utilisateurs écrivent des formules dans les cellules, et Univer calcule les valeurs. Les fonctions prises en charge correspondent à Excel et couvrent les mathématiques, logiques, texte, date et autres catégories.
 
-Un classeur contenant de nombreuses formules peut occuper le thread principal pendant de longues périodes et ralentir la page. Le calcul de la formule dans un Worker limite l'impact sur le rendu et l'interaction utilisateur. Pour les détails de configuration, voir [Travailleurs du Web](/guides/sheets/getting-started/worker).
+Un classeur contenant de nombreuses formules peut monopoliser le thread principal et ralentir la page. Déporter les calculs dans un Web Worker limite leur impact sur le rendu et les interactions. Pour le configurer, consultez le guide [Web Workers](/guides/sheets/getting-started/worker).
 
 `initialFormulaComputing` contrôle la façon dont les formules sont calculées lorsqu'un classeur est chargé. Si les résultats de la formule stockée sont statiques, `CalculationMode.FORCED` les recalcule. En mode préréglé, la même option est imbriquée sous `formula`.
 
@@ -62,15 +62,15 @@ Enregistrez `UniverFormulaEnginePlugin` depuis `@univerjs/engine-formula` et imp
 
 ## Références entre classeurs
 
-Une formule de livre croisé lit les données d'un autre cahier, par exemple pour totaliser les ventes en `Sales.xlsx` de `Report`. Contrairement à une référence à une autre feuille de calcul dans le même cahier, elle identifie également le classeur source.
+Une formule peut référencer un autre classeur, par exemple pour totaliser dans `Report` les ventes enregistrées dans `Sales.xlsx`. Outre la feuille de calcul, la référence doit alors identifier le classeur source.
 
 ### Syntaxe des références
 
 | Cas | Exemple | Cible |
 | --- | --- | --- |
-| Autre feuille du même classeur | `=SUM(Data!A1:A10)` | Feuille Data du classeur courant |
-| Plage d'un autre classeur | `=SUM('[Sales.xlsx]Data'!A1:A10)` | Feuille Data de Sales.xlsx |
-| Tableau d'un autre classeur | `=SUM(Sales.xlsx!SalesTable[Amount])` | Colonne Amount du tableau SalesTable existant |
+| Autre feuille du même classeur | `=SUM(Data!A1:A10)` | Cellules de la feuille `Data` du classeur actif |
+| Plage d'un autre classeur | `=SUM('[Sales.xlsx]Data'!A1:A10)` | Cellules de la feuille `Data` du classeur `Sales.xlsx` |
+| Tableau d'un autre classeur | `=SUM(Sales.xlsx!SalesTable[Amount])` | Colonne `Amount` du tableau `SalesTable` existant dans le classeur source |
 
 `Sales.xlsx` est un nom de classeur, pas un chemin de fichier ou une URL de téléchargement. L'écriture d'une formule ne lit pas un fichier, le téléchargement d'un classeur Excel, ou se connecter à un éditeur dans une autre page de navigateur. Pour utiliser une référence de table structurée, créez d'abord le [Tableau](/guides/sheets/features/table) correspondant.
 
@@ -107,7 +107,7 @@ await formula.onCalculationResultApplied()
 console.log(resultCell.getValue()) // 300
 ```
 
-`makeCurrent: false` charge le cahier source sans en faire le cahier courant. Continuez à utiliser les poignées explicites `source` et `report`, de sorte qu'un changement du cahier actif n'envoie pas de formule au mauvais cahier.
+L'option `makeCurrent: false` charge le classeur source sans l'activer. Continuez à utiliser les références explicites `source` et `report` afin qu'un changement de classeur actif ne place pas une formule dans le mauvais classeur.
 
 La correspondance des noms est insensible à la casse. Une correspondance des noms complets a priorité; lorsqu'il n'y en a pas, la correspondance ignore les extensions communes Excel telles que `.xlsx` et `.xlsm`. Un nom qui n'existe pas, ou qui correspond à plusieurs classeurs, renvoie `#REF!` . Les noms de sources doivent donc être explicites et uniques.
 
@@ -151,7 +151,7 @@ if (!bound) throw new Error('Could not bind Sales Source')
 resultCell.setFormula("=SUM('[Sales Source]Data'!A1:A2)")
 ```
 
-La répétition d'une liaison identique dans le même cahier est idempotent. Passez `qualifier` sans crochets ou guillemets, et n'utilisez pas d'entier positif comme `1` ou `2`. Excel réserve ces numéros pour les emplacements de liens externes, pas pour les ID de documents d'application. Les liens externes importés Excel nécessitent également leurs ressources de liens; copier le texte de la formule seule est insuffisant.
+Répéter la même liaison dans un classeur ne modifie pas le résultat. Passez `qualifier` sans crochets ni guillemets. Évitez les entiers positifs comme `1` ou `2`, qu'Excel réserve aux emplacements des liens externes. Ils ne désignent pas les documents de votre application. Les liens importés depuis Excel nécessitent également les ressources associées. Copier uniquement le texte de la formule ne suffit pas.
 
 ### Mettre à jour, enregistrer et décharger
 
@@ -166,7 +166,7 @@ await formula.onCalculationResultApplied()
 console.log(resultCell.getValue()) // 350
 ```
 
-Enregistrer la cible avec `report.save()` pour préserver l'instantané complet, y compris ses ressources de référence. Enregistrer seulement le texte de la formule cellulaire perd la correspondance entre les noms publics et les identifiants sources. Enregistrer et charger les données du classeur source séparément.
+Enregistrez le classeur cible avec `report.save()` pour conserver l'instantané complet, y compris les ressources de liaison des références. Si vous enregistrez uniquement le texte de la formule d'une cellule, vous perdez la correspondance entre les noms publics et les identifiants des sources. Enregistrez et chargez les données des classeurs sources séparément.
 
 Après le déchargement d'un classeur source, les références ordinaires aux classeurs chargés ne peuvent plus le lire. Les références externes continuent à calculer uniquement lorsque les fournisseurs de données configurés et les caches disponibles fournissent les données requises. Une liaison ne contient aucune donnée source et ne garantit pas le calcul hors ligne. Un résultat précédemment affiché ne prouve pas que les données sont courantes.
 
@@ -192,7 +192,7 @@ Une référence 3D couvre des feuilles de calcul consécutives dans un classeur.
 =SUM('Jan':'Mar'!B2)
 ```
 
-La plage comprend `Jan`, `Mar` et chaque feuille entre eux, dans l'ordre du cahier plutôt que l'ordre alphabétique. La réorganisation des feuilles de calcul peut changer ce que les agrégats de la plage, ainsi confirmer la plage après la réorganisation.
+La plage comprend `Jan`, `Mar` et toutes les feuilles qui les séparent dans l'ordre du classeur, indépendamment de l'ordre alphabétique. Vérifiez la plage après avoir déplacé des feuilles, car ce déplacement peut modifier les données agrégées.
 
 ## Fonctions de formule prises en charge
 
@@ -323,7 +323,7 @@ univerAPI.addEvent(univerAPI.Event.LifeCycleChanged, ({ stage }) => {
 
 ### Calcul itératif [#iterative-calculation]
 
-Le calcul itératif est un réglage de niveau du cahier, stocké dans le champ `calculationSettings` de son instantané. Il est désactivé par défaut, de sorte que les formules circulaires gardent leurs valeurs mises en cache, ou zéro quand aucune valeur n'est mise en cache. Activez-le pour les modèles qui contiennent intentionnellement des références circulaires.
+Les paramètres de calcul itératif sont enregistrés dans `calculationSettings` dans l'instantané du classeur. Par défaut, le calcul itératif est désactivé. Les formules circulaires conservent alors leur valeur en cache ou renvoient zéro en l'absence de valeur. Activez cette option pour les modèles qui utilisent volontairement des références circulaires.
 
 | Option | Valeur par défaut | Comportement |
 | --- | --- | --- |

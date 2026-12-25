@@ -10,7 +10,7 @@ Lorsqu'une commande CLI s'exécute, la partie chère n'est généralement pas l'
 Deux fonctionnalités Runtime[^live-runtime] effectuent ce travail, et cette page couvre les deux:
 
 - `@univer-cli/univer-collaboration-runtime` charge une unité et l'actionne dans le processus actuel;
-- `@univer-cli/univer-collaboration-runtime-pool` place les Runtimes dans les travailleurs et loue, réutilise et les retire par identité de l'unité.
+- `@univer-cli/univer-collaboration-runtime-pool` héberge les environnements d'exécution dans des workers. Il les attribue, les réutilise et les libère en fonction de l'identité de chaque unité.
 
 Un Worker Runtime survit à travers les invocations de CLI seulement quand un processus de longue durée le possède. Dans cette architecture, ce propriétaire est un démon local.
 
@@ -24,7 +24,7 @@ La réutilisation dépend de la séparation de trois vies :
 | Processus Daemon | Première requête ou démarrage direct | Arrêt, redémarrage de mise à niveau ou crash | Pool Runtime, handlers métier, socket local |
 | Worker Runtime | Première rencontre d'une clé par le pool | Éviction TTL/LRU[^runtime-cache], invalidation, arrêt du daemon ou crash Worker | Un Worker, un handle backend, une Unit chargée et son état collaboratif |
 
-Une règle de propriété régit la conception : **l'ICL fait un appel, le démon possède la piscine, la piscine possède les travailleurs, et chaque travailleur possède un Runtime.**
+**La CLI envoie une requête. Le démon gère le pool, le pool gère les workers et chaque worker gère un environnement d'exécution.**
 
 <Mermaid chart={"flowchart LR\n  CLI1[Appel CLI 1<br/>éphémère] -->|Requête JSON| D[Daemon<br/>propriétaire durable]\n  CLI2[Appel CLI 2<br/>éphémère] -->|Requête JSON| D\n  CLIN[Appel CLI N<br/>éphémère] -->|Requête JSON| D\n\n  D --> P[Pool Collaboration Runtime]\n  P -->|key: Unit A| WA[Worker A]\n  P -->|key: Unit B| WB[Worker B]\n  WA --> RA[Runtime A<br/>Unit A chargée]\n  WB --> RB[Runtime B<br/>Unit B chargée]\n  RA --> BA[Backend A]\n  RB --> BB[Backend B]\n  BA --> DS[(Serveur collaboratif<br/>ou autre source)]\n  BB --> DS"} />
 
@@ -118,26 +118,26 @@ try {
 }
 ```
 
-`key` identifie quel Runtime réutiliser; ce n'est pas seulement un argument de requête. La même clé doit toujours signifier la même unité, la même chaîne d'état de collaboration, et une sémantique d'initialisation compatible. Une unité simple et un brouillon Worktree doivent utiliser des clés différentes même lorsqu'ils partagent le même `unitId`.
+La valeur de `key` détermine quel environnement réutiliser. Une clé doit toujours désigner la même unité, la même chaîne d'états collaboratifs et des paramètres d'initialisation compatibles. Utilisez des clés distinctes pour l'unité d'origine et son brouillon Worktree, même s'ils partagent le même `unitId`.
 
-La piscine a quatre comportements qui déterminent la réutilisation:
+Le pool applique quatre règles de réutilisation.
 
-- Un seul bail contient une clé à la fois. Les demandes simultanées attendent dans l'ordre de FIFO, de sorte que deux appels ne peuvent pas modifier simultanément le même état en direct;
-- `release()` retourne un Runtime de confiance au cache inactif, où la prochaine requête pour cette clé peut la réutiliser;
-- `invalidate()` marque l'état comme n'étant plus digne de confiance. Le Worker et son Runtime sont détruits, et la demande suivante effectue une charge froide;
-- TTL et LRU peuvent évincer les Runtimes inactifs. Délais dépassés, crashes Worker et erreurs de protocole invalident aussi l'instance.
+- Une seule requête à la fois peut réserver une clé. Les autres attendent dans leur ordre d'arrivée pour éviter que deux appels modifient simultanément le même état.
+- `release()` remet un environnement fiable dans le cache des instances inactives. La prochaine requête portant sur cette clé peut le réutiliser.
+- `invalidate()` signale que l'état n'est plus fiable. Le worker et son environnement sont détruits. La prochaine requête recharge les données.
+- Les politiques TTL et LRU peuvent évincer les instances inactives. Un dépassement de délai, un arrêt inattendu du worker ou une erreur de protocole invalide également l'instance.
 
-Si le pool lui-même vit à l'intérieur d'un processus CLI à courte durée de vie, cependant, la réutilisation ne peut toujours pas franchir les limites des commandes :
+Si le pool appartient à un processus de la CLI qui se termine après chaque commande, les commandes suivantes ne peuvent pas le réutiliser.
 
 <Mermaid chart={"flowchart LR\n  subgraph C1[Appel CLI 1]\n    P1[Pool 1] --> W1[Worker A] --> R1[Runtime A]\n  end\n\n  X1[La CLI quitte] -.->|Le pool ferme et son Worker quitte| C1\n\n  subgraph C2[Appel CLI 2]\n    P2[Nouveau Pool 2] --> W2[Nouveau Worker A] --> R2[Runtime A rechargé]\n  end\n\n  X1 --> C2"} />
 
-Les travailleurs assurent l'isolement des processus pour le Runtime, le leasing exclusif et la résiliation en cas d'échec. Pour réutiliser les travailleurs à travers les invocations CLI, le pool a encore besoin d'un propriétaire qui survive à toute commande.
+Les workers isolent chaque environnement dans un processus, en garantissent l'usage exclusif et permettent de l'arrêter en cas d'échec. Pour réutiliser les workers entre plusieurs appels à la CLI, le processus qui gère le pool doit rester actif entre les commandes.
 
 ## Étape 3 : confier le pool au Daemon
 
-Le démon est un processus local sur demande Node.js. Le CLI l'appelle à travers une socket Unix ou une pipe nommée Windows. Quitter le CLI ne met pas fin au démon, de sorte que sa piscine, les travailleurs, et les Runtimes inactif restent en vie.
+Le démon est un processus Node.js local lancé à la demande. La CLI communique avec lui via un socket Unix ou un canal nommé Windows. Quand la CLI se termine, le démon, son pool, ses workers et les environnements inactifs restent disponibles.
 
-Créer le pool une fois dans l'entrée du démon, puis acquérir un bail dans chaque gestionnaire d'entreprise:
+Créez le pool une seule fois au démarrage du démon. Chaque gestionnaire de requêtes peut ensuite réserver un environnement d'exécution.
 
 ```ts title="daemon-entry.ts"
 import { createDaemonServer, DAEMON_SOCKET_ENV } from "@univer-cli/daemon";
@@ -185,7 +185,7 @@ server.handle("unit.execute", async (payload) => {
 await server.listen();
 ```
 
-L'application définit `parseExecuteRequest()` et les règles `targetKey`. Le démon fournit le transport local et la gestion du cycle de vie seulement; il ne comprend pas les unités, les Runtimes, ou le protocole de collaboration. La fermeture du démon doit appeler `pool.close()`, si inactif et actif Travailleurs ont un propriétaire final clair. Dans cet exemple, `commitWithPull()` gère la séquence de traction et de commit après `pull-required` puis vérifie le statut de commit final. Toute erreur non gérée invalide le bail actuel, ce qui maintient l'exemple prudent.
+L'application définit `parseExecuteRequest()` et les règles de `targetKey`. Le démon assure uniquement le transport local et la gestion du cycle de vie. Il ne connaît ni les unités, ni les environnements d'exécution, ni le protocole de collaboration. À l'arrêt du démon, appelez `pool.close()` pour fermer les workers actifs et inactifs. Dans cet exemple, `commitWithPull()` récupère les changements après `pull-required`, effectue le commit et vérifie son état final. Par précaution, toute erreur non gérée invalide la réservation en cours.
 
 Une commande CLI ordinaire envoie maintenant une demande d'affaires au démon :
 
@@ -207,7 +207,7 @@ const result = await client.request("unit.execute", {
 });
 ```
 
-Lorsque la socket n'existe pas, le client démarre l'entrée de démon configuré, attend l'identité et le protocole poignée de main, puis envoie la requête. Si un démon compatible est déjà en cours d'exécution, le client la réutilise directement.
+Si le socket n'existe pas, le client lance le démon configuré, attend la vérification de l'identité et la négociation du protocole, puis envoie la requête. Si un démon compatible est déjà actif, le client le réutilise directement.
 
 ## Étape 4 : comparer première requête et suivantes
 
@@ -244,7 +244,7 @@ Quatre règles décrivent le comportement du système :
 1. **Demandes simultanées pour la même clé d'attente.** Un Runtime en direct appartient à un bail à la fois, de sorte que les appels interleaved ne peuvent pas modifier l'état de collaboration.
 2. **Des clés différentes s'exécutent en parallèle dans des Workers différents.** Chaque clé résidente coûte un Worker et un Runtime propres.
 3. **Seul un état de confiance peut être réutilisé.** Appelez `release()` après une opération réussie et les mutations locales ont été effacées. Appelez `invalidate()` après une panne, un crash ou une erreur de protocole, ou chaque fois que l'application ne peut pas confirmer l'état local.
-4. **La responsabilité de l'arrêt est dirigée vers le bas.** Le CLI remplit une demande; démon stopdown appelle `pool.close()`; le pool résilie les travailleurs et ferme leurs Runtimes et leurs moteurs.
+4. **Chaque composant ferme les ressources dont il est responsable.** La CLI termine sa requête. À son arrêt, le démon appelle `pool.close()`. Le pool arrête les workers et ferme leurs environnements d'exécution et leurs backends.
 
 Pour les commandes à basse fréquence où la latence unique est acceptable, l'utilisation directe de `@univer-cli/univer-collaboration-runtime` est l'option la plus simple. Combinez le démon avec `@univer-cli/univer-collaboration-runtime-pool` uniquement lorsque les mesures montrent que le chargement répété est le coût dominant et que l'application peut accepter un processus résident et son utilisation de mémoire.
 

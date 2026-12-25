@@ -1,38 +1,38 @@
 ---
 icon: Workflow
-title: Reutilización de Runtime y Daemon
+title: Reutilizar entornos de ejecución con un daemon
 description: Descubre cómo un proceso en segundo plano gestiona los procesos de trabajo para reutilizar documentos entre llamadas a la CLI.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
-Cuando un comando CLI funciona, la parte costosa generalmente no es el análisis de argumentos. Está convirtiendo un Unit[^document-unit] en un Univer vivo que se puede leer y escribir: crear Univer, instalar plugins, abrir la colaboración backend, cargar el control, aplicar cambios, y esperar a que las fórmulas terminen de calcular.
+Al iniciar un comando de la CLI, la mayor parte del tiempo se dedica a abrir una unidad[^document-unit] para leerla y modificarla. La CLI crea una instancia de Univer, registra los plugins, se conecta al servicio de colaboración, carga el punto de control, aplica los conjuntos de cambios posteriores y espera a que termine el cálculo de las fórmulas.
 
-Dos capacidades Runtime[^live-runtime] realizan este trabajo, y esta página cubre ambas:
+Dos paquetes permiten gestionar el entorno de ejecución[^live-runtime] que realiza estas operaciones.
 
-- `@univer-cli/univer-collaboration-runtime` carga una Unidad y opera en ella en el proceso actual;
-- `@univer-cli/univer-collaboration-runtime-pool` coloca Tiempos de ejecución en los trabajadores y arrenda, reutiliza y los retira por identidad de unidad.
+- `@univer-cli/univer-collaboration-runtime` carga una unidad y permite trabajar con ella en el proceso actual.
+- `@univer-cli/univer-collaboration-runtime-pool` gestiona un conjunto de procesos worker, denominado pool. Cada worker aloja un entorno de ejecución que el pool asigna, reutiliza y retira según la identidad de la unidad.
 
-Un Worker Runtime sobrevive a través de invocaciones CLI sólo cuando un proceso de larga vida lo posee. En esta arquitectura, ese propietario es un daemon local.
+Para conservar un entorno de ejecución entre invocaciones de la CLI se necesita un proceso que permanezca activo. En esta arquitectura, un daemon local se encarga de ello.
 
 ## Tres ciclos de vida
 
-Reutilizar depende de mantener tres vidas separadas:
+Para entender la reutilización, conviene distinguir los ciclos de vida de los tres componentes.
 
-| Objeto | Creación | Fin | Posee |
+| Componente | Inicio | Fin | Recursos que gestiona |
 | --- | --- | --- | --- |
-| Proceso CLI | En cada comando | Después de imprimir el resultado | Argumentos, una solicitud y formato de salida |
-| Proceso Daemon | Primera solicitud o inicio directo | Parada, reinicio por actualización o fallo | Pool Runtime, handlers de negocio y socket local |
-| Worker Runtime | Primer encuentro de una clave en el pool | Expulsión TTL/LRU[^runtime-cache], invalidación, cierre daemon o fallo Worker | Un Worker, un handle backend, una Unit cargada y estado colaborativo |
+| Proceso de la CLI | Cada vez que se ejecuta un comando | Al mostrar el resultado | Argumentos, una solicitud y formato de salida |
+| Daemon | Al recibir la primera solicitud o al iniciarlo directamente | Al detenerlo, reiniciarlo para una actualización o producirse un fallo | Pool de entornos, manejadores de la aplicación y socket local |
+| Entorno de ejecución del worker | Cuando el pool recibe una clave por primera vez | Al retirar la entrada por TTL o LRU[^runtime-cache], invalidarla, detener el daemon o fallar el worker | Un proceso worker, una conexión con el backend, una unidad cargada y su estado de colaboración |
 
-Una regla de propiedad gobierna el diseño: **el CLI hace una llamada, el daemon posee la piscina, la piscina es dueña de Trabajadores, y cada Trabajador posee un Runtime.**
+**La CLI realiza una sola llamada. El daemon administra el pool, el pool administra los procesos worker y cada worker gestiona un entorno de ejecución.**
 
 <Mermaid chart={"flowchart LR\n  CLI1[Invocación CLI 1<br/>breve] -->|Solicitud JSON| D[Daemon<br/>propietario duradero]\n  CLI2[Invocación CLI 2<br/>breve] -->|Solicitud JSON| D\n  CLIN[Invocación CLI N<br/>breve] -->|Solicitud JSON| D\n\n  D --> P[Pool Collaboration Runtime]\n  P -->|key: Unit A| WA[Worker A]\n  P -->|key: Unit B| WB[Worker B]\n  WA --> RA[Runtime A<br/>Unit A cargada]\n  WB --> RB[Runtime B<br/>Unit B cargada]\n  RA --> BA[Backend A]\n  RB --> BB[Backend B]\n  BA --> DS[(Servidor colaborativo<br/>u otra fuente)]\n  BB --> DS"} />
 
-El daemon sólo adelanta las peticiones JSON que la aplicación define. instantáneas, cambios y bloques son leídos por el backend dentro del Worker, por lo que nunca pasan por el CLI o el daemon.
+El daemon solo reenvía las solicitudes JSON definidas por la aplicación. El backend lee las instantáneas, los conjuntos de cambios y los bloques dentro del worker, sin que estos datos pasen por la CLI ni por el daemon.
 
-## Paso 1: cargar Runtime en cada orden
+## Paso 1. Cargar un entorno por cada comando de la CLI
 
-La implementación más simple crea `@univer-cli/univer-collaboration-runtime` dentro de una acción Commander y la cierra cuando la operación completa:
+La implementación más sencilla crea un entorno con `@univer-cli/univer-collaboration-runtime` dentro de una acción de Commander y lo cierra al finalizar la operación.
 
 ```ts
 const runtime = await runtimeFactory.load(unitId, unitType);
@@ -57,27 +57,27 @@ try {
 }
 ```
 
-`runtimeFactory` viene de `createUniverCollaborationRuntimeFactory()`. De carga a cierre, un Runtime está obligado a exactamente una Unidad y mantiene la revisión actual de la Unidad, mutaciones pendientes, cambios en espera, y estado de conflicto. El callador también debe comprobar el estado de compromiso final: sólo `confirmed` y `nothing-to-commit` significan que la operación ha terminado.
+`createUniverCollaborationRuntimeFactory()` proporciona `runtimeFactory`. Desde la carga hasta el cierre, cada entorno está asociado a una sola unidad y conserva su revisión actual, las mutaciones pendientes, los conjuntos de cambios en espera y el estado de los conflictos. Comprueba siempre el estado final de la confirmación. Solo `confirmed` y `nothing-to-commit` indican que la operación ha terminado.
 
-Una llamada `load()` hace más que leer un archivo. Realiza los siguientes pasos para:
+La llamada a `load()` sigue estos pasos en orden.
 
-1. Abrir el backend colaborativo de la aplicación;
-2. Crear headless Univer e instalar colaboración;
-3. Cargar UnitData o un punto de control Snapshot;
-4. Reproducir sus cambios;
-5. Obtener y reproducir el intervalo hasta la última revisión remota;
-6. Esperar la aplicación de los resultados más recientes de los módulos de fórmulas instalados;
-7. Devolver un Runtime listo para `execute()`, `pull()` y `commit()`.
+1. Abre el backend de colaboración que proporciona la aplicación.
+2. Crea una instancia de Univer sin interfaz gráfica e instala las funciones de colaboración.
+3. Carga un punto de control en formato UnitData o Snapshot.
+4. Reproduce los conjuntos de cambios incluidos en el punto de control.
+5. Obtiene y reproduce los cambios desde el punto de control hasta la última revisión remota.
+6. Espera a que se apliquen los resultados más recientes de los módulos de fórmulas instalados.
+7. Devuelve un entorno listo para ejecutar `execute()`, `pull()` y `commit()`.
 
-Una invocación completa procede de la siguiente manera:
+El diagrama muestra el ciclo completo de una invocación independiente.
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  actor User as Usuario\n  participant CLI as Proceso CLI\n  participant RT as Collaboration Runtime\n  participant U as headless Univer\n  participant B as Backend\n\n  User->>CLI: Ejecutar comando\n  CLI->>CLI: Iniciar Node.js, cargar módulos, analizar argumentos\n  CLI->>RT: factory.load(unitId, unitType)\n  RT->>B: Abrir y leer punto de control / cambios\n  RT->>U: Crear Univer, instalar plugins, cargar y reproducir Unit\n  RT->>U: Esperar fórmulas\n  RT-->>CLI: Runtime listo\n  CLI->>RT: pull()\n  CLI->>RT: execute()\n  opt Operación de escritura\n    CLI->>RT: commit()\n    RT->>B: Enviar cambios\n  end\n  CLI->>RT: close()\n  RT->>B: Cerrar handle backend\n  RT->>U: Liberar Univer\n  CLI-->>User: Imprimir y salir"} />
 
-La propiedad es directa aquí, y un fallo no deja ningún estado atrás, por lo que este arreglo se adapta a comandos de baja frecuencia y tareas de un solo paso. El costo es que el siguiente comando CLI inicia un nuevo proceso Node.js y repite toda la secuencia de carga, por lo tanto no puede reutilizar el Univer e Unit declara que el comando anterior construido.
+Esta opción resulta adecuada para comandos poco frecuentes y tareas puntuales. El proceso gestiona directamente los recursos y un fallo no deja estado residual. Sin embargo, cada comando inicia otro proceso de Node.js y repite toda la carga. No se conservan la instancia de Univer ni el estado de la unidad del comando anterior.
 
-## Paso 2: alojar Runtime en un pool de Workers
+## Paso 2. Alojar los entornos en un pool de procesos worker
 
-`@univer-cli/univer-collaboration-runtime-pool` mantiene un proceso independiente de Trabajador y Collaboration Runtime para cada llave residente. La aplicación proporciona una entrada de Trabajador; el backend, credenciales y Univer son todas creadas dentro del Trabajador:
+`@univer-cli/univer-collaboration-runtime-pool` mantiene un proceso worker y un entorno de colaboración independientes por cada clave en memoria. La aplicación proporciona el punto de entrada del worker. El backend, las credenciales y la instancia de Univer se crean dentro del worker.
 
 ```ts title="collaboration-worker.ts"
 import { defineUniverCollaborationRuntimeWorker } from "@univer-cli/univer-collaboration-runtime-pool";
@@ -89,9 +89,9 @@ export default defineUniverCollaborationRuntimeWorker({
 });
 ```
 
-La entrada de Worker debe apuntar a un archivo JavaScript ESM construido. `init` es enviado al Trabajador sólo en una creación fría, y debe ser compatible con clon estructurado.
+El punto de entrada del worker debe apuntar a un archivo JavaScript compilado en formato ESM. `init` solo se envía al crear el worker desde cero y debe ser compatible con el algoritmo de clonación estructurada.
 
-El callador no necesita diseñar una capa RPC Runtime separada. El contrato de arrendamiento ya proxie las API públicas, incluyendo `getState()`, `execute()`, `fetch()`, `pull()`, `commit()`, y `exportUnitData()`:
+El objeto de reserva (`lease`) actúa como proxy de las API públicas del entorno, entre ellas `getState()`, `execute()`, `fetch()`, `pull()`, `commit()` y `exportUnitData()`. No hace falta implementar otra capa RPC.
 
 ```ts
 import { createUniverCollaborationRuntimePool } from "@univer-cli/univer-collaboration-runtime-pool";
@@ -118,26 +118,26 @@ try {
 }
 ```
 
-`key` identifica qué Runtime reutilizar; no es simplemente un argumento de consulta. La misma clave siempre debe significar la misma Unidad, la misma cadena del estado de colaboración, y semántica de inicialización compatible. Una unidad simple y un borrador Worktree deben usar diferentes claves incluso cuando comparten el mismo `unitId`.
+`key` identifica el entorno que se va a reutilizar. Una misma clave debe corresponder siempre a la misma unidad, a la misma secuencia de estados de colaboración y a una configuración de inicio compatible. Una unidad original y un borrador de Worktree deben tener claves distintas aunque compartan el mismo `unitId`.
 
-La piscina tiene cuatro comportamientos que determinan la reutilización:
+El pool aplica cuatro reglas de reutilización.
 
-- Sólo un contrato de arrendamiento tiene una llave a la vez. Las solicitudes simultáneas esperan en orden FIFO, por lo que dos llamadas no pueden modificar el mismo estado en vivo simultáneamente;
-- `release()` devuelve un tiempo de ejecución confiable al caché de ocio, donde la siguiente solicitud para esa clave puede reutilizarla;
-- `invalidate()` marca el estado como ya no confiable. El trabajador y su tiempo de ejecución son destruidos, y la siguiente petición realiza una carga fría;
-- TTL y LRU pueden expulsar Runtimes inactivos. Tiempos agotados, fallos Worker y errores de protocolo también invalidan la instancia.
+- Solo puede haber una reserva activa por clave. Las solicitudes simultáneas esperan por orden de llegada (FIFO), lo que impide que dos llamadas modifiquen el mismo estado a la vez.
+- `release()` devuelve el entorno a la caché de entornos inactivos si su estado es fiable. La siguiente solicitud con esa clave puede reutilizarlo.
+- `invalidate()` indica que el estado ya no es fiable. Se destruyen el worker y su entorno. La siguiente solicitud deberá cargarlos desde cero.
+- Las políticas TTL y LRU permiten retirar los entornos inactivos. Los tiempos de espera agotados, los fallos del worker y los errores de protocolo también invalidan la instancia actual.
 
-Si la piscina vive dentro de un proceso CLI de corta duración, sin embargo, la reutilización todavía no puede cruzar los límites del comando:
+Si creas el pool dentro del proceso de un comando de la CLI, el pool se cierra al terminar el comando y no se puede reutilizar en el siguiente.
 
 <Mermaid chart={"flowchart LR\n  subgraph C1[Invocación CLI 1]\n    P1[Pool 1] --> W1[Worker A] --> R1[Runtime A]\n  end\n\n  X1[La CLI termina] -.->|El pool cierra y su Worker termina| C1\n\n  subgraph C2[Invocación CLI 2]\n    P2[Nuevo Pool 2] --> W2[Nuevo Worker A] --> R2[Runtime A recargado]\n  end\n\n  X1 --> C2"} />
 
-Los trabajadores proporcionan aislamiento de proceso para el tiempo de ejecución, arrendamiento exclusivo y terminación en el fracaso. Para reutilizar a los trabajadores a través de las invocaciones CLI, la piscina todavía necesita un propietario que sobrevive cualquier comando individual.
+Los workers aíslan cada entorno en un proceso independiente, garantizan el acceso exclusivo y pueden terminarse en caso de fallo. Para reutilizar los workers entre invocaciones de la CLI, el proceso que gestiona el pool debe seguir activo al terminar cada comando.
 
-## Paso 3: usar Daemon como propietario duradero
+## Paso 3. Mantener el pool activo con un daemon
 
-El daemon es un proceso local Node.js a pedido. El CLI lo llama a través de un socket Unix o una tubería llamada Windows. Salir el CLI no termina el daemon, por lo que su piscina, los trabajadores y los tiempos de ejecución ociosos permanecen vivos.
+El daemon es un proceso local de Node.js que se inicia bajo demanda. La CLI se comunica con él mediante un socket Unix o una canalización con nombre de Windows. Al salir de la CLI, el daemon, el pool, los workers y los entornos inactivos siguen disponibles.
 
-Crear la piscina una vez en la entrada de daemon, luego adquirir un contrato de arrendamiento en cada manejador de negocios:
+Crea el pool una sola vez en el punto de entrada del daemon y solicita una reserva en cada manejador de la aplicación.
 
 ```ts title="daemon-entry.ts"
 import { createDaemonServer, DAEMON_SOCKET_ENV } from "@univer-cli/daemon";
@@ -185,9 +185,9 @@ server.handle("unit.execute", async (payload) => {
 await server.listen();
 ```
 
-La aplicación define `parseExecuteRequest()` y las reglas `targetKey`. El daemon sólo proporciona transporte local y gestión del ciclo de vida; no entiende Unidades, Tiempos de ejecución, o el protocolo de colaboración. Cerrar el daemon debe llamar `pool.close()`, por lo que los trabajadores activos y ociosos tienen un dueño final claro. En este ejemplo, `commitWithPull()` maneja la secuencia de atracción y compromiso después de `pull-required` y comprueba el estado de compromiso final.
+La aplicación define `parseExecuteRequest()` y las reglas de `targetKey`. El daemon solo se ocupa del transporte local y del ciclo de vida. Desconoce las unidades, los entornos y el protocolo de colaboración. Al detenerlo, llama a `pool.close()` para cerrar tanto los workers activos como los inactivos. En este ejemplo, `commitWithPull()` sincroniza y vuelve a confirmar los cambios tras recibir `pull-required` y comprueba el estado final. Por precaución, cualquier error sin gestionar invalida la reserva actual.
 
-Un comando CLI ordinario envía ahora una solicitud de negocio al daemon:
+Cada comando de la CLI envía ahora una única solicitud al daemon.
 
 ```ts
 import { createDaemonClient } from "@univer-cli/daemon";
@@ -207,54 +207,54 @@ const result = await client.request("unit.execute", {
 });
 ```
 
-Cuando el socket no existe, el cliente comienza la entrada de daemon configurada, espera el apretón de manos de identidad y protocolo, y luego envía la solicitud. Si un daemon compatible ya está funcionando, el cliente la reutiliza directamente.
+Si el socket no existe, el cliente inicia el daemon desde el punto de entrada configurado, espera a que se verifiquen la identidad y el protocolo y envía la solicitud. Si ya hay un daemon compatible en ejecución, el cliente lo reutiliza.
 
-## Paso 4: comparar primera solicitud y siguientes
+## Paso 4. Comparar la primera solicitud con las siguientes
 
-El primer acceso a una clave sigue el camino frío: el daemon puede tener que empezar, y la piscina debe crear un Worker y un Runtime.
+El primer acceso a una clave requiere una carga en frío. Puede que haya que iniciar el daemon y el pool debe crear un worker y su entorno de ejecución.
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as Primera invocación CLI\n  participant D as Daemon\n  participant P as Pool Runtime\n  participant W as Worker A\n  participant R as Runtime A\n  participant B as Backend\n\n  CLI->>D: unit.execute(target A)\n  Note over CLI,D: Iniciar daemon si falta el socket\n  D->>P: acquire(key A, init)\n  P->>W: Crear Worker y cargar entrada\n  W->>R: createRuntime(init)\n  R->>B: Abrir backend, leer punto de control / cambios\n  R->>R: Crear Univer, cargar Unit, esperar fórmulas\n  R-->>P: Runtime listo\n  P-->>D: Lease A\n  D->>R: pull → execute → commit\n  D->>P: release()\n  Note over P,R: Worker A y Runtime A quedan en caché inactiva\n  D-->>CLI: Resultado JSON\n  Note over CLI: La CLI termina, daemon / Worker siguen vivos"} />
 
-El acceso posterior a la misma llave sigue el camino caliente. El proceso CLI comienza de nuevo, pero la carga de Runtime costosa no se repite:
+En los accesos posteriores a la misma clave, el proceso de la CLI vuelve a iniciarse, pero se evita repetir la carga del entorno si sigue disponible.
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as Invocación CLI posterior\n  participant D as Daemon activo\n  participant P as Pool Runtime\n  participant R as Runtime A cargado\n\n  CLI->>D: unit.execute(target A)\n  D->>P: acquire(key A, init)\n  P-->>D: Acierto de caché, devolver Lease A\n  D->>R: pull()\n  Note over R: Sincronizar cambios remotos durante la inactividad\n  D->>R: execute()\n  opt Operación de escritura\n    D->>R: commit()\n  end\n  D->>P: release()\n  D-->>CLI: Resultado JSON\n  Note over CLI,R: La CLI termina, Runtime A sigue vivo"} />
 
-Reutilización se aplica a un Runtime en vivo que ya ha sido creado y cargado. No evita la coherencia de la colaboración. Después de adquirir un contrato de arrendamiento, el llamante normalmente debe llamar a `pull()`; después de `commit()`, debe inspeccionar el estado final y manejar `pull-required`, `retry`, `unknown`, o `conflict`.
+Al reutilizar un entorno ya cargado se mantienen las garantías de coherencia de la colaboración. Normalmente, después de obtener una reserva debes llamar a `pull()`. Tras `commit()`, revisa el estado final y gestiona los resultados `pull-required`, `retry`, `unknown` y `conflict`.
 
-## Costes que desaparecen y permanecen
+## Costes de cada estrategia
 
-| Coste | Cargar directamente cada vez | Daemon + pool Worker |
+| Coste | Carga directa en cada comando | Daemon con pool de workers |
 | --- | --- | --- |
-| Inicio CLI, argumentos, salida | Cada vez | Cada vez |
-| Solicitud/respuesta JSON por socket | Ninguno | Cada vez |
-| Inicio daemon y módulos | Ninguno | Primera solicitud o reinicio |
-| Inicio Worker y entrada | Sin Worker | Creación fría por clave |
-| Crear Univer e instalar plugins | Cada vez | Creación fría por clave |
-| Punto de control, cambios iniciales, espera de fórmulas | Cada vez | Creación fría por clave |
-| `pull()` de cambios durante inactividad | Cada vez | Normalmente cada vez |
-| `execute()` y `commit()` | Cada vez | Cada vez |
-| Memoria inactiva, handle backend, proceso Worker | Liberados al salir | Retenidos hasta expulsión, invalidación o cierre daemon |
+| Iniciar la CLI, interpretar argumentos y mostrar el resultado | Siempre | Siempre |
+| Enviar y recibir JSON por el socket local | Nunca | Siempre |
+| Iniciar el daemon y cargar sus módulos | Nunca | En la primera solicitud o tras un reinicio |
+| Iniciar el worker y cargar su punto de entrada | No se usa ningún worker | Al crear una entrada para la clave |
+| Crear la instancia de Univer e instalar plugins | Siempre | Al crear una entrada para la clave |
+| Cargar el punto de control, reproducir los cambios iniciales y esperar a las fórmulas | Siempre | Al crear una entrada para la clave |
+| Ejecutar `pull()` para obtener los cambios realizados durante la inactividad | Siempre | Normalmente en cada solicitud |
+| Ejecutar `execute()` y `commit()` | Siempre | Siempre |
+| Memoria inactiva, conexión con el backend y proceso worker | Se liberan al terminar el comando | Se conservan hasta retirar o invalidar la entrada o detener el daemon |
 
-Reuse trades de memoria residente y Worker cuenta para una menor latencia de inicio en llamadas posteriores. Set `idleTtlMs`, `maxEntries` , el tiempo libre , y el tiempo de funcionamiento de los eventos de la piscina y latencia medida , en lugar de retener cada unidad indefinidamente .
+Mantener los entornos y los workers en memoria acelera las llamadas posteriores. Usa los eventos del pool y las mediciones de latencia para configurar `idleTtlMs`, `maxEntries` y los tiempos de espera para abrir unidades y ejecutar operaciones. Estos límites permiten liberar los recursos de las unidades inactivas.
 
 ## Concurrencia, fallos y cierre
 
-Cuatro reglas describen el comportamiento del sistema:
+El sistema sigue cuatro reglas.
 
-1. **Solicitudes simultáneas para la misma espera clave.** A live Runtime pertenece a un contrato de arrendamiento a la vez, por lo que las llamadas entrelazadas no pueden modificar el estado de colaboración.
-2. **Claves distintas trabajan en paralelo en Workers distintos.** Cada clave residente requiere su propio Worker y Runtime.
-3. **Sólo el estado de confianza puede ser reutilizado.** Call `release()` después de que una operación tenga éxito y se hayan despejado las mutaciones locales. Llame a `invalidate()` tras un tiempo, un accidente o un error de protocolo, o cuando la aplicación no pueda confirmar el estado local.
-4. **La responsabilidad de desactivación fluye hacia abajo.** El CLI completa una petición; el cierre de daemon llama `pool.close()`; la piscina termina a los trabajadores y cierra sus Runtimes y backends.
+1. **Las solicitudes simultáneas con la misma clave esperan su turno.** Cada entorno solo admite una reserva activa, lo que evita cambios simultáneos en el estado de colaboración.
+2. **Las claves distintas pueden procesarse en paralelo en workers diferentes.** Cada clave en memoria necesita su propio worker y su propio entorno.
+3. **Solo se reutiliza un estado fiable.** Llama a `release()` tras completar la operación y eliminar las mutaciones locales pendientes. Llama a `invalidate()` si se agota el tiempo de espera, ocurre un fallo o un error de protocolo, o si la aplicación no puede confirmar el estado local.
+4. **Cada componente cierra los recursos que gestiona.** La CLI completa una solicitud. Al detenerse, el daemon llama a `pool.close()`. El pool termina los workers y cierra sus entornos y conexiones con el backend.
 
-Para comandos de baja frecuencia donde la latencia de una sola vacante es aceptable, usando `@univer-cli/univer-collaboration-runtime` directamente es la opción más simple. Combine el daemon con `@univer-cli/univer-collaboration-runtime-pool` sólo cuando las mediciones muestran que la carga repetida es el costo dominante y la aplicación puede aceptar un proceso de residencia y su uso de memoria.
+Para comandos poco frecuentes que toleran la latencia de una carga completa, resulta más sencillo usar directamente `@univer-cli/univer-collaboration-runtime`. Combina el daemon con `@univer-cli/univer-collaboration-runtime-pool` solo si las mediciones indican que repetir la carga es el coste principal y la aplicación puede mantener un proceso residente con su consumo de memoria.
 
-Consulta el [catálogo de paquetes](/ai/packages) para la lista completa.
+Consulta la lista completa en el [catálogo de paquetes](/ai/packages).
 
-[^document-unit]: Una Unit es una instancia de documento, como un libro de cálculo o un documento de texto. Una hoja forma parte de un libro y no es una Unit independiente.
+[^document-unit]: Una unidad representa una instancia de documento, como un libro o un documento de texto. Las hojas forman parte del libro.
 
-[^live-runtime]: Aquí, Runtime es la instancia activa de Univer y los recursos necesarios para operar sobre una Unit cargada, no el ejecutable de Node.js ni una instantánea guardada.
+[^live-runtime]: En esta guía, el entorno de ejecución comprende la instancia activa de Univer y los recursos necesarios para trabajar con una unidad cargada. Se distingue del ejecutable de Node.js y de la instantánea guardada del documento.
 
-[^runtime-cache]: TTL retira un Runtime inactivo al vencer su tiempo de vida; LRU retira los menos usados recientemente cuando falta capacidad. Liberan recursos sin eliminar la Unit persistida.
+[^runtime-cache]: TTL retira los entornos inactivos cuando expira el plazo configurado. LRU retira las entradas que llevan más tiempo sin usarse cuando se alcanza el límite de capacidad. Ambas políticas liberan recursos sin eliminar los documentos guardados.
 
 *[FIFO]: First In, First Out — las solicitudes se procesan por orden de llegada
 *[RPC]: Remote Procedure Call — llamada a procedimiento remoto

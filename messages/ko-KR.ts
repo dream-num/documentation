@@ -43,7 +43,7 @@ const koKRMessages = {
       userInfo: '사용자',
       content: '텍스트 내용',
       'user-note':
-        '현재 사용자 정보 중 이름만 워터마크에 표시할 수 있습니다. 이메일, 전화번호, UID는 아직 지원하지 않습니다. 예시 이름은 미리 보기에만 사용됩니다.',
+        '현재 사용자 정보 중 이름만 워터마크에 표시할 수 있습니다. 이메일, 전화번호, UID는 아직 지원하지 않습니다. 예시 이름은 미리 보기에만 표시되며 내보낸 설정에는 포함되지 않습니다.',
       name: '이름 표시',
       'sample-name': '예시 이름',
       url: '이미지 URL',
@@ -403,7 +403,7 @@ const koKRMessages = {
     projects: '오픈 소스 예제',
     allProjects: '모든 예제',
     openworkspace:
-      '7종의 Office 편집기와 Drive, Chat, Meet, Mail, Projects, Flows를 통합한 자체 호스팅형 에이전트 작업 공간입니다.',
+      '자체 서버에 AI 에이전트, Office 편집기 7종, Drive, Chat, Meet, Mail, Projects, Flows를 통합한 작업 공간을 구축하세요.',
     officelab: 'Office 파일을 GitHub 방식의 저장소로 관리하고 AI 에이전트가 만든 Worktree 풀 리퀘스트를 검토하세요.',
     copilot: 'React 편집기에 모델을 연결해 사용자가 채팅으로 질문하고 파일을 편집할 수 있게 하세요.',
     cli: '에이전트가 로컬 Office 파일을 편집하면 브라우저에서 변경 내용을 검토할 수 있습니다.',
@@ -483,7 +483,7 @@ const koKRMessages = {
     },
   },
   'api-table': {
-    'body-parameters': '본문 매개변수',
+    'body-parameters': '요청 본문 매개변수',
     description: '설명',
     example: '예제',
     headers: '헤더',
@@ -546,7 +546,7 @@ const koKRMessages = {
     'not-specified': '이 가이드에 명시되지 않음',
     'headless-supported': '헤드리스 지원',
     'headless-conditional': '헤드리스 조건부 지원',
-    'headless-unknown': '헤드리스 지원 여부 미확인',
+    'headless-unknown': '헤드리스 지원 여부가 명시되지 않음',
     'headless-supported-desc': '필요한 의존성과 Facade 확장을 등록하면 UI 없이 Univer에서 콘텐츠를 처리할 수 있습니다.',
     'headless-render-desc':
       '공유 의존성으로 등록할 수 있지만 그리기와 글꼴 측정 API에는 해당 렌더링 환경이 필요합니다.',
