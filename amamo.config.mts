@@ -56,6 +56,7 @@ export default defineConfig({
   mdx: {
     extensions: {
       abbreviations: true,
+      definitionLists: true,
       emphasisDots: true,
       figures: { caption: 'title' },
       headingIds: true,

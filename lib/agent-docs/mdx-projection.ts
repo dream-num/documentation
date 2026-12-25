@@ -7,6 +7,7 @@ import { remarkLLMs } from 'fumadocs-core/mdx-plugins/remark-llms'
 import { replaceSource } from 'fumadocs-core/mdx-plugins/stringifier'
 import { buildInstallCommand, PACKAGE_MANAGERS } from '../../components/mdx/install-command'
 import { PACKAGE_HEADLESS_SUPPORT } from '../docs/package-headless-support'
+import { readReferenceParameters } from '../docs/reference-parameters'
 
 type MarkdownNode = Parameters<NonNullable<LLMsOptions['filterElement']>>[0]
 type MdxElement = Extract<MarkdownNode, { type: 'mdxJsxFlowElement' | 'mdxJsxTextElement' }>
@@ -138,6 +139,14 @@ function remarkAgentMdx() {
     const source = String(file)
 
     function visit(node: MarkdownNode) {
+      // CommonMark readers need a list to keep each parameter with its type and description.
+      if (node.type === 'paragraph' && node.position && node.children[0]?.type === 'inlineCode') {
+        const parameters = readReferenceParameters(source.slice(node.position.start.offset, node.position.end.offset))
+        if (parameters) {
+          replaceSource(file, node, parameters.map((parameter) => `- ${parameter}`).join('\n'))
+          return
+        }
+      }
       // This Markdown processor sees plain text and GFM deletions, before Amamo renders the reading extensions.
       if (node.type === 'text' && node.position && /[《^]|^\*\[/m.test(node.value)) {
         const raw = source.slice(node.position.start.offset, node.position.end.offset)

@@ -69,7 +69,10 @@ export default async function Page({ params }: IProps) {
         title={page.data.title}
         url={page.url}
       >
-        <div data-docs-body className="[&_td:first-child_code]:break-normal [&_td:first-child_code]:whitespace-nowrap">
+        <div
+          data-docs-body="reference"
+          className="[&_td:first-child_code]:break-normal [&_td:first-child_code]:whitespace-nowrap"
+        >
           {lang !== 'en-US' && !page.data.info.path.endsWith(`.${lang}.mdx`) && (
             <Callout>{t('reference-language-notice')}</Callout>
           )}

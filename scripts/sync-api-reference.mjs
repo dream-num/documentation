@@ -69,7 +69,17 @@ const fieldDescriptions = {
   },
 }
 
+const getRangeParameters = {
+  row: 'Zero-based index of the first row. Pass with `column`.',
+  column: 'Zero-based index of the first column. Pass with `row`.',
+  numRows: 'Optional. Number of rows to include, starting at `row`.',
+  numColumns: 'Optional. Number of columns to include. Requires `numRows`.',
+  a1Notation: 'Pass an A1 address such as `B2:D4` as the only argument.',
+  range: 'Pass a range object as the only argument.',
+}
+
 const memberDescriptions = {
+  'FWorksheet.getRange': 'Returns a range specified by row and column indexes, an A1 address, or an `IRange` object.',
   'FBoard.getInteractionMode': 'Returns the current board interaction mode.',
   'FBoard.setInteractionMode': 'Sets the board interaction mode for pointer interactions.',
   'FSheetPivotChart.unitId': 'The workbook identifier that owns this PivotChart.',
@@ -441,36 +451,56 @@ export function renderMember(member, anchor, checker, links = new Map()) {
   ]
   if (tags(docs, 'deprecated').length) parts.push(`**Deprecated.** ${markdown(commentOf(docs, 'deprecated'))}`)
   parts.push(`\`\`\`typescript\n${[...new Set(signatures)].join('\n')}\n\`\`\``)
+  const isGetRange = member.owner === 'FWorksheet' && name === 'getRange'
   const parameters = new Map()
   for (const node of nodes) {
     for (const parameter of node.parameters ?? []) {
-      const parameterName = parameter.name.getText()
-      if (parameterName === 'this') continue
-      const parameterDoc = [docs, ...documentationNodes]
-        .filter(Boolean)
-        .flatMap((entry) => tags(entry, 'param'))
-        .find((tag) => tag.name?.getText() === parameterName)
-      const description = getTextOfJSDocComment(parameterDoc?.comment) ?? ''
-      const defaultValue = parameter.initializer?.getText()
-      const omittedInOverload = nodes.some(
-        (overload) => !(overload.parameters ?? []).some((item) => item.name.getText() === parameterName),
-      )
+      const key = parameter.name.getText()
+      if (key === 'this') continue
+      const variants = parameters.get(key) ?? []
+      variants.push(parameter)
+      parameters.set(key, variants)
+    }
+  }
+  if (parameters.size) {
+    const paramDocs = [docs, ...documentationNodes].filter(Boolean).flatMap((node) => tags(node, 'param'))
+    const rows = [...parameters].map(([key, variants]) => {
+      const types = [...new Set(variants.map(memberType))]
+      const required = variants.filter((param) => !param.questionToken && !param.initializer && !param.dotDotDotToken)
+      const doc = paramDocs.find((tag) => tag.name?.getText() === key)
+      const description = (getTextOfJSDocComment(doc?.comment) ?? '')
+        .replace(/^\s*-\s*/, '')
+        .replace(/\n- (`[^`]+`)\s+/g, ' $1 — ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      const defaultValue = variants
+        .find((param) => param.initializer)
+        ?.initializer.getText()
+        .replace(/\s*\n\s*/g, ' ')
+      const requirement =
+        required.length === nodes.length
+          ? 'Required.'
+          : required.length === 0
+            ? 'Optional.'
+            : 'Required in some overloads.'
       const details = [
-        parameter.questionToken || parameter.initializer || omittedInOverload ? 'Optional.' : 'Required.',
-        defaultValue ? `Default: \`${defaultValue}\`.` : '',
-        markdown(description.replace(/^\s*-\s*/, '')),
+        /^(Optional|Required)\b/.test(description) ? '' : requirement,
+        defaultValue && !description.replaceAll('`', '').includes(`Defaults to ${defaultValue}.`)
+          ? `Default: \`${defaultValue}\`.`
+          : '',
+        markdown(description),
       ]
         .filter(Boolean)
         .join(' ')
-      parameters.set(parameterName, `- \`${parameterName}\` — ${details}`)
-    }
+      const type = types.join(' | ')
+      return `\`${key}\` \`${type}\`\n: ${(isGetRange && getRangeParameters[key]) || details}`
+    })
+    parts.push(`**Parameters**\n\n${rows.join('\n')}`)
   }
-  if (parameters.size) parts.push(`**Parameters**\n\n${[...parameters.values()].join('\n')}`)
-  const returns = documentationNodes
-    .map((node) => commentOf(node, 'returns') || commentOf(node, 'return'))
-    .filter(Boolean)
-  if (returns.some(Boolean))
-    parts.push(`**Returns**\n\n${[...new Set(returns)].filter(Boolean).map(markdown).join('\n\n')}`)
+  const returns = isGetRange
+    ? ['An `FRange` object representing the specified cell or range.']
+    : documentationNodes.map((node) => commentOf(node, 'returns') || commentOf(node, 'return')).filter(Boolean)
+  if (returns.length) parts.push(`**Returns**\n\n${[...new Set(returns)].map(markdown).join('\n\n')}`)
   const throws = commentOf(docs, 'throws')
   if (throws) parts.push(`**Throws**\n\n${markdown(throws)}`)
   const remarks = commentOf(docs, 'remarks')
