@@ -1,5 +1,6 @@
 import type { StructuredData } from 'fumadocs-core/mdx-plugins/remark-structure'
 import type { SortedResult } from 'fumadocs-core/search'
+import { readReferenceParameters } from '../docs/reference-parameters'
 
 export type SearchScope = 'all' | 'overview' | 'guides' | 'server' | 'ai' | 'reference' | 'blog'
 export type SearchResultSource = Exclude<SearchScope, 'all'>
@@ -28,7 +29,10 @@ export function parseSearchScope(value: string | null): SearchScope {
 
 export function indexReferenceMembers(data: StructuredData): StructuredData {
   return {
-    contents: data.contents,
+    contents: data.contents.flatMap((item) => {
+      const parameters = readReferenceParameters(item.content)
+      return parameters ? parameters.map((content) => ({ heading: item.heading, content })) : [item]
+    }),
     headings: data.headings.map((heading) => {
       const title = heading.content.replaceAll('`', '')
       const member = /^(?:F\w+|Event|Enum)\.(.+)$/.exec(title)?.[1]
