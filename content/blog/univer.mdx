@@ -4,7 +4,7 @@ author: Univer Engineering Team
 date: 2025-06-24
 ---
 
-This document introduces the overall architecture of Univer. If you want to contribute code to Univer or write your own plugins, this document will help you.
+This guide explains how Univer is organized for developers who want to contribute code or write plugins.
 
 ## Building Blocks of Univer
 
@@ -14,7 +14,7 @@ The basic elements of Univer's architecture are **modules** and **plugins**.
 
 ![Univer application and plugin dependencies](./univer/architecture.png "The spreadsheet data model and its user interface come from separate plugins.")
 
-Univer's functionality is organized into plugins, with multiple plugins combining to form a single Univer application. For example, `@univerjs/ui` provides basic UI capabilities, `@univerjs/sheets` provides data capabilities for spreadsheets, and `@univerjs/sheets-ui` provides UI capabilities for spreadsheets.
+A Univer application combines several plugins. For example, `@univerjs/ui` supplies shared UI features, `@univerjs/sheets` manages spreadsheet data, and `@univerjs/sheets-ui` provides the spreadsheet interface.
 
 The plugin architecture offers the following advantages to Univer:
 
@@ -25,12 +25,12 @@ The plugin architecture offers the following advantages to Univer:
 
 ### How to Divide Plugins?
 
-Plugin division is quite flexible, and you can have your own set of methods. However, here are some methods used by the Univer core team:
+You can choose your own plugin boundaries. Here are some patterns used in Univer.
 
-- Whether there are modules that need to be loaded in environment A but not in environment B, if such modules exist, these modules are suitable for placement in a separate plugin. For example, UI-related parts of spreadsheets are split into `@univerjs/sheets-ui` because they do not need to be loaded in Node.js, while the core capabilities covering data and operations are placed in `@univerjs/sheets` because they need to be loaded in any environment. This classification method is very common in Univer source code.
-- Divide according to different document types, such as `@univerjs/sheets` and `@univerjs/docs` are divided according to document types.
-- Some complex functions can be divided into separate plugins, such as `@univerjs/sheets-find-replace`, which provides search and replace functionality.
-- Some common underlying capabilities can be divided into separate plugins, such as `@univerjs/design`, which provides design system-related capabilities such as themes, colors, and components, and `@univerjs/rpc`, which provides RPC capabilities.
+- Separate code by runtime. For example, `@univerjs/sheets-ui` holds the spreadsheet UI, which Node.js does not need. The data model and operations in `@univerjs/sheets` work in any supported environment.
+- Separate plugins by document type, as in `@univerjs/sheets` and `@univerjs/docs`.
+- Give complex features their own plugins. For example, `@univerjs/sheets-find-replace` handles search and replace.
+- Extract shared functionality. For example, `@univerjs/design` provides themes, colors, and components, and `@univerjs/rpc` handles remote procedure calls.
 
 ### Plugin Types
 
@@ -66,10 +66,10 @@ Plugins have a lifecycle, and by using the lifecycle, developers can better pred
 
 There are several stages in the lifecycle of a Univer plugin:
 
-- `Starting` The first lifecycle of the plugin mounted on the Univer instance, in which the plugin should add its own module to the dependency injection system.
-- `Ready` The first business instance of Univer has been created, and the plugin can do most of the initialization work in this lifecycle.
-- `Rendered` The first rendering has been completed, and the plugin can perform the necessary rendering and DOM initialization work in this lifecycle.
-- `Steady` Triggered after a period of time in `Rendered`, the plugin can perform non-first-screen work in this lifecycle to improve loading performance.
+- `Starting`: Register the plugin's modules with the dependency injection system.
+- `Ready`: The first document instance is available. The plugin can now perform most of its initialization.
+- `Rendered`: The first render is complete. The plugin can initialize rendering and DOM features.
+- `Steady`: This stage begins shortly after `Rendered`. Defer work that the initial view does not need until this stage to improve loading performance.
 
 Accordingly, there are four lifecycle hooks on the `Plugin` type, and each plugin can execute corresponding logic in each lifecycle by overriding these methods.
 
@@ -117,9 +117,9 @@ By dividing modules into public and private, plugins can better control the visi
 
 ### Overriding Modules Inside Plugins
 
-Some plugins support overriding modules inside the plugin. These plugins have a `override` field in their configuration object, which can be used to override modules inside the plugin, and `null` can be passed to prevent Univer from loading this module. In the [hierarchical dependency injection system](https://redi.wzhu.dev/docs/hierarchy), by overriding the module to `null`, the dependency injection system of Univer can use the implementation of the parent injector.
+Some plugins let you replace internal modules through the `override` configuration field. Set a module to `null` to skip loading it. In a [hierarchical dependency injection system](https://redi.wzhu.dev/docs/hierarchy), this lets Univer use the implementation from the parent injector.
 
-### Divide Modules by Layers on the Architecture [#hierarchical-structure]
+### Organizing modules by layer [#hierarchical-structure]
 
 ![View, controller, command, service and model layers](./univer/layers.png "Controllers dispatch commands that update state in services and models.")
 
@@ -165,7 +165,7 @@ class MyPlugin extends Plugin {
 
 ## Command System [#command-system]
 
-In Univer, changes to application state and data need to be executed through the command system. The command system itself is an abstraction and logging of application logic.
+The command system represents and records changes to application state and document data.
 
 `@univerjs/core` provides a command service, and plugins can encapsulate business logic in commands. During the execution of a command, other modules can be obtained through the dependency injection system to implement business logic.
 
@@ -174,7 +174,7 @@ Plugins can register commands through the `registerCommand` interface provided b
 There are three types of commands in Univer:
 
 - `COMMAND`: Responsible for creating, orchestrating, and executing `MUTATION` or `OPERATION` according to specific business logic. For example, a **delete row `COMMAND`** will generate a **delete row `MUTATION`**, an **insert row `MUTATION`** for undo, and a **set cell content `MUTATION`**.
-  - `COMMAND` is the main carrier of business logic. If different underlying behaviors need to be triggered according to the application state for a _user operation behavior_—for example, when a _user clicks the bold text button_ and needs to determine the _effective range of the bold operation_ according to the current selection range—such judgment should be completed by `COMMAND`.
+  - A `COMMAND` decides what to do based on the current application state. For example, when a user clicks Bold, the command checks the selection to determine which text to format.
   - Can dispatch other `COMMAND` `OPERATION` `MUTATION`
   - Allows asynchronous execution
 - `MUTATION` is the change made to the data saved to snapshot, such as inserting rows and columns, modifying cell content, modifying filter ranges, etc. If you want to add collaborative editing capabilities to Univer, it is the smallest unit of conflict resolution.

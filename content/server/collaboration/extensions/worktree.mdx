@@ -1,15 +1,15 @@
 ---
 icon: GitBranch
-title: Worktree drafts and merge
-description: Understand Worktree's draft model, review-and-merge workflow, architecture boundaries, and integration steps.
+title: Worktree drafts and merges
+description: Set up Worktree so agents can edit isolated drafts and people can review and merge changes.
 ---
 
-Worktree[^document-worktree] provides **isolated multi-document draft and review spaces** for applications connected to [core collaboration](/server/collaboration/quick-start): it works for human proposal reviews and is especially tailored to AI Agent collaboration—an Agent can perform multi-round edits and self-checks across one or more documents (Units) in an isolated draft, freeze it for review once finished, and let humans inspect and preview it on the Web before deciding to merge into the trunk, reopen for rework, or discard it.
+Worktree[^document-worktree] gives people and AI agents an isolated space to draft changes to one or more documents (Units) connected to [core collaboration](/server/collaboration/quick-start). An agent can edit and check a draft repeatedly, then freeze it for review. Reviewers can preview the changes in a browser and decide whether to merge them into the trunk, reopen the draft for revisions, or discard it.
 
-<Callout title="Quick paths">
+<Callout title="Get started">
 
-- **Runnable example**: Run `pnpm example:worktree` in [examples/worktree](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) to experience draft editing, review, and merging into the trunk locally.
-- **Integration steps**: If you already understand the concepts, jump straight to [Integration steps](#integration) for server-side assembly, authorization configuration, and browser client integration.
+- **Runnable example**: Run `pnpm example:worktree` in [examples/worktree](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) to try draft editing, review, and merging into the trunk locally.
+- [Integration steps](#integration) cover server setup, authorization, and the browser client.
 
 </Callout>
 
@@ -17,60 +17,60 @@ Worktree[^document-worktree] provides **isolated multi-document draft and review
 
 ### Core review workflow [#lifecycle]
 
-A complete review-and-publish cycle has three stages: "Drafting → Frozen review → Review decision". All intermediate changes by an Agent stay inside the draft and are written to the trunk only after human confirmation:
+An agent edits a draft, freezes it for review, and waits for a decision. Changes stay in the draft until a reviewer approves the merge into the main version (trunk).
 
 <Mermaid chart={"sequenceDiagram\n  actor Human as Human reviewer\n  participant Agent as AI Agent\n  participant Draft as Worktree draft\n  participant Trunk as Trunk document\n\n  Human->>Agent: Assign document edit task\n  Agent->>Draft: createWorktree (pull in target Units)\n  Trunk-->>Draft: Record trunk baseline (enter draft)\n  loop Multi-round edits and self-checks\n    Agent->>Draft: Edit draft and commit (trunk unaffected)\n  end\n  Agent->>Draft: markReady (freeze revisions, enter ready)\n  Draft-->>Human: Notify ready for review (read-only)\n  Human->>Draft: Review and check merge preview on Web\n  alt Approve merge\n    Human->>Draft: mergeWorktree\n    Draft->>Trunk: Per-Unit OT merge into trunk (merged)\n  else Request changes\n    Human->>Draft: reopenWorktree (return to draft)\n    Human-->>Agent: Send feedback and continue editing draft\n  else Discard draft\n    Human->>Draft: discardWorktree (discarded, trunk unchanged)\n  end"} />
 
-- **Drafting (`draft`)**: Each edit by the Agent advances only the draft's own revision without disturbing the live trunk; humans can also open the draft concurrently to inspect or co-edit, and `discardWorktree()` can be called mid-edit to abandon the draft.
-- **Frozen review (`ready`)**: After self-checking, the Agent calls `markReady()` to freeze each Unit's current draft revision and switch the draft to read-only, rejecting further writes so humans review a stable snapshot. Rework requires calling `reopenWorktree()` first to return to `draft`.
-- **Review decision and terminal states**: When a human approves merging (`mergeWorktree()`), the Worktree enters `merging` and merges Units into the trunk one by one, reaching the terminal `merged` state once all complete (or returning to `ready` on conflict or failure, see below). Once in the terminal `merged` or `discarded` state, draft writes are no longer accepted and the UI should switch back to the trunk view.
+- **Drafting (`draft`)**: Edits advance only the draft revision. Other users can open the draft to inspect or co-edit it while the agent works. Call `discardWorktree()` to abandon the draft.
+- **Review (`ready`)**: After checking its edits, the agent calls `markReady()` to freeze each Unit at its current draft revision. The draft rejects further writes so reviewers see a stable snapshot. To resume editing, call `reopenWorktree()` to return to `draft`.
+- **Decision**: When a reviewer approves the changes, call `mergeWorktree()`. The Worktree enters `merging` and merges one Unit at a time. It becomes `merged` when all Units finish or returns to `ready` if a conflict or failure occurs. Both `merged` and `discarded` are final states. The draft rejects further writes, and the UI should return to the trunk.
 
 ### Relationship between trunk and draft
 
-A single Worktree can hold one or more Units simultaneously; while an Agent works in the draft, other users can continue editing the trunk as usual. Each Unit in a draft supports three forms:
+A Worktree can contain one or more Units. While the agent edits the draft, other users can continue editing the trunk. Each Unit in the draft can take one of three forms:
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-52 [&_td:last-child]:min-w-56">
 
-| Unit form | Behavior in draft | Result on merge to trunk |
+| Unit type | Behavior in the draft | Result on the trunk |
 | --- | --- | --- |
-| **Imported trunk Unit** | Pulled in via `units` on creation or `addUnit()`; records the trunk baseline revision while draft edits advance independently (`source: "trunk"`) | Merges post-baseline draft changes into the latest trunk revision via OT; recorded as `unchanged` if there are no edits |
-| **Newly created in draft** | Created via `createUnitFromData()` / `createUnitFromSnapshot()`; visible only inside the draft (`source: "worktree"`) | Created on the trunk as a new document at revision `1` (intermediate draft history is not copied) |
-| **Marked as removed** | Marked via `setUnitRemoved()` in `draft` (reversible); preserves draft history and stops accepting new writes | Does not publish draft content and records result as `removed`; existing trunk document remains untouched, leaving catalog deletion or recycle-bin policy to the application |
+| **Existing trunk Unit** | Add the Unit through `units` at creation or call `addUnit()`. The draft records the baseline revision and tracks its own changes (`source: "trunk"`). | Operational transformation (OT) merges changes since the baseline into the latest trunk revision. An unedited Unit returns `unchanged`. |
+| **New Unit** | Call `createUnitFromData()` or `createUnitFromSnapshot()`. The Unit exists only in the draft (`source: "worktree"`). | The trunk receives a new document at revision `1`, without intermediate draft revisions. |
+| **Removed Unit** | Call `setUnitRemoved()` in the `draft` state. This reversible action preserves the draft history and blocks further writes. | The result is `removed`. The merge skips publication and leaves any existing trunk document intact. Your application decides whether to delete or archive it. |
 
 </div>
 
 ### Merging and previewing under concurrent trunk edits
 
-While the Agent edits the draft, other users may have updated the trunk. On merge, Worktree does not blindly overwrite the trunk—instead it previews and merges using the following mechanics:
+Other users may have changed the trunk while the agent was editing the draft. Worktree accounts for those changes when it previews and merges the draft:
 
-- **Merging drafts into the trunk as new commits via OT**: `mergeWorktree()` reads each Unit's sequence of draft changesets from its baseline to Ready one by one and merges it as a new commit into the latest trunk revision via OT through the core Collaboration Service:
-  - **Transformable concurrent edits**: Reconciled automatically by OT without reporting a conflict. For example, when rows or columns are inserted on the trunk, draft edits to cells below shift automatically to their new coordinates (with formula references adjusted accordingly); when both the draft and the trunk edit the same cell, the draft—as the later merged commit—overwrites the trunk value, so the review UI should pair merge preview or [Compare](/overview/features/shared/compare) to surface overwritten trunk edits to reviewers.
-  - **Non-transformable conflicts (`conflict`)**: When concurrent trunk edits make the draft changesets non-transformable (for example, the trunk deleted a row containing draft edits), evaluation or merging returns `status: "conflict"` (`OT_CONFLICT`, `retryable: false`), leaving the trunk unchanged. Because merging replays the entire draft changeset sequence from the baseline, appending undo or clear operations in the original draft cannot clear the conflict; instead, call `reopenWorktree()` followed by `setUnitRemoved()` to remove the Unit from the Worktree, or call `discardWorktree()` to discard the Worktree.
-- **Non-atomic across Units with resumable merging**: Multi-Unit merges are not atomic across Units, so your application must inspect and display each Unit's `mergeResult` (`merged`, `unchanged`, `removed`, `conflict`, or `failed`). If any Unit returns `conflict` or `failed`, the Worktree transitions from `merging` back to `ready`; Units that already merged retain their terminal results and are skipped automatically when `mergeWorktree()` is called again.
-- **Read-only merge preview during review**: In `ready`, you can call `evaluateWorktreeUnitMerge()` (`worktreeClient.evaluateUnitMerge()` on the frontend) for a single Unit to evaluate mergeability. Evaluation mutates neither trunk nor draft state, checks only `readUnitData` permission on both the draft side and the trunk side, and returns one of five statuses:
-  - `not-behind`: The trunk has no new commits since the Unit was imported and can be merged directly;
-  - `preview`: The trunk has new commits that can be merged automatically via OT, returning a merged static preview snapshot (suitable for read-only frontend rendering);
-  - `conflict`: Draft edits conflict with the current trunk under OT and cannot be auto-merged;
-  - `already-merged`: The Unit already completed in an earlier partial merge round;
+- **Applying the draft**: For each Unit, `mergeWorktree()` reads the draft changesets from the baseline through the frozen revision. The core collaboration service uses OT to apply that sequence as one new commit to the latest trunk revision.
+  - **Changes OT can reconcile**: If someone inserts rows or columns on the trunk, draft edits shift to the corresponding cells and formula references adjust automatically. If both sides edit the same cell, the draft wins because it is committed last. This does not trigger a conflict. Use a merge preview or [Compare](/overview/features/shared/compare) to show reviewers which trunk edits the draft would overwrite.
+  - **Conflicts (`conflict`)**: If someone deletes a row on the trunk that the draft edits, OT may be unable to apply the changes. Previewing or merging then returns `status: "conflict"` (`OT_CONFLICT`, `retryable: false`) and leaves that Unit unchanged on the trunk. Undoing or clearing the edit in the draft cannot resolve the conflict because the merge replays the entire sequence from the baseline. Call `reopenWorktree()` and then `setUnitRemoved()` to exclude the Unit, or call `discardWorktree()` to discard the Worktree.
+- **Partial merges and retries**: Merges across Units are not atomic. Display each Unit's `mergeResult` (`merged`, `unchanged`, `removed`, `conflict`, or `failed`). If any Unit returns `conflict` or `failed`, the Worktree returns from `merging` to `ready`. Completed Units keep their results. The next call to `mergeWorktree()` skips them automatically.
+- **Read-only preview**: In the `ready` state, call `evaluateWorktreeUnitMerge()` for one Unit, or `worktreeClient.evaluateUnitMerge()` in the browser. Evaluation checks only `readUnitData` permission on both the draft and trunk. It leaves both unchanged and returns one of five statuses:
+  - `not-behind`: The trunk has no new commits since import. The draft can merge directly.
+  - `preview`: OT can reconcile new trunk commits with the draft. The result includes a static snapshot of the merged content for read-only display.
+  - `conflict`: OT cannot automatically reconcile the draft with the current trunk.
+  - `already-merged`: The Unit was merged during an earlier partial merge.
   - `not-applicable`: The Unit was newly created in the draft or marked as removed and needs no trunk baseline comparison.
 
   The actual merge always runs against the latest trunk state at the moment `mergeWorktree()` executes.
 
 ## Architecture and boundaries [#architecture]
 
-Worktree runs in the same server process as core collaboration: they share the Node Transport and Session Ticket store (as well as multi-node `pubSub`), while maintaining separate Endpoints, Services, and persistence layers:
+Worktree runs in the same process as core collaboration. They share the Node Transport and session ticket store, plus `pubSub` in multi-node deployments. Each has separate endpoints, services, and storage.
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Browser / Agent<br/>Trunk · Draft review\"]\n\n    subgraph Server[\"Application server (same process)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routing\"]\n\n        subgraph Endpoints[\"Endpoint layer\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Service layer\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"Trunk collab\"| CE\n        Transport -->|\"Draft collab · Mgmt\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"Read base · OT merge\"| CS\n    end\n\n    subgraph Storage[\"Persistence layer\"]\n        CDB[(\"Core Adapter<br/>Trunk Units & changesets\")]\n        WDB[(\"Worktree Adapter<br/>Draft changesets & state\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
 
-1. **Isolated persistence sharing session tickets and license quota**: Worktree stores draft changesets, state, and initial snapshots for Units newly created in the draft separately by `(worktreeID, unitID)` (imported trunk Units do not save separate periodic draft snapshots). The Worktree Endpoint must share the same `ticketStore` as the trunk Collaboration Endpoint (and `pubSub` in multi-node deployments), and draft collaboration shares the same License editing-connection quota with the trunk.
-2. **Merging continues through trunk authorization boundaries**: When `mergeWorktree()` writes to the trunk, it reuses core `UniverCollabService`'s submission pipeline and still executes Core Service Middleware (`submitChangeset` / `commitChangeset` for existing trunk Units; `createUnit` for newly created draft Units).
-3. **Connecting with AI Agents**: To learn how AI Agents perform edits, structural checks, and visual checks inside drafts through the Headless Runtime, see [Worktree: Agent editing and human review](/ai/worktree).
+1. **Storage and shared resources**: Worktree stores draft changesets and state by `(worktreeID, unitID)`. It saves an initial snapshot for Units created in the draft. Imported Units do not get separate periodic draft snapshots. Both endpoints must share `ticketStore` and, in a cluster, `pubSub`. Draft and trunk editing connections count toward the same license quota.
+2. **Trunk permissions**: `mergeWorktree()` writes through `UniverCollabService`. Existing Units pass through the core `submitChangeset` and `commitChangeset` middleware. New Units pass through `createUnit`.
+3. **Agent integration**: See [Worktree: Agent editing and human review](/ai/worktree) for examples of using the headless runtime to edit drafts and check their structure and appearance.
 
 ## Integration steps [#integration]
 
-### 1. Server-side assembly
+### 1. Set up the server [#1-server-side-assembly]
 
-Install the Worktree server packages and persistence Adapter (keep all `@univerjs/*` and `@univerjs-pro/*` packages in your application on the same release version):
+Install the Worktree server packages and database adapter using the same version for all `@univerjs/*` and `@univerjs-pro/*` packages:
 
 ```bash
 pnpm add \
@@ -79,7 +79,7 @@ pnpm add \
   @univerjs-pro/collaboration-worktree-database-sqlite
 ```
 
-Assemble `UniverCollabWorktreeService` on top of your existing core `collabService`, `coreDatabase`, and `transport`, and have the trunk and Worktree Endpoints share the same `ticketStore`:
+Create `UniverCollabWorktreeService` using your existing `collabService`, `coreDatabase`, and `transport`, and have the trunk and Worktree Endpoints share the same `ticketStore`:
 
 ```ts
 import {
@@ -114,8 +114,8 @@ transport.register(collabEndpoint);
 transport.register(worktreeEndpoint);
 ```
 
-- **Multi-node and test storage**: For multi-node deployments, switch the database to `@univerjs-pro/collaboration-worktree-database-postgres` (initialized via `PostgresWorktreeDatabaseAdapter.create()`), and pass a shared distributed `ticketStore` and `pubSub` to both `collabEndpoint` and `worktreeEndpoint`. For tests, use `MemoryWorktreeDatabaseAdapter` from `@univerjs-pro/collaboration-worktree-database-memory`.
-- **Shutdown disposal order**: Dispose `transport` first to drain both Endpoints, then dispose the Worktree Service, Core Service, each database, and the shared `ticketStore` in order:
+- **Storage for clusters and tests**: For multi-node deployments, switch the database to `@univerjs-pro/collaboration-worktree-database-postgres` (initialized via `PostgresWorktreeDatabaseAdapter.create()`), and pass a shared distributed `ticketStore` and `pubSub` to both `collabEndpoint` and `worktreeEndpoint`. For tests, use `MemoryWorktreeDatabaseAdapter` from `@univerjs-pro/collaboration-worktree-database-memory`.
+- **Shutdown order**: Dispose of `transport` first to drain both endpoints. Then dispose of the Worktree service, the core service, the databases, and finally the shared `ticketStore`.
 
 ```ts
 await transport.dispose();
@@ -126,9 +126,9 @@ await coreDatabase.dispose();
 await ticketStore.dispose();
 ```
 
-### 2. Configure authorization Middleware [#authorization]
+### 2. Configure authorization middleware [#authorization]
 
-Every Action in Worktree maintains an independent Middleware chain (see [Routes and Middleware](#middleware) for the full grouping). The example below reuses your application ACL to protect draft room admission, Worktree reads, draft reads/writes, and merging:
+Each [Worktree action](#middleware) has its own middleware chain. The example uses your application's ACL to control who can join a draft room, inspect the Worktree, read or edit the draft, and merge changes.
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
@@ -172,11 +172,11 @@ worktreeService.use("mergeWorktree", async (context, next) => {
 ```
 
 - In production, also register policies according to product roles on `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, and `discardWorktree`.
-- Writing to the trunk during `mergeWorktree()` still passes through Core `UniverCollabService` Middleware. See [Identity and authorization](/server/collaboration/identity-and-authorization) for complete ACL patterns and [Middleware and Events](/server/collaboration/middleware-and-events) for Middleware mechanics.
+- Writing to the trunk during `mergeWorktree()` still passes through Core `UniverCollabService` Middleware. See [Identity and authorization](/server/collaboration/identity-and-authorization) for complete ACL patterns and [Middleware and Events](/server/collaboration/middleware-and-events) for details on how middleware works.
 
 ### 3. Connect the browser client [#web-worktree]
 
-Install `@univerjs-pro/collaboration-worktree-client`. Frontend integration has two parts: use `createWorktreeCollaborationConfig()` to connect your existing editor to the draft channel, and use `WorktreeClient` to drive lifecycle operations such as creation, freezing, previewing, and merging:
+Install `@univerjs-pro/collaboration-worktree-client`. Call `createWorktreeCollaborationConfig()` to connect the editor to the draft channel. Use `WorktreeClient` to create, freeze, preview, and merge drafts.
 
 ```bash
 pnpm add @univerjs-pro/collaboration-worktree-client
@@ -223,27 +223,27 @@ const result = await worktreeClient.mergeWorktree(worktreeID);
 // Display merge results or conflict notices based on each Unit's mergeResult in result.units
 ```
 
-- **Switching between trunk and draft views**: Pass core collaboration URLs when viewing the trunk, and spread `draftConfig` when entering draft review (overriding `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl`, `wsSessionTicketUrl`, and `override`; if your application already supplies a custom `override`, pass it through `createWorktreeCollaborationConfig({ ..., override })`). Once a Worktree enters the terminal `merged` or `discarded` state, draft writes are no longer accepted and the UI should switch back to the trunk view.
-- **Static merge preview and realtime status push (optional)**:
-  - When `evaluation.status === "preview"`, supply `evaluation.preview` to `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` and pass the config to `UniverCollaborationClientPlugin` to render the merged read-only static snapshot (opens no WebSocket connection and sends no extra snapshot requests).
-  - To react to status changes from an Agent or other reviewers, subscribe to `/events` pushes using `WorktreeEventClient` and refresh state and action buttons inside `onChange(worktree => ...)` (see the `@univerjs-pro/collaboration-worktree-client` npm package README for the complete API).
+- **Switching views**: Use the core collaboration URLs for the trunk. When entering draft review, spread `draftConfig` into the configuration to replace `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl`, `wsSessionTicketUrl`, and `override`. If you already have a custom `override`, pass it to `createWorktreeCollaborationConfig({ ..., override })`. Switch back to the trunk when the Worktree reaches `merged` or `discarded` because the draft no longer accepts writes.
+- **Optional preview and live status updates**:
+  - When `evaluation.status === "preview"`, call `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })`. Pass the result to `UniverCollaborationClientPlugin` to show `evaluation.preview` as a read-only snapshot. This opens no WebSocket connection and makes no additional snapshot requests.
+  - Use `WorktreeEventClient` to subscribe to `/events`. When an agent or another reviewer changes the status, refresh the UI and available actions in `onChange(worktree => ...)`. The `@univerjs-pro/collaboration-worktree-client` package README documents the full API.
 - **Complete example**: See [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts) for browser state transitions and view switching.
 
 ## Routes and Middleware [#middleware]
 
-Worktree routes are mounted under `/universer-api/worktrees/:worktreeID`, covering lifecycle management, draft collaboration reads/writes, and realtime channels. Every Action on `UniverCollabWorktreeService` and `UniverCollabWorktreeEndpoint` maintains its own independent Middleware chain (running directly if no Middleware is registered; throw `CollabError("PERMISSION_DENIED", ...)` to reject requests):
+Management, draft collaboration, and live updates use routes under `/universer-api/worktrees/:worktreeID`. Each action on `UniverCollabWorktreeService` and `UniverCollabWorktreeEndpoint` has its own middleware chain. If no middleware is registered, the action runs directly. Throw `CollabError("PERMISSION_DENIED", ...)` to reject a request.
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
 
-| Entry and layer | Middleware Action | Covered routes and policy notes |
+| Entry and layer | Middleware action | Covered routes and policy notes |
 | --- | --- | --- |
 | `UniverCollabWorktreeService`<br />Lifecycle & management | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | `/universer-api/worktrees` and management routes under `:worktreeID`; control Worktree visibility, creation quotas, adding/removing Units, review transitions (`ready` / `reopen` / `discard`), and merge permissions |
 | `UniverCollabWorktreeService`<br />Draft collaboration | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...`, and `:worktreeID/units/:unitID/merge-preview`; control draft reads (including merge preview), draft edits, and draft metadata; `applyChangeset` and `commitChangeset` rerun on contention retries and must be idempotent |
-| `UniverCollabWorktreeEndpoint`<br />Realtime channel | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | `:worktreeID/comb/connect` and `:worktreeID/events` WebSocket connections; control draft connection policy, member display info, draft room admission, and presence validation |
+| `UniverCollabWorktreeEndpoint`<br />Real-time channel | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | `:worktreeID/comb/connect` and `:worktreeID/events` WebSocket connections; control draft connection policy, member display info, draft room admission, and presence validation |
 
 </div>
 
-After lifecycle changes, draft commits, and merge results are persisted, the Service emits Events such as `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded`, and `changesetCommitted`, suited for review notifications or audit logs (see the npm package READMEs of `@univerjs-pro/collaboration-worktree-service` and `@univerjs-pro/collaboration-worktree-endpoint` for the complete list of Events and Context fields).
+After saving lifecycle changes, draft commits, or merge results, the service emits events such as `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded`, and `changesetCommitted`. Use these events for review notifications or audit logs. The READMEs for `@univerjs-pro/collaboration-worktree-service` and `@univerjs-pro/collaboration-worktree-endpoint` list all events and context fields.
 
 [^document-worktree]: Here, a Worktree is an isolated collaborative draft space for document content, not a Git worktree or a copy of a source directory.
 

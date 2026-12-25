@@ -8,14 +8,14 @@ import { clsx } from '@/lib/clsx'
 const labels: Record<string, string[]> = {
   'en-US': [
     'Text wrapping around an image',
-    'Switch layouts and follow the text beside and below the image.',
+    'Switch layouts to see how text flows around the image.',
     'Inline',
     'Square',
     'Top and bottom',
     'Univer Docs illustration',
     'An inline image occupies a position in the text, like a large character.',
     'Square wrapping lets text flow beside the rectangular image.',
-    'Top and bottom wrapping reserves the full line width for the image.',
+    'Top and bottom wrapping keeps text above and below the image.',
     'Univer Docs combines text, images, and page layout in an editable document. Use headings to organize ideas and images to explain details. The wrapping style controls how surrounding text flows. Choose a layout that keeps the reading order clear as the document changes.',
   ],
   'zh-CN': [
@@ -67,16 +67,16 @@ const labels: Record<string, string[]> = {
     'Univer Docs는 텍스트, 이미지, 페이지 배치를 편집 가능한 문서로 결합합니다. 제목으로 내용을 정리하고 이미지로 세부 내용을 설명하세요. 배치 방식에 따라 주변 텍스트의 흐름이 달라집니다. 문서를 수정해도 읽는 순서가 명확하도록 배치하세요. 설정을 바꿔 문단의 위치와 여백 변화를 비교해 보세요.',
   ],
   'fr-FR': [
-    'Habillage du texte autour d’une image',
-    'Changez la disposition et observez le texte à côté et sous l’image.',
+    "Habillage du texte autour d'une image",
+    "Changez la disposition et observez le texte à côté et sous l'image.",
     'Aligné sur le texte',
     'Carré',
     'Haut et bas',
     'Illustration Univer Docs',
     'Une image alignée occupe une position dans le texte, comme un grand caractère.',
-    'L’habillage carré fait circuler le texte autour du rectangle de l’image.',
-    'Le mode haut et bas réserve toute la largeur de la ligne à l’image.',
-    'Univer Docs réunit texte, images et mise en page dans un document modifiable. Les titres organisent les idées et les images en expliquent les détails. Le style d’habillage détermine le parcours du texte. Choisissez une disposition qui conserve un ordre de lecture clair quand le contenu évolue.',
+    "L'habillage carré fait circuler le texte autour du rectangle de l'image.",
+    "Le mode haut et bas réserve toute la largeur de la ligne à l'image.",
+    "Univer Docs réunit texte, images et mise en page dans un document modifiable. Les titres organisent les idées et les images en expliquent les détails. Le style d'habillage détermine le parcours du texte. Choisissez une disposition qui conserve un ordre de lecture clair quand le contenu évolue.",
   ],
   'es-ES': [
     'Ajuste del texto alrededor de una imagen',

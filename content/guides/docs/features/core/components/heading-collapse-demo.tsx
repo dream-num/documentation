@@ -7,8 +7,8 @@ import { Button } from '@/components/ui/button'
 
 const labels: Record<string, string[]> = {
   'en-US': [
-    'Heading collapse illustration',
-    'Fold the nested heading, then fold and reopen its parent. The nested section stays folded.',
+    'Collapsing sections',
+    'Collapse the nested section, then collapse and expand its parent. The nested section stays collapsed.',
     'Document structure',
     'Headings organize text, tables, and images into sections.',
     'Shared editing',
@@ -62,7 +62,7 @@ const labels: Record<string, string[]> = {
     'Structure du document',
     'Les titres organisent le texte, les tableaux et les images en sections.',
     'Édition collaborative',
-    'L’état de repli est enregistré dans le document et partagé avec les collaborateurs.',
+    "L'état de repli est enregistré dans le document et partagé avec les collaborateurs.",
     'Export et réutilisation',
     'Un titre de même niveau commence une nouvelle section et reste visible.',
   ],

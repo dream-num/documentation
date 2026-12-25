@@ -1,13 +1,13 @@
 ---
 icon: FilePenLine
 title: Document loading and content operations
-description: Learn the minimum agent content-operation flow and assemble Collaboration Runtime, Inspection, API Reference, and Content Execution.
+description: Build a CLI that lets an agent load, inspect, edit, and verify documents with Collaboration Runtime, Inspection, API Reference, and Content Execution.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.md
 ---
 
-## Minimum content-operation flow for an agent
+## How an agent reads and edits content
 
-For every content command, the business CLI loads the target Unit[^document-unit] and synchronizes it with the latest content. From the agent's perspective, a typical content operation proceeds as follows:
+Each time the agent runs a content command, your CLI loads the target Unit[^document-unit] and syncs it with the latest changes. A typical operation follows these steps:
 
 <Mermaid chart={"flowchart LR\n    Task([Receive editing task]) --> Inspect[\"inspect<br/>Understand structure and main content\"]\n    Inspect --> API[\"api find / api show<br/>As needed: API is unclear\"]\n    API --> Read[\"execute · read<br/>As needed: Inspection does not cover it\"]\n    Read --> Write[\"execute · write<br/>Edit and commit\"]\n    Write --> Review[\"inspect / execute · read<br/>Review along the same boundary\"]\n    Review --> Done([Done])"} />
 
@@ -22,11 +22,11 @@ The `api find` / `api show` node, read mode, and the final review are the only c
 | Modify and commit the document                                  | `execute --mode write`            |
 | Review the result                                               | `inspect` / `execute --mode read` |
 
-### Example: update a Sheet Range [#range-example]
+### Example: update a range of cells [#range-example]
 
-Consider a task that updates `Data!A2:B2` in `book-1` to `[["East", 128000]]`. Assuming the business CLI has been assembled as described later on this page, the agent proceeds as follows.
+Suppose the agent needs to set `Data!A2:B2` in `book-1` to `[["East", 128000]]`. With the CLI described later on this page, the agent can follow these steps.
 
-1. Use Inspection to understand the Workbook and the target Range:
+1. Use Inspection to examine the workbook and the target range:
 
 ```bash
 UNIT_ID="book-1"
@@ -34,7 +34,7 @@ my-cli inspect workbook --unit "$UNIT_ID" --json
 my-cli inspect range A1:B2 --worksheet name:Data --unit "$UNIT_ID" --json
 ```
 
-2. To demonstrate API Reference, assume the agent does not know `setValues` and needs to confirm its signature:
+2. If the agent is unfamiliar with `setValues`, look up its signature in API Reference:
 
 ```bash
 my-cli api find setValues --unit sheet
@@ -50,17 +50,17 @@ if (!sheet) throw new Error("Worksheet Data not found");
 sheet.getRange("A2:B2").setValues([["East", 128000]]);'
 ```
 
-4. Decide whether to review based on the risk of the task. Inspection covers Range values, so read the Range again:
+4. Decide whether the change warrants a review. In this example, use Inspection to read the updated values:
 
 ```bash
 my-cli inspect range A2:B2 --worksheet name:Data --unit "$UNIT_ID" --json
 ```
 
-This task does not require read mode, because Inspection can read the Range both before and after the write. Read mode is reserved for content that Inspection does not cover, such as the conditional-formatting and Chart configuration examples below.
+Inspection can read the range before and after the edit. Use read mode for information that Inspection does not expose, such as the conditional formatting rules and chart settings shown below.
 
-## Assemble these capabilities in a business CLI
+## Build the CLI
 
-This section starts from `@univer-cli/univer-collaboration-runtime` and adds Inspection, API Reference, and Content Execution. The snippets present the core interface of each capability. Server configuration, identity, error presentation, and command arguments remain the responsibility of the application.
+Start with `@univer-cli/univer-collaboration-runtime`, then add Inspection, API Reference, and Content Execution. The examples cover the core interfaces. Your application supplies the server configuration, handles identity and error reporting, and defines command arguments.
 
 Each step is registered on the same Commander root program:
 
@@ -230,7 +230,7 @@ const execution = await runtime.execute({
 - `mode: "write"` captures Facade mutations and adds them to the Runtime's local pending state.
 - A successful run means the code ran. It does not mean a changeset reached the Server.
 
-`content-execution` only produces an execution program. It never acquires a Runtime, submits changesets, or ships a public `execute` command preset package. The business CLI therefore wraps it in an application Commander command:
+`content-execution` generates the program to run. Your CLI must acquire a runtime and submit changesets. Because the package provides no public `execute` preset, define the command in Commander:
 
 ```ts
 const executeCommand = new Command("execute")

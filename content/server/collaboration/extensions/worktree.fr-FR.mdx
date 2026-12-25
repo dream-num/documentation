@@ -1,15 +1,15 @@
 ---
 icon: GitBranch
 title: "Worktree : brouillons et fusion"
-description: Découvrez le modèle de brouillon Worktree, le processus de revue et de fusion, ses frontières architecturales et les étapes d’intégration.
+description: Découvrez le modèle de brouillon Worktree, le processus de revue et de fusion, ses frontières architecturales et les étapes d'intégration.
 ---
 
-Worktree[^document-worktree] offre aux applications déjà reliées au [cœur collaboratif](/server/collaboration/quick-start) un **espace isolé de brouillon et de revue multi-documents** : adapté aussi bien aux propositions humaines qu’à la collaboration avec des AI Agents, il permet à un Agent d’effectuer plusieurs cycles d’édition et d’auto-vérification sur un ou plusieurs documents (Units) dans un brouillon isolé, puis de le geler pour revue afin qu’un humain compare et prévisualise le résultat dans le navigateur avant de fusionner dans le tronc (trunk), de renvoyer pour correction ou d’abandonner.
+Worktree[^document-worktree] offre aux applications déjà reliées au [cœur collaboratif](/server/collaboration/quick-start) un **espace isolé de brouillon et de revue multi-documents** : adapté aussi bien aux propositions humaines qu'à la collaboration avec des AI Agents, il permet à un Agent d'effectuer plusieurs cycles d'édition et d'auto-vérification sur un ou plusieurs documents (Units) dans un brouillon isolé, puis de le geler pour revue afin qu'un humain compare et prévisualise le résultat dans le navigateur avant de fusionner dans le tronc (trunk), de renvoyer pour correction ou d'abandonner.
 
 <Callout title="Accès rapide">
 
-- **Exemple exécutable** : exécutez `pnpm example:worktree` dans [examples/worktree](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) pour tester localement l’édition sur brouillon, la revue et la fusion dans le tronc.
-- **Étapes d’intégration** : si vous connaissez déjà le principe, passez directement aux [étapes d’intégration](#integration) pour voir l’assemblage côté serveur, la configuration des autorisations et l’intégration côté navigateur.
+- **Exemple exécutable** : exécutez `pnpm example:worktree` dans [examples/worktree](https://github.com/dream-num/univer-collaboration-examples/tree/main/examples/worktree) pour tester localement l'édition sur brouillon, la revue et la fusion dans le tronc.
+- **Étapes d'intégration** : si vous connaissez déjà le principe, passez directement aux [étapes d'intégration](#integration) pour voir l'assemblage côté serveur, la configuration des autorisations et l'intégration côté navigateur.
 
 </Callout>
 
@@ -17,56 +17,56 @@ Worktree[^document-worktree] offre aux applications déjà reliées au [cœur co
 
 ### Flux principal de revue [#lifecycle]
 
-Un cycle complet de revue et de publication comporte trois phases : « travail en brouillon → gel pour revue → décision de revue ». Toutes les modifications intermédiaires de l’Agent restent cantonnées au brouillon et ne sont écrites sur le tronc qu’après validation humaine de la fusion :
+Un cycle complet de revue et de publication comporte trois phases : « travail en brouillon → gel pour revue → décision de revue ». Toutes les modifications intermédiaires de l'Agent restent cantonnées au brouillon et ne sont écrites sur le tronc qu'après validation humaine de la fusion :
 
-<Mermaid chart={"sequenceDiagram\n  actor Human as Relecteur humain\n  participant Agent as AI Agent\n  participant Draft as Brouillon Worktree\n  participant Trunk as Document tronc\n\n  Human->>Agent: Confier une tâche d’édition\n  Agent->>Draft: createWorktree (inclure les Units cibles)\n  Trunk-->>Draft: Enregistrer la base du tronc (état draft)\n  loop Plusieurs cycles d’édition et d’auto-vérification\n    Agent->>Draft: Modifier et soumettre dans le brouillon (tronc intact)\n  end\n  Agent->>Draft: markReady (geler la version, état ready)\n  Draft-->>Human: Notifier prêt pour revue (lecture seule)\n  Human->>Draft: Examiner sur le Web et prévisualiser la fusion\n  alt Valider la fusion\n    Human->>Draft: mergeWorktree\n    Draft->>Trunk: Fusion OT Unit par Unit (merged)\n  else Renvoyer pour correction\n    Human->>Draft: reopenWorktree (retour à draft)\n    Human-->>Agent: Donner un retour et poursuivre sur le brouillon\n  else Abandonner le brouillon\n    Human->>Draft: discardWorktree (discarded, tronc inchangé)\n  end"} />
+<Mermaid chart={"sequenceDiagram\n  actor Human as Relecteur humain\n  participant Agent as AI Agent\n  participant Draft as Brouillon Worktree\n  participant Trunk as Document tronc\n\n  Human->>Agent: Confier une tâche d'édition\n  Agent->>Draft: createWorktree (inclure les Units cibles)\n  Trunk-->>Draft: Enregistrer la base du tronc (état draft)\n  loop Plusieurs cycles d'édition et d'auto-vérification\n    Agent->>Draft: Modifier et soumettre dans le brouillon (tronc intact)\n  end\n  Agent->>Draft: markReady (geler la version, état ready)\n  Draft-->>Human: Notifier prêt pour revue (lecture seule)\n  Human->>Draft: Examiner sur le Web et prévisualiser la fusion\n  alt Valider la fusion\n    Human->>Draft: mergeWorktree\n    Draft->>Trunk: Fusion OT Unit par Unit (merged)\n  else Renvoyer pour correction\n    Human->>Draft: reopenWorktree (retour à draft)\n    Human-->>Agent: Donner un retour et poursuivre sur le brouillon\n  else Abandonner le brouillon\n    Human->>Draft: discardWorktree (discarded, tronc inchangé)\n  end"} />
 
-- **Travail en brouillon (`draft`)** : chaque modification de l’Agent ne fait avancer que la version du brouillon, sans perturber le tronc en production ; un humain peut également ouvrir le brouillon en parallèle pour le consulter ou y collaborer, ou l’abandonner à tout moment via `discardWorktree()`.
-- **Gel pour revue (`ready`)** : après son auto-vérification, l’Agent appelle `markReady()`, ce qui gèle la révision courante du brouillon pour chaque Unit et passe l’espace en lecture seule en rejetant toute écriture ultérieure, garantissant ainsi à l’humain un état stable à examiner. Pour reprendre l’édition, il faut d’abord appeler `reopenWorktree()` afin de revenir à `draft`.
-- **Décision de revue et états finaux** : lorsque l’humain valide la fusion (`mergeWorktree()`), le Worktree passe à l’état `merging` pour fusionner les Units une à une dans le tronc, puis atteint l’état final `merged` une fois toutes fusionnées (en cas de conflit ou d’échec, il revient à `ready`, voir ci-dessous). Une fois passé à l’état final `merged` ou `discarded`, les écritures sur le brouillon ne sont plus acceptées et l’interface doit revenir à la vue du tronc.
+- **Travail en brouillon (`draft`)** : chaque modification de l'Agent ne fait avancer que la version du brouillon, sans perturber le tronc en production ; un humain peut également ouvrir le brouillon en parallèle pour le consulter ou y collaborer, ou l'abandonner à tout moment via `discardWorktree()`.
+- **Gel pour revue (`ready`)** : après son auto-vérification, l'Agent appelle `markReady()`, ce qui gèle la révision courante du brouillon pour chaque Unit et passe l'espace en lecture seule en rejetant toute écriture ultérieure, garantissant ainsi à l'humain un état stable à examiner. Pour reprendre l'édition, il faut d'abord appeler `reopenWorktree()` afin de revenir à `draft`.
+- **Décision de revue et états finaux** : lorsque l'humain valide la fusion (`mergeWorktree()`), le Worktree passe à l'état `merging` pour fusionner les Units une à une dans le tronc, puis atteint l'état final `merged` une fois toutes fusionnées (en cas de conflit ou d'échec, il revient à `ready`, voir ci-dessous). Une fois passé à l'état final `merged` ou `discarded`, les écritures sur le brouillon ne sont plus acceptées et l'interface doit revenir à la vue du tronc.
 
 ### Relation entre le tronc et le brouillon
 
-Un même Worktree peut porter une ou plusieurs Units ; pendant que l’Agent travaille dans le brouillon, les autres utilisateurs continuent d’éditer le tronc normalement. Chaque Unit d’un brouillon peut prendre l’une des trois formes suivantes :
+Un même Worktree peut porter une ou plusieurs Units ; pendant que l'Agent travaille dans le brouillon, les autres utilisateurs continuent d'éditer le tronc normalement. Chaque Unit d'un brouillon peut prendre l'une des trois formes suivantes :
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-52 [&_td:last-child]:min-w-56">
 
-| Forme d’Unit | Comportement dans le brouillon | Résultat lors de la fusion dans le tronc |
+| Forme d'Unit | Comportement dans le brouillon | Résultat lors de la fusion dans le tronc |
 | --- | --- | --- |
-| **Unit importée du tronc** | Incluse via `units` à la création ou `addUnit()` ; enregistre sa révision de base sur le tronc et évolue indépendamment dans le brouillon (`source: "trunk"`) | Fusionne les modifications du brouillon postérieures à la base dans la dernière révision du tronc via OT ; enregistrée comme `unchanged` s’il n’y a aucune modification |
-| **Nouvelle Unit créée dans le brouillon** | Créée via `createUnitFromData()` / `createUnitFromSnapshot()` ; visible uniquement dans le brouillon (`source: "worktree"`) | Créée sur le tronc en tant que nouveau document à la révision `1` (sans copier l’historique intermédiaire du brouillon) |
-| **Marquée comme retirée** | Marquée à l’état `draft` via `setUnitRemoved()` (réversible) ; conserve l’historique du brouillon et n’accepte plus de nouvelles écritures | Ne publie pas le contenu brouillon de cette Unit et enregistre le résultat `removed` ; le document existant sur le tronc reste intact, la suppression au catalogue ou la mise à la corbeille relevant de l’application |
+| **Unit importée du tronc** | Incluse via `units` à la création ou `addUnit()` ; enregistre sa révision de base sur le tronc et évolue indépendamment dans le brouillon (`source: "trunk"`) | Fusionne les modifications du brouillon postérieures à la base dans la dernière révision du tronc via OT ; enregistrée comme `unchanged` s'il n'y a aucune modification |
+| **Nouvelle Unit créée dans le brouillon** | Créée via `createUnitFromData()` / `createUnitFromSnapshot()` ; visible uniquement dans le brouillon (`source: "worktree"`) | Créée sur le tronc en tant que nouveau document à la révision `1` (sans copier l'historique intermédiaire du brouillon) |
+| **Marquée comme retirée** | Marquée à l'état `draft` via `setUnitRemoved()` (réversible) ; conserve l'historique du brouillon et n'accepte plus de nouvelles écritures | Ne publie pas le contenu brouillon de cette Unit et enregistre le résultat `removed` ; le document existant sur le tronc reste intact, la suppression au catalogue ou la mise à la corbeille relevant de l'application |
 
 </div>
 
 ### Fusion et aperçu lors de modifications concurrentes sur le tronc
 
-Pendant que l’Agent édite le brouillon, d’autres utilisateurs peuvent avoir mis à jour le tronc. Lors de la fusion, Worktree n’écrase pas brutalement le tronc ; il procède à l’aperçu et à la fusion selon les mécanismes suivants :
+Pendant que l'Agent édite le brouillon, d'autres utilisateurs peuvent avoir mis à jour le tronc. Lors de la fusion, Worktree n'écrase pas brutalement le tronc ; il procède à l'aperçu et à la fusion selon les mécanismes suivants :
 
-- **Fusion du brouillon dans le tronc via OT en tant que nouvelle soumission** : `mergeWorktree()` lit pour chaque Unit la séquence de changesets du brouillon entre la base et l’état Ready, puis la soumet comme nouvelle contribution via le Collaboration Service principal afin d’exécuter une fusion OT sur la dernière révision du tronc :
-  - **Modifications concurrentes transformables** : réconciliées automatiquement par OT sans signaler de conflit. Par exemple, lorsque le tronc insère des lignes ou des colonnes, les modifications du brouillon portant sur les cellules situées en dessous sont automatiquement décalées vers leurs nouvelles positions (avec ajustement des références de formules) ; lorsque le brouillon et le tronc modifient la même cellule, le brouillon, fusionné en tant que nouvelle soumission ultérieure, écrase la valeur du tronc — l’interface de revue doit s’appuyer sur l’aperçu de fusion ou sur [Comparaison de contenu](/overview/features/shared/compare) pour présenter au relecteur les modifications du tronc écrasées.
-  - **Conflits non transformables (`conflict`)** : lorsque des modifications concurrentes sur le tronc rendent un changeset du brouillon impossible à transformer (par exemple si le tronc a supprimé la ligne modifiée dans le brouillon), l’évaluation ou la fusion renvoie `status: "conflict"` (`OT_CONFLICT`, `retryable: false`) et le tronc reste inchangé. Comme la fusion rejoue l’intégralité de la séquence de changesets du brouillon depuis la base, ajouter une annulation ou vider la modification dans le même brouillon ne lève pas le conflit ; il faut appeler `reopenWorktree()` puis `setUnitRemoved()` pour retirer cette Unit du Worktree, ou appeler directement `discardWorktree()` pour abandonner le Worktree.
-- **Non atomique entre Units, avec reprise possible** : la fusion multi-documents n’est pas atomique entre Units ; l’application doit lire et afficher le `mergeResult` de chaque Unit (`merged`, `unchanged`, `removed`, `conflict` ou `failed`). Dès qu’une Unit renvoie `conflict` ou `failed`, le Worktree repasse de `merging` à `ready` ; les Units déjà fusionnées conservent leur résultat final et sont automatiquement ignorées lors d’un nouvel appel à `mergeWorktree()`.
-- **Aperçu de fusion en lecture seule pendant la revue** : à l’état `ready`, vous pouvez appeler `evaluateWorktreeUnitMerge()` (côté navigateur : `worktreeClient.evaluateUnitMerge()`) pour évaluer l’effet de la fusion sur une Unit donnée. Cette évaluation ne modifie ni le tronc ni le brouillon, ne contrôle que le droit `readUnitData` côté brouillon et côté tronc, et renvoie l’un des cinq statuts suivants :
-  - `not-behind` : aucune nouvelle soumission n’est intervenue sur le tronc depuis l’inclusion, la fusion peut s’effectuer directement ;
+- **Fusion du brouillon dans le tronc via OT en tant que nouvelle soumission** : `mergeWorktree()` lit pour chaque Unit la séquence de changesets du brouillon entre la base et l'état Ready, puis la soumet comme nouvelle contribution via le Collaboration Service principal afin d'exécuter une fusion OT sur la dernière révision du tronc :
+  - **Modifications concurrentes transformables** : réconciliées automatiquement par OT sans signaler de conflit. Par exemple, lorsque le tronc insère des lignes ou des colonnes, les modifications du brouillon portant sur les cellules situées en dessous sont automatiquement décalées vers leurs nouvelles positions (avec ajustement des références de formules) ; lorsque le brouillon et le tronc modifient la même cellule, le brouillon, fusionné en tant que nouvelle soumission ultérieure, écrase la valeur du tronc — l'interface de revue doit s'appuyer sur l'aperçu de fusion ou sur [Comparaison de contenu](/overview/features/shared/compare) pour présenter au relecteur les modifications du tronc écrasées.
+  - **Conflits non transformables (`conflict`)** : lorsque des modifications concurrentes sur le tronc rendent un changeset du brouillon impossible à transformer (par exemple si le tronc a supprimé la ligne modifiée dans le brouillon), l'évaluation ou la fusion renvoie `status: "conflict"` (`OT_CONFLICT`, `retryable: false`) et le tronc reste inchangé. Comme la fusion rejoue l'intégralité de la séquence de changesets du brouillon depuis la base, ajouter une annulation ou vider la modification dans le même brouillon ne lève pas le conflit ; il faut appeler `reopenWorktree()` puis `setUnitRemoved()` pour retirer cette Unit du Worktree, ou appeler directement `discardWorktree()` pour abandonner le Worktree.
+- **Non atomique entre Units, avec reprise possible** : la fusion multi-documents n'est pas atomique entre Units ; l'application doit lire et afficher le `mergeResult` de chaque Unit (`merged`, `unchanged`, `removed`, `conflict` ou `failed`). Dès qu'une Unit renvoie `conflict` ou `failed`, le Worktree repasse de `merging` à `ready` ; les Units déjà fusionnées conservent leur résultat final et sont automatiquement ignorées lors d'un nouvel appel à `mergeWorktree()`.
+- **Aperçu de fusion en lecture seule pendant la revue** : à l'état `ready`, vous pouvez appeler `evaluateWorktreeUnitMerge()` (côté navigateur : `worktreeClient.evaluateUnitMerge()`) pour évaluer l'effet de la fusion sur une Unit donnée. Cette évaluation ne modifie ni le tronc ni le brouillon, ne contrôle que le droit `readUnitData` côté brouillon et côté tronc, et renvoie l'un des cinq statuts suivants :
+  - `not-behind` : aucune nouvelle soumission n'est intervenue sur le tronc depuis l'inclusion, la fusion peut s'effectuer directement ;
   - `preview` : le tronc a évolué mais la fusion automatique par OT réussit ; renvoie un instantané statique fusionné (affichable en lecture seule côté navigateur) ;
   - `conflict` : un conflit OT existe entre le brouillon et le tronc actuel, empêchant la fusion automatique ;
-  - `already-merged` : cette Unit a déjà été fusionnée lors d’une tentative partielle précédente ;
-  - `not-applicable` : cette Unit a été créée dans le brouillon ou marquée comme retirée et n’a pas à être comparée à une base sur le tronc.
+  - `already-merged` : cette Unit a déjà été fusionnée lors d'une tentative partielle précédente ;
+  - `not-applicable` : cette Unit a été créée dans le brouillon ou marquée comme retirée et n'a pas à être comparée à une base sur le tronc.
 
-  La fusion effective reste toujours calculée à partir de l’état le plus récent du tronc au moment où `mergeWorktree()` est exécuté.
+  La fusion effective reste toujours calculée à partir de l'état le plus récent du tronc au moment où `mergeWorktree()` est exécuté.
 
 ## Architecture et frontières [#architecture]
 
-Worktree s’exécute dans le même processus serveur que le cœur collaboratif : il partage le Node Transport et le stockage de Session Tickets (ainsi que `pubSub` en multi-nœuds), tout en maintenant ses propres Endpoint, Service et couche de persistance :
+Worktree s'exécute dans le même processus serveur que le cœur collaboratif : il partage le Node Transport et le stockage de Session Tickets (ainsi que `pubSub` en multi-nœuds), tout en maintenant ses propres Endpoint, Service et couche de persistance :
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart LR\n    Browser[\"Navigateur / Agent<br/>Tronc · Revue brouillon\"]\n\n    subgraph Server[\"Serveur applicatif (même processus)\"]\n        direction LR\n        Transport[\"Node Transport<br/>Auth · Routage\"]\n\n        subgraph Endpoints[\"Couche Endpoint\"]\n            CE[\"Collaboration<br/>Endpoint\"]\n            WE[\"Worktree<br/>Endpoint\"]\n        end\n\n        subgraph Services[\"Couche Service\"]\n            CS[\"Collaboration<br/>Service\"]\n            WS[\"Worktree<br/>Service\"]\n        end\n\n        Transport -->|\"Collaboration tronc\"| CE\n        Transport -->|\"Brouillon · Gestion\"| WE\n        CE --> CS\n        WE --> WS\n        WS -.->|\"Lecture base · Fusion OT\"| CS\n    end\n\n    subgraph Storage[\"Couche persistance\"]\n        CDB[(\"Core Adapter<br/>Tronc et changesets\")]\n        WDB[(\"Worktree Adapter<br/>Brouillons et statuts\")]\n    end\n\n    Browser <-->|\"HTTP / WS\"| Transport\n    CS --> CDB\n    WS --> WDB"} />
 
-1. **Persistance isolée, tickets de session et quota de licence partagés** : Worktree stocke séparément par couple `(worktreeID, unitID)` les changesets de brouillon, les statuts ainsi que le snapshot initial des nouveaux documents créés dans le brouillon (les Units importées du tronc ne sauvegardent pas de snapshots périodiques de brouillon séparés) ; le Worktree Endpoint doit partager le même `ticketStore` que le Collaboration Endpoint du tronc (ainsi que `pubSub` en déploiement multi-nœuds), et la collaboration sur brouillon partage le même quota de connexions d’édition de licence que le tronc.
-2. **La fusion traverse toujours la frontière d’autorisation du tronc** : lorsqu’il écrit sur le tronc, `mergeWorktree()` réutilise le flux de soumission du `UniverCollabService` principal et exécute donc ses Middleware (`submitChangeset` / `commitChangeset` pour une Unit existante du tronc, `createUnit` pour une Unit créée dans le brouillon).
+1. **Persistance isolée, tickets de session et quota de licence partagés** : Worktree stocke séparément par couple `(worktreeID, unitID)` les changesets de brouillon, les statuts ainsi que le snapshot initial des nouveaux documents créés dans le brouillon (les Units importées du tronc ne sauvegardent pas de snapshots périodiques de brouillon séparés) ; le Worktree Endpoint doit partager le même `ticketStore` que le Collaboration Endpoint du tronc (ainsi que `pubSub` en déploiement multi-nœuds), et la collaboration sur brouillon partage le même quota de connexions d'édition de licence que le tronc.
+2. **La fusion traverse toujours la frontière d'autorisation du tronc** : lorsqu'il écrit sur le tronc, `mergeWorktree()` réutilise le flux de soumission du `UniverCollabService` principal et exécute donc ses Middleware (`submitChangeset` / `commitChangeset` pour une Unit existante du tronc, `createUnit` pour une Unit créée dans le brouillon).
 3. **Articulation côté AI Agent** : pour voir comment un AI Agent utilise le Headless Runtime pour éditer dans un brouillon et effectuer des vérifications structurelles et visuelles, consultez [Worktree : édition Agent et revue humaine](/ai/worktree).
 
-## Étapes d’intégration [#integration]
+## Étapes d'intégration [#integration]
 
 ### 1. Assemblage côté serveur
 
@@ -103,7 +103,7 @@ const worktreeService = new UniverCollabWorktreeService({
   dbAdapter: worktreeDatabase,
 });
 
-// L’Endpoint du tronc et le Worktree Endpoint doivent partager le même ticketStore
+// L'Endpoint du tronc et le Worktree Endpoint doivent partager le même ticketStore
 const ticketStore = new MemorySessionTicketStore();
 const collabEndpoint = new UniverCollabEndpoint(collabService, { ticketStore });
 const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, {
@@ -115,7 +115,7 @@ transport.register(worktreeEndpoint);
 ```
 
 - **Déploiement multi-nœuds et tests** : en multi-nœuds, remplacez la base par `@univerjs-pro/collaboration-worktree-database-postgres` (initialisée via `PostgresWorktreeDatabaseAdapter.create()`) et passez un `ticketStore` et un `pubSub` distribués partagés à `collabEndpoint` et `worktreeEndpoint` ; pour les tests, vous pouvez utiliser `MemoryWorktreeDatabaseAdapter` de `@univerjs-pro/collaboration-worktree-database-memory`.
-- **Ordre de libération à l’arrêt** : libérez d’abord `transport` pour drainer les deux Endpoints, puis libérez successivement Worktree Service, Core Service, leurs bases de données respectives et le `ticketStore` partagé :
+- **Ordre de libération à l'arrêt** : libérez d'abord `transport` pour drainer les deux Endpoints, puis libérez successivement Worktree Service, Core Service, leurs bases de données respectives et le `ticketStore` partagé :
 
 ```ts
 await transport.dispose();
@@ -126,14 +126,14 @@ await coreDatabase.dispose();
 await ticketStore.dispose();
 ```
 
-### 2. Configurer les Middleware d’autorisation [#authorization]
+### 2. Configurer les Middleware d'autorisation [#authorization]
 
-Chaque Action de Worktree possède sa propre chaîne de Middleware (regroupement complet dans [Routes et Middleware](#middleware)). L’exemple suivant réutilise votre ACL applicative pour protéger l’admission dans les Rooms de brouillon, la consultation du Worktree, la lecture/écriture du brouillon et la fusion officielle :
+Chaque Action de Worktree possède sa propre chaîne de Middleware (regroupement complet dans [Routes et Middleware](#middleware)). L'exemple suivant réutilise votre ACL applicative pour protéger l'admission dans les Rooms de brouillon, la consultation du Worktree, la lecture/écriture du brouillon et la fusion officielle :
 
 ```ts
 import { CollabError } from "@univerjs-pro/collaboration-service";
 
-// acl est le service d’autorisation de votre application
+// acl est le service d'autorisation de votre application
 worktreeEndpoint.use("joinUnit", async (context, next) => {
   if (!(await acl.canReadWorktreeUnit(context.session.userID, context.worktreeID, context.unitID))) {
     throw new CollabError("PERMISSION_DENIED", "Cannot join this Worktree Unit");
@@ -172,11 +172,11 @@ worktreeService.use("mergeWorktree", async (context, next) => {
 ```
 
 - En production, enregistrez également les politiques adaptées à vos rôles produit sur `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree` et `discardWorktree`.
-- Lors de l’écriture sur le tronc, `mergeWorktree()` continue de traverser les Middleware du `UniverCollabService` principal ; voir [Identité et autorisations](/server/collaboration/identity-and-authorization) pour le modèle ACL complet et [Middleware et Event](/server/collaboration/middleware-and-events) pour le fonctionnement des Middleware.
+- Lors de l'écriture sur le tronc, `mergeWorktree()` continue de traverser les Middleware du `UniverCollabService` principal ; voir [Identité et autorisations](/server/collaboration/identity-and-authorization) pour le modèle ACL complet et [Middleware et Event](/server/collaboration/middleware-and-events) pour le fonctionnement des Middleware.
 
 ### 3. Intégration côté navigateur [#web-worktree]
 
-Installez `@univerjs-pro/collaboration-worktree-client`. L’intégration frontend comprend deux volets : connecter votre éditeur existant au canal de brouillon avec `createWorktreeCollaborationConfig()` et piloter le cycle de vie (création, gel, aperçu, fusion) avec `WorktreeClient` :
+Installez `@univerjs-pro/collaboration-worktree-client`. L'intégration frontend comprend deux volets : connecter votre éditeur existant au canal de brouillon avec `createWorktreeCollaborationConfig()` et piloter le cycle de vie (création, gel, aperçu, fusion) avec `WorktreeClient` :
 
 ```bash
 pnpm add @univerjs-pro/collaboration-worktree-client
@@ -216,36 +216,36 @@ plugins: [
   ],
 ]
 
-// 3. Faire avancer le cycle de vie depuis l’interface de revue
+// 3. Faire avancer le cycle de vie depuis l'interface de revue
 await worktreeClient.markReady(worktreeID);
 const evaluation = await worktreeClient.evaluateUnitMerge(worktreeID, unitID);
 const result = await worktreeClient.mergeWorktree(worktreeID);
 // Afficher le résultat de fusion ou les conflits selon le mergeResult de chaque Unit dans result.units
 ```
 
-- **Basculement entre vue tronc et vue brouillon** : passez les adresses du cœur collaboratif pour consulter le tronc et étalez `draftConfig` (qui remplace `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl`, `wsSessionTicketUrl` ainsi que `override` ; si votre application possède déjà un `override` personnalisé, passez-le via `createWorktreeCollaborationConfig({ ..., override })`) pour passer en revue de brouillon ; une fois le Worktree passé à l’état final `merged` ou `discarded`, les écritures sur le brouillon ne sont plus acceptées et l’interface doit revenir à la vue du tronc.
-- **Aperçu statique de fusion et notifications d’état en temps réel (optionnel)** :
-  - Lorsque `evaluation.status === "preview"`, passez `evaluation.preview` à `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` et confiez cette configuration à `UniverCollaborationClientPlugin` pour afficher l’instantané statique fusionné en lecture seule (sans connexion WebSocket ni requête d’instantané supplémentaire).
-  - Pour réagir aux changements d’état initiés par un Agent ou d’autres relecteurs, utilisez `WorktreeEventClient` pour vous abonner au flux `/events` et actualiser l’état ainsi que les boutons d’action dans le callback `onChange(worktree => ...)` (API complète dans le README npm de `@univerjs-pro/collaboration-worktree-client`).
-- **Exemple complet** : reportez-vous à [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts) pour les transitions d’état et le basculement de vue côté navigateur.
+- **Basculement entre vue tronc et vue brouillon** : passez les adresses du cœur collaboratif pour consulter le tronc et étalez `draftConfig` (qui remplace `snapshotServerUrl`, `collabSubmitChangesetUrl`, `collabWebSocketUrl`, `wsSessionTicketUrl` ainsi que `override` ; si votre application possède déjà un `override` personnalisé, passez-le via `createWorktreeCollaborationConfig({ ..., override })`) pour passer en revue de brouillon ; une fois le Worktree passé à l'état final `merged` ou `discarded`, les écritures sur le brouillon ne sont plus acceptées et l'interface doit revenir à la vue du tronc.
+- **Aperçu statique de fusion et notifications d'état en temps réel (optionnel)** :
+  - Lorsque `evaluation.status === "preview"`, passez `evaluation.preview` à `createWorktreeMergePreviewConfig({ origin: location.origin, worktreeID, preview: evaluation.preview })` et confiez cette configuration à `UniverCollaborationClientPlugin` pour afficher l'instantané statique fusionné en lecture seule (sans connexion WebSocket ni requête d'instantané supplémentaire).
+  - Pour réagir aux changements d'état initiés par un Agent ou d'autres relecteurs, utilisez `WorktreeEventClient` pour vous abonner au flux `/events` et actualiser l'état ainsi que les boutons d'action dans le callback `onChange(worktree => ...)` (API complète dans le README npm de `@univerjs-pro/collaboration-worktree-client`).
+- **Exemple complet** : reportez-vous à [examples/worktree/web/main.ts](https://github.com/dream-num/univer-collaboration-examples/blob/main/examples/worktree/web/main.ts) pour les transitions d'état et le basculement de vue côté navigateur.
 
 ## Routes et Middleware [#middleware]
 
-Les routes Worktree sont toutes montées sous `/universer-api/worktrees/:worktreeID` et couvrent la gestion du cycle de vie, la lecture/écriture collaborative sur brouillon et les canaux temps réel ; chaque Action de `UniverCollabWorktreeService` et de `UniverCollabWorktreeEndpoint` maintient sa propre chaîne de Middleware indépendante (exécutée directement si aucun Middleware n’est enregistré ; levez `CollabError("PERMISSION_DENIED", ...)` pour rejeter une requête) :
+Les routes Worktree sont toutes montées sous `/universer-api/worktrees/:worktreeID` et couvrent la gestion du cycle de vie, la lecture/écriture collaborative sur brouillon et les canaux temps réel ; chaque Action de `UniverCollabWorktreeService` et de `UniverCollabWorktreeEndpoint` maintient sa propre chaîne de Middleware indépendante (exécutée directement si aucun Middleware n'est enregistré ; levez `CollabError("PERMISSION_DENIED", ...)` pour rejeter une requête) :
 
 <div className="[&_code]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap [&_td:nth-child(2)]:min-w-60 [&_td:last-child]:min-w-56">
 
-| Point d’entrée et couche | Middleware Action | Routes couvertes et points d’attention |
+| Point d'entrée et couche | Middleware Action | Routes couvertes et points d'attention |
 | --- | --- | --- |
-| `UniverCollabWorktreeService`<br />Cycle de vie et gestion | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | Routes de gestion sous `/universer-api/worktrees` et `:worktreeID` ; contrôle la visibilité d’un Worktree, les quotas de création, l’inclusion ou le retrait d’Units, les transitions de revue (`ready` / `reopen` / `discard`) et le droit de fusion officielle |
-| `UniverCollabWorktreeService`<br />Collaboration sur brouillon | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...` et `:worktreeID/units/:unitID/merge-preview` ; contrôle la lecture du brouillon (y compris l’aperçu de fusion), l’édition du brouillon et ses metadata ; `applyChangeset` et `commitChangeset` étant réexécutés lors des nouvelles tentatives concurrentes, ils doivent rester idempotents |
-| `UniverCollabWorktreeEndpoint`<br />Canal temps réel | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | Connexions WebSocket `:worktreeID/comb/connect` et `:worktreeID/events` ; contrôle l’établissement de connexion au brouillon, les informations d’affichage des membres, l’admission dans les Rooms de brouillon et la validation de Presence |
+| `UniverCollabWorktreeService`<br />Cycle de vie et gestion | `readWorktreeData`, `createWorktree`, `addWorktreeUnit`, `createWorktreeUnit`, `setWorktreeUnitRemoved`, `markWorktreeReady`, `reopenWorktree`, `discardWorktree`, `mergeWorktree` | Routes de gestion sous `/universer-api/worktrees` et `:worktreeID` ; contrôle la visibilité d'un Worktree, les quotas de création, l'inclusion ou le retrait d'Units, les transitions de revue (`ready` / `reopen` / `discard`) et le droit de fusion officielle |
+| `UniverCollabWorktreeService`<br />Collaboration sur brouillon | `readUnitData`, `submitChangeset`, `applyChangeset`, `commitChangeset` | `:worktreeID/snapshot/...`, `:worktreeID/comb/...` et `:worktreeID/units/:unitID/merge-preview` ; contrôle la lecture du brouillon (y compris l'aperçu de fusion), l'édition du brouillon et ses metadata ; `applyChangeset` et `commitChangeset` étant réexécutés lors des nouvelles tentatives concurrentes, ils doivent rester idempotents |
+| `UniverCollabWorktreeEndpoint`<br />Canal temps réel | `connect`, `joinUnit`, `receivePresence`, `sendPresence` | Connexions WebSocket `:worktreeID/comb/connect` et `:worktreeID/events` ; contrôle l'établissement de connexion au brouillon, les informations d'affichage des membres, l'admission dans les Rooms de brouillon et la validation de Presence |
 
 </div>
 
-Après la persistance des changements de cycle de vie, des soumissions de brouillon et des résultats de fusion, le Service émet des Event tels que `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded` et `changesetCommitted`, utiles pour les notifications de revue ou la journalisation d’audit (la liste complète des événements et des champs de Context figure dans les README npm de `@univerjs-pro/collaboration-worktree-service` et `@univerjs-pro/collaboration-worktree-endpoint`).
+Après la persistance des changements de cycle de vie, des soumissions de brouillon et des résultats de fusion, le Service émet des Event tels que `worktreeCreated`, `worktreeStatusChanged`, `worktreeUnitMergeResultRecorded` et `changesetCommitted`, utiles pour les notifications de revue ou la journalisation d'audit (la liste complète des événements et des champs de Context figure dans les README npm de `@univerjs-pro/collaboration-worktree-service` et `@univerjs-pro/collaboration-worktree-endpoint`).
 
 [^document-worktree]: Ici, un Worktree désigne un espace collaboratif isolé de brouillon pour du contenu de document, et non un Git worktree ni une copie de répertoire de code source.
 
 *[OT]: Operational Transformation — transformation des opérations concurrentes
-*[ACL]: Access Control List — liste de contrôle d’accès
+*[ACL]: Access Control List — liste de contrôle d'accès

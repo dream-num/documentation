@@ -5,7 +5,7 @@ description: Start with the Runtime lifecycle of a single CLI command, then lear
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
-When a CLI command runs, the expensive part is usually not argument parsing. It is turning a Unit[^document-unit] into a live Univer that can be read and written: creating Univer, installing plugins, opening the collaboration backend, loading the checkpoint, applying changesets, and waiting for formulas to finish calculating.
+Most of the time a CLI command takes to start goes into opening a Unit[^document-unit] for reading and writing. The CLI creates a Univer instance, registers plugins, connects to the collaboration service, loads the checkpoint, applies subsequent changesets, and waits for formulas to finish calculating.
 
 Two Runtime[^live-runtime] capabilities perform this work, and this page covers both:
 
@@ -24,7 +24,7 @@ Reuse depends on keeping three lifetimes apart:
 | Daemon process | On the first request, or when started directly | When stopped, restarted for an upgrade, or crashed                                  | Runtime pool, business handlers, and local socket                        |
 | Worker Runtime | When the pool first encounters a key           | On TTL/LRU[^runtime-cache] eviction, invalidation, daemon shutdown, or Worker crash | One Worker, one backend handle, one loaded Unit, and collaboration state |
 
-One ownership rule governs the design: **the CLI makes one call, the daemon owns the pool, the pool owns Workers, and each Worker owns a Runtime.**
+**The CLI makes a single call. The daemon owns the pool, the pool owns the workers, and each worker owns one runtime.**
 
 <Mermaid chart={"flowchart LR\n  CLI1[CLI invocation 1<br/>short-lived] -->|JSON request| D[Daemon<br/>long-lived owner]\n  CLI2[CLI invocation 2<br/>short-lived] -->|JSON request| D\n  CLIN[CLI invocation N<br/>short-lived] -->|JSON request| D\n\n  D --> P[Collaboration Runtime pool]\n  P -->|key: Unit A| WA[Worker A]\n  P -->|key: Unit B| WB[Worker B]\n  WA --> RA[Runtime A<br/>Unit A loaded]\n  WB --> RB[Runtime B<br/>Unit B loaded]\n  RA --> BA[Backend A]\n  RB --> BB[Backend B]\n  BA --> DS[(Collaboration Server<br/>or another data source)]\n  BB --> DS"} />
 
@@ -231,7 +231,7 @@ Reuse applies to a live Runtime that has already been created and loaded. It doe
 | `execute()` and `commit()`                                             | Every time                       | Every time                                                |
 | Idle memory, backend handle, and Worker process                        | Released when the command exits  | Retained until eviction, invalidation, or daemon shutdown |
 
-Reuse trades resident memory and Worker count for lower startup latency on later calls. Set `idleTtlMs`, `maxEntries`, the open timeout, and the operation timeouts from pool events and measured latency, rather than retaining every Unit indefinitely.
+Keeping runtimes and workers in memory speeds up subsequent calls. Use pool events and measured latency to set `idleTtlMs`, `maxEntries`, and the timeouts for opening a Unit and running operations. These limits let you release resources for inactive Units.
 
 ## Concurrency, failures, and shutdown
 

@@ -1,19 +1,19 @@
 ---
-title: Architecture of Formula Engine
+title: "Formula Engine Architecture"
 author: Univer Engineering Team
 date: 2025-06-26
 ---
 
-Chapter outline discussing Univer's formula engine architecture, it is recommended to read the "[Overall Architecture](/blog/univer)" chapter first.
+This article explains how the Univer formula engine works. For background, read [Univer Architecture](/blog/univer) first.
 
-The primary objectives in designing the formula engine are:
+We designed the engine with three goals in mind.
 
-1. Support Univer's various document types and related functionalities to connect to formulas
-2. Provide a smooth user experience, supporting computation on [web worker](/blog/web-worker) and server side
-3. Support advanced formula capabilities, aligned with features provided by Microsoft Office 365, including but not limited to:
-   1. Sense formula execution status, support for stopping formula execution, support for loop reference detection and iteration calculation execution limit setting
-   2. Let / lambda and other custom functions
-   3. Supporting supertables, formulae, and naming ranges.
+1. Make formulas available across Univer document types and features.
+2. Keep the editor responsive by running calculations in a [Web Worker](/blog/web-worker) or on the server.
+3. Support advanced formula features available in Microsoft 365, including the following:
+   1. Monitor and stop calculations, detect circular references, and set an iteration limit.
+   2. Support `LET`, `LAMBDA`, and custom functions.
+   3. Support structured tables, named formulas, and named ranges.
 
 ## Overall Architecture
 
@@ -23,17 +23,17 @@ The architecture diagram is presented as follows:
 
 1. `Model`: Stores the initial formula data, such as location and formula string.
 2. `Engine`: Responsible for syntactic and semantic analysis of the formula string, analyzing the dependencies between formulas, and more.
-3. `Service`: Provides a formula computation environment, supports registering functions, and offers custom name, supertable, and formula scheduling services.
-4. `Command` and `Controller`: Control the formula module coordination.
-5. `Function`: Function implementation.
+3. `Service`: Provides the calculation environment and manages function registration, defined names, structured tables, and calculation scheduling.
+4. `Command` and `Controller`: Coordinate the formula modules.
+5. `Function`: Implements individual functions.
 
 ## Engine
 
-The Engine is the core of the formula engine, providing the following capabilities:
+The engine performs four main tasks.
 
-- Dependency analysis, determining the order of execution for a set of formulas.
-- Syntax and lexical analysis of each formula string, generating a syntax tree.
-- Performing computation through the syntax tree.
+- Analyze dependencies to determine calculation order.
+- Tokenize and parse each formula into a syntax tree.
+- Evaluate the syntax tree.
 - Providing basic operations for functions, including addition, subtraction, multiplication, and division, string concatenation, trigonometric functions, etc.
 
 The Engine architecture is presented in the following figure:
@@ -58,7 +58,7 @@ After generating the `LexerNode` tree, the engine will call the conversion metho
 (3 + 4) * 5 - 6
 ```
 
-Will be converted to:
+The result is:
 
 ```
 3 4 + 5 × 6 -
@@ -78,13 +78,13 @@ The Parser's main responsibilities are to transform the `LexerNode` tree generat
 3. Convert `let` to lambda execution
 4. Inject parameters for lambda
 
-The illustration of the transformed `LexerNode` tree to `AstNode` tree is as follows:
+The diagram shows how the parser converts a `LexerNode` tree into an `AstNode` tree.
 
 ![Abstract syntax tree produced by the formula parser](./formula/engine-parser.png "The parser turns the lexer output into an abstract syntax tree for evaluation.")
 
 ### Interpreter
 
-Responsible for executing a single expression, recursively obtaining the return value by invoking the methods of the AST node, with the following main responsibilities:
+The interpreter evaluates one expression at a time by recursively calling methods on the nodes of the abstract syntax tree (AST). It performs the following operations.
 
 1. Converting operators to meta functions and executing them, primarily including arithmetic and comparison operators
 2. Instantiating characters, numbers, and Boolean values as `ValueObject`, and instantiating arrays as `ArrayValueObject`
@@ -93,7 +93,7 @@ Responsible for executing a single expression, recursively obtaining the return 
 5. Asynchronous calculations will be awaited for results in the upper layer and passed to the lower layer, so there is no need to write asynchronous methods in the function, just passing the Promise as a parameter to `AsyncValueObject` and returning
 6. For INDIRECT, OFFSET, and other reference functions, return `ReferenceObject`.
 
-BaseValueObject is a crucial operation type in the formula engine computation, with the following inheritance types:
+The engine represents values with the following subclasses of `BaseValueObject`.
 
 #### NullValueObject
 
@@ -101,7 +101,7 @@ Representing a null value, treated as false or 0 when calculated with other valu
 
 #### ErrorValueObject
 
-Representing an error, similar to Excel's #VALUE!, #NAME!, #REF!, etc. An `ErrorValueObject` can be returned directly in the function to represent a calculation error.
+An `ErrorValueObject` represents an error such as `#VALUE!`, `#NAME!`, or `#REF!`. Functions can return one directly to report a calculation error.
 
 #### PrimitiveValueObject
 
@@ -113,7 +113,7 @@ Passing lambda functions as arguments to lower-level functions allows them to be
 
 #### ArrayValueObject
 
-This is the core of matrix computation and can be computed with any `PrimitiveValueObject` or another `ArrayValueObject`. The calculation is demonstrated in the following figure:
+Matrix calculations use `ArrayValueObject`. The other operand can be a `PrimitiveValueObject` or another `ArrayValueObject`, as shown below.
 
 ![Array operations with scalar and array operands](./formula/array-object-calculate.png "An ArrayValueObject can be combined with a single value or another array.")
 
@@ -142,13 +142,13 @@ export class Vlookup extends BaseFunction {
 }
 ```
 
-In situations with a high number of formulas, `ArrayValueObject` implements a reverse index on the list to enhance iteration performance.
+For large formula workloads, `ArrayValueObject` uses an inverted index to speed up lookups.
 
 ![Mapping between values and array coordinates](./formula/array-object-inverted-index.png "The inverted index maps values back to their positions in the array.")
 
 ### Dependency
 
-Responsible for formula dependency analysis, marking formulas that need to be calculated and outputting a queue of the marked formulas for execution.
+The dependency analyzer marks formulas for recalculation and determines their evaluation order.
 
 ![Dependency graph for formulas that reference A1](./formula/engine-dependency.png "A change to A1 triggers recalculation along the dependency graph.")
 
@@ -158,7 +158,7 @@ If [INDIRECT / OFFSET](https://support.microsoft.com/en-us/office/indirect-funct
 
 ## Service
 
-Provides various services for the computation process. Here are a few of the key services:
+Several services support formula calculation.
 
 ### IFormulaCurrentConfigService and IFormulaRuntimeService
 
@@ -174,7 +174,7 @@ Registers features in the sheet domain, such as pivot tables, conditional format
 
 1. Pivot tables can register a dependency range and a `getDirtyData` method.
 2. After the dependency range is marked as dirty, the `getDirtyData` method is executed, implementing the calculation logic within the pivot table.
-3. The `getDirtyData` method can return a dirty area and temporary data for the dirty area, which are used for further calculation dependent on the pivot table results. The final, correct result is obtained.
+3. `getDirtyData` can return the affected range and temporary values for that range. The engine uses them to recalculate formulas that depend on the pivot table.
 
 ### IOtherFormulaManagerService
 
@@ -182,21 +182,21 @@ Registers formulas for doc and slide, which are non-table domains. These formula
 
 ### CalculateFormulaService
 
-The core method for triggering formula calculation, which provides the following functions:
+This service starts formula calculation and handles the following tasks.
 
-1. Circular dependency execution
+1. Run iterative calculations for circular references.
 2. Return of runtime status, including the total number of formulas executed and the number of completed formulas.
 3. Secondary marking of array formulas as dirty, and their execution after the results are returned.
-4. Uses `requestImmediateMacroTask` to avoid the 4ms limit of setTimeout, enabling formula execution in macro tasks and supporting termination of formula execution.
-5. Formula execution time statistics.
+4. Schedule calculations as interruptible tasks with `requestImmediateMacroTask` to avoid the 4 ms minimum delay of nested `setTimeout` calls.
+5. Track how long formula calculations take.
 
 ## Function
 
-Implemented with matrix calculation, reducing code size and centralizing core logic. This leads to more standardized function implementation and improved accuracy and quality.
+Matrix operations let functions share calculation logic, keeping their implementations short and consistent.
 
-The formula engine references Numpy's matrix operation concept, reducing the amount of code needed for function implementation and centralizing numerical computation, trigonometric function computation, and other core logic in `BaseValueObject`. This lays the groundwork for standardizing function implementation.
+Inspired by NumPy, the engine centralizes numerical and trigonometric operations in `BaseValueObject` so each function can reuse them.
 
-The following is an example of a Sum formula implementation:
+Here is how the engine implements `SUM`.
 
 ```typescript
 export class Sum extends BaseFunction {

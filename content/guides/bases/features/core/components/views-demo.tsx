@@ -13,7 +13,7 @@ const labels: Record<string, string[]> = {
     'Kanban',
     'Calendar',
     'Sheets course status',
-    'Planned',
+    'Not started',
     'In progress',
     'Done',
     'Course',

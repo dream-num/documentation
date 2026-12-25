@@ -210,7 +210,7 @@ export function createWorkshopDocument(
     appendDocumentTable('schedule', schedule, narrow ? [54, 51, 162, 49, 66] : [80, 76, 265, 80, 97])
   }
   callout(
-    'Hold each place until ten minutes after the session starts. Then call the next person on that session’s list.',
+    "Hold each place until ten minutes after the session starts. Then call the next person on that session's list.",
   )
   appendDocumentParagraph(
     'Switch to the paged layout to check page breaks, headers and footers before printing.',

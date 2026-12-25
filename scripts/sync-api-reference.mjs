@@ -79,6 +79,37 @@ const getRangeParameters = {
 }
 
 const memberDescriptions = {
+  'FWorksheet.updateFloatDom':
+    'Updates the position and properties of a floating DOM element.\n\nFor multiple floating DOM elements on this worksheet, prefer `FWorksheet.batchUpdateFloatDoms`\nwith an array of `{ id, config }` updates instead of calling this method in a loop.',
+  'FRange.setDataValidation':
+    'Applies a validation rule to this range. Pass `null` to remove the rule.\n\nTo apply or clear the same rule for multiple cells, call this method once on the full target range\ninstead of calling it on each cell separately.',
+  'FWorkbook.getPivotTableByCell':
+    'Returns the `FPivotTable` that contains the specified cell, or `undefined` if the cell is outside any pivot table.',
+  'FWorksheet.getPivotTableByCell':
+    'Returns the `FPivotTable` that contains the specified cell on this worksheet, or `undefined` if no pivot table contains it.',
+  'FWorkbook.getPivotTableById': 'Looks up a pivot table in this workbook by its ID.',
+  'FRange.getColumn': 'Returns the zero-based index of the first column in the range.',
+  'FRange.getLastColumn': 'Returns the zero-based index of the last column in the range.',
+  'FRange.getRow': 'Returns the zero-based index of the first row in the range.',
+  'FRange.getLastRow': 'Returns the zero-based index of the last row in the range.',
+  'FSelection.updatePrimaryCell':
+    'Sets the primary cell. If the cell is outside the selected ranges, it replaces the current selection.',
+  'FDataValidationBuilder.getHelpText': 'Returns the help text for this validation rule, if set.',
+  'FDataValidation.getHelpText': 'Returns the help text for this validation rule, if set.',
+  'FRange.getDataValidationErrorAsync': 'Returns validation errors for cells in this range.',
+  'FWorkbook.getValidatorStatus': 'Returns cell validation results grouped by worksheet ID.',
+  'FWorksheet.getValidatorStatusAsync': 'Returns cell validation results for this worksheet.',
+  'FWorksheet.setConditionalFormattingRule': 'Updates the conditional formatting rule identified by `cfId`.',
+  'FWorksheet.deleteConditionalFormattingRule': 'Deletes the conditional formatting rule identified by `cfId`.',
+  'FWorksheet.addFloatDomToColumnHeader':
+    'Positions a floating DOM element over a column header. Register the component with `univerAPI.registerComponent()` and pass its key as `componentKey`.',
+  'FWorksheet.addFloatDomToRange':
+    'Positions a floating DOM element over a range. Register the component with `univerAPI.registerComponent()` and pass its key as `componentKey`.',
+  'FWorksheet.addFloatDomToPosition': 'Adds a floating DOM element at the specified position.',
+  'FWorksheet.getAllFloatDoms': 'Returns all floating DOM elements on this worksheet.',
+  'FWorksheet.batchUpdateFloatDoms': 'Updates multiple floating DOM elements in a single operation.',
+  'FWorksheet.getFloatDomById': 'Looks up a floating DOM element by its ID.',
+  'FWorksheet.removeFloatDom': 'Removes a floating DOM element by its ID.',
   'FWorksheet.getRange': 'Returns a range specified by row and column indexes, an A1 address, or an `IRange` object.',
   'FBoard.getInteractionMode': 'Returns the current board interaction mode.',
   'FBoard.setInteractionMode': 'Sets the board interaction mode for pointer interactions.',
@@ -532,6 +563,10 @@ export function renderMember(member, anchor, checker, links = new Map()) {
               const value = `univerAPI.Enum.LocaleType.${key}`
               return prefix + (packKey ? `[${value}]` : value)
             })
+          }
+          // Some @example tags contain a single method call without a Markdown fence.
+          if (/^\w+\.\w+\([^\n]*\)(?:\s*===\s*[\w.]+)?;?$/.test(corrected.trim())) {
+            corrected = ['```ts', corrected.trim(), '```'].join('\n')
           }
           return markdown(corrected).replace(
             /^if \(!([\w]+)\) return;?$/gm,
@@ -1083,7 +1118,7 @@ export async function syncReference(
         return `| [\`${item.name}\`](#${item.anchor}) | \`${kindLabels[item.declaration.kind]}\` | ${usedByLinks} |`
       })
       const sections = [
-        `${meta.description} Supporting ${rootLinks}. Types are ordered from direct top-level fields to deeper nested structures and enums.`,
+        `${meta.description} These types are used by ${rootLinks}. The list starts with top-level fields and continues with nested structures and enums.`,
         generated,
         `## Overview\n\n| Type | Kind | Used by |\n| --- | --- | --- |\n${indexRows.join('\n')}`,
       ]
@@ -1389,7 +1424,7 @@ export async function syncReference(
     const indexFile = 'content/reference/facade/index.mdx'
     const introduction =
       originals.get(indexFile)?.split(generated)[0].trimEnd() ??
-      `---\ntitle: Facade API\ndescription: Find the Facade class for the object you are working with.\n---\n\nStart with \`univerAPI\`, an [FUniver](/reference/facade/univer) instance. Methods that belong to a plugin appear on the class that the plugin extends. For example, Sheets Table adds methods to [FWorkbook](/reference/facade/workbook) and [FWorksheet](/reference/facade/worksheet).\n\nIn Sheets, follow \`FUniver → FWorkbook → FWorksheet → FRange\`. Independent objects and builders have their own class pages. Each page links to methods that return that object and to any inherited APIs.`
+      `---\ntitle: Facade API\ndescription: Find the Facade class for the object you are working with.\n---\n\nStart with \`univerAPI\`, an instance of [FUniver](/reference/facade/univer). Look for plugin methods on the classes the plugin extends. For example, the Sheets Table plugin adds methods to [FWorkbook](/reference/facade/workbook) and [FWorksheet](/reference/facade/worksheet).\n\nIn Sheets, navigate from the application to a cell range using \`FUniver → FWorkbook → FWorksheet → FRange\`. Each object or builder has its own page with links to the methods that return it and any APIs it inherits.`
     outputs.set(indexFile, `${introduction}\n\n${generated}\n\n${catalog}\n`)
     for (const [file, text] of originals) {
       if (!/index\.[a-z]{2}-[A-Z]{2}\.mdx$/.test(file)) continue

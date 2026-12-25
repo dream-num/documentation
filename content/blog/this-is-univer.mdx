@@ -6,13 +6,13 @@ date: 2024-01-27
 
 ## Chapter Zero: Introduction
 
-This article aims to assist newcomers in swiftly acquainting themselves with the architecture and code of the open-source project "univer." It also encapsulates my learning and synthesis from my recent involvement in the development of "univer." There may be instances of inaccuracy or misconceptions, and I welcome comments and corrections from the community.
+This article is for developers finding their way around the open-source Univer codebase. It draws on what I learned while contributing to the project. I welcome comments and corrections.
 
-Chapter One will delve into my comprehension of the architecture of "univer", discussing how "univer" modularizes and establishes dependencies among its modules. Subsequently, we will integrate "univer" into the MVC architectural pattern, dissecting the boundaries and responsibilities of its model layer, view layer, and controllers.
+Chapter One explains how Univer divides its code into modules and manages their dependencies. We then use the model–view–controller (MVC) pattern to explore what each layer does.
 
-In Chapter Two, we will initially explore the data structure design of the model layer in the "univer sheet", distinguishing between entities such as workbooks, sheets, rows, columns, and styles. Understanding their hierarchical relationships will facilitate a deeper comprehension of the code.
+Chapter Two looks at the data model in Univer Sheets and how workbooks, worksheets, rows, columns, and styles fit together.
 
-Chapters Three and Four will analyze the codebase of "univer" through two control chains. One chain entails the process of initializing and rendering "univer," progressing from the model layer to the view layer. The other chain involves "univer" responding to user events, triggering data changes in the model layer, and subsequently re-rendering the page, moving from the view layer to the model layer. These sections will involve extensive source code analysis, focusing on the core logic while excluding edge cases. Additionally, each code block will be prefaced with the corresponding TypeScript file, enhancing the readability of the source code.
+Chapters Three and Four trace two paths through the source code. First, we follow data from the model to the view as Univer starts up and renders a spreadsheet. Then we follow a user action from the view back to the model and see what triggers a redraw. Each example names its TypeScript source file and omits edge cases to keep the main logic visible.
 
 ## Chapter One: Understanding the Code Architecture
 
@@ -22,11 +22,11 @@ Chapters Three and Four will analyze the codebase of "univer" through two contro
 
 #### Principle of No Dependency Cycles
 
-The rules of software architecture essentially revolve around arranging and combining code blocks. Software architecture organizes project code based on the business domain, breaking it down into different modules. Each module focuses on separation of concerns, with clear dependencies among them forming a directed acyclic graph, known as the Principle of Dependency Graphs. As illustrated below, system-level and application-level business logic constitute the core and most stable parts of the project, positioned at the innermost layer of the architecture. Components such as user interfaces, rendering engines, front-end frameworks, and persistent databases, which are subject to potential replacements during architectural evolution, depend on the central business entity, positioned in the outer layers.
+Software architecture divides code into modules with distinct responsibilities. Their dependencies should form a directed acyclic graph. In the diagram, the innermost layer holds the most stable code, including the core logic of the system and application. Components that are more likely to change, such as the UI, rendering engine, frontend framework, and database, sit in the outer layers and depend on the core.
 
 ![Univer Module Dependencies](./this-is-univer/cover.png "Each module corresponds to a directory under packages in the repository.")
 
-In the architectural design of Univer, efforts are made to ensure that the core module contains only the most essential business logic. Additional functionalities built upon this core business logic are provided through a plugin-based approach, embodying the concept of a **microkernel architecture**. In the diagram above, modules like engine-render, ui, sheet are all plugin-based, offering supplementary capabilities to the core. For instance, the sheet module enhances sheet-related functionalities, the engine-render (canvas rendering engine) provides canvas rendering capabilities, and the formula engine offers computation and parsing of formulas.
+Univer uses a **microkernel architecture**. The core contains only essential logic, and plugins provide the rest. In the diagram, `sheet` adds spreadsheet features, `ui` supplies the interface, and `engine-render` draws on the canvas. The formula engine parses and evaluates formulas.
 
 #### Dependency Inversion
 
@@ -60,7 +60,7 @@ class SheetPlugin {
 }
 ```
 
-In the code above, the \_commandService property is declared to possess the ICommandService interface. Through relevant dependency bindings, methods defined in the ICommandService interface can be invoked within SheetPlugin's methods. This way, SheetPlugin depends on the ICommandService interface, while the CommandService class implements this interface. This decouples the direct dependency relationship between SheetPlugin and CommandService, as illustrated below:
+Here, `_commandService` has the type `ICommandService`. Dependency injection supplies the implementation. As the diagram shows, `SheetPlugin` depends on the interface, and `CommandService` implements it. We can now replace that implementation without changing `SheetPlugin`.
 
 ![Dependency graph with ICommandService between plugin and implementation](./this-is-univer/02.png "With dependency inversion, SheetPlugin uses the ICommandService interface instead.")
 
@@ -72,7 +72,7 @@ Through the ICommandService interface, dependency inversion is achieved. Without
 
 MVC has a history of over 50 years in the entire GUI programming domain, yet it has never had a precise definition. The diagram above illustrates two typical variants of MVC. In [MVC with ASP.NET](http://asp.net/), the controller is responsible for managing the view and model. When the controller modifies data in the model layer, the view layer directly reads data from the model layer through some subscription mechanism and updates the view. In **MVC with Rails**, the view layer does not directly interact with the model layer. Instead, it acts as an intermediary through the controller. The view layer needs to fetch data from the model layer via the controller for rendering. This approach decouples the view layer from the model layer entirely, leading to clearer control flow.
 
-Upon examining the Univer project codebase, one can observe numerous files named with the suffixes `controller`, `view`, and `model`, indicating the adoption of a traditional MVC architectural pattern. In Univer, the MVC architecture more closely resembles MVC with Rails, as the view layer does not directly read data from the model layer or subscribe to changes in the model layer (which will be discussed further below, as it subscribes to Mutations), instead employing a layer of data caching (similar to a ViewModel), as seen in the SheetSkeleton class.
+Many filenames in Univer end in `controller`, `view`, or `model`. Its version of MVC resembles the pattern in Rails. The view subscribes to mutations and uses a cache such as `SheetSkeleton`, which plays a role similar to a view model. It does not read directly from the model or subscribe to model changes.
 
 Initially delving into the project code raised several questions:
 
@@ -84,7 +84,7 @@ By examining the source code, let's explore how Univer addresses these questions
 
 #### Model Layer (Model)
 
-The model layer in Univer tends to be relatively thin. Taking Univer sheet as an example, in the core module, the Workbook and Worksheet classes are utilized to manage sheet-related model data, providing the necessary data storage and management functionalities. For instance, in the Worksheet class, there are row-manager, column-manager, and related classes and methods to manage each sheet's model data. For instance, regarding the row-manager, we can retrieve information and data about table rows:
+Univer keeps the model layer small. In Univer Sheets, the core `Workbook` and `Worksheet` classes store and manage spreadsheet data. Each worksheet has row and column managers. For example, the row manager exposes the following information about each row.
 
 ```typescript
 getRowData(): ObjectArray<IRowData>;
@@ -112,12 +112,12 @@ In traditional MVC architecture, the roles of the view and model layers are usua
 Commands can be viewed as individual user interaction operations, such as merging cells, clearing selections, inserting rows/columns, setting cell styles, etc., which modify the model layer and trigger view layer rendering. `Commands` come in three types: `COMMAND`, `MUTATION`, `OPERATION`.
 
 - **COMMAND** represents a user's single interaction operation triggered by user actions. It can spawn another COMMAND, such as clicking the text wrap menu item in the menu triggering the SetTextWrapCommand, which then spawns the SetStyleCommand to handle all style changes. A COMMAND can spawn another COMMAND but cannot fork, as we need to handle undo/redo operations within COMMAND (undo/redo might be moved to the data layer later). However, a COMMAND can spawn multiple MUTATIONS and OPERATIONS.
-- **MUTATION** can be understood as atomic operations on model layer data, like SetRangeValuesMutation modifying cell styles and values within the selected range, or SetWorksheetRowHeightMutation altering row heights within the selected range. Executing a MUTATION not only modifies model data but also triggers view re-rendering. Data modifications in MUTATION need to be coordinated and conflict resolved.
+- A **MUTATION** makes an atomic change to the model. For example, `SetRangeValuesMutation` updates cell values and styles, and `SetWorksheetRowHeightMutation` changes row heights. Each mutation triggers a redraw. In collaborative editing, the system must synchronize mutations and resolve conflicts.
 - **OPERATION** pertains to changes in application state, representing a temporary state of the application, such as page scroll position, user cursor position, current selection, etc., without involving coordination or conflict resolution.
 
 **Responsibilities of Services**
 
-Services provide various services to the entire Univer application, embodying the concept of Separation of Concerns in the Univer project architecture.
+Services separate responsibilities that multiple parts of the application share.
 
 - Managing application lifecycle, as seen in the LifecycleService class, which stores the status values of the application lifecycle and provides the subscribeWithPrevious method for other modules to subscribe to changes in application lifecycle status values and execute responsive tasks like dependency initialization.
 - Handling application history operations and storing historical operations, enabling users to undo/redo previous actions. In the LocalUndoRedoService class, undo/redo information is pushed onto a stack through the pushUndoRedo method, and the updateStatus method triggers undo/redo operations.
@@ -135,11 +135,11 @@ In summary, Controllers, Commands, and Services collectively referred to as cont
 
 #### View Layer (View)
 
-In Univer, there are two rendering methods: canvas rendering engine and React rendering through the DOM. The canvas rendering engine primarily renders the main components of the sheet: row headers, column headers, sheet cells, selections, cell editors, etc. React is mainly used to render the top menu bar, context menu bar, pop-ups, etc.
+Univer uses Canvas for row and column headers, cells, selections, and cell editors. React renders the menu bar, context menus, and pop-ups in the DOM.
 
-Canvas rendering is utilized for rendering the main body of the sheet, ensuring an optimal performance experience for table rendering with large datasets and smooth animation effects. On the other hand, menus require responsiveness to user events, where DOM often holds an advantage over Canvas.
+Canvas keeps large spreadsheets and animations responsive. The DOM makes it easier to handle user interactions with menus.
 
-Components and services required for Canvas rendering are located in the `base-render` folder, encompassing sheet rendering-related components such as Spreadsheet, SpreadsheetRowHeader, SpreadsheetColumnHeader, etc. Additionally, a set of event response mechanisms is defined on Canvas components to ensure that each component can independently respond to events but does not handle these events in the view layer. These events need to be managed in the Controllers.
+The `base-render` directory contains canvas components and services, including `Spreadsheet`, `SpreadsheetRowHeader`, and `SpreadsheetColumnHeader`. Each component can receive events independently and pass them to controllers for processing.
 
 The `Base-ui/Components` folder code is responsible for rendering basic menu components and publishing user events. The base-ui module is also responsible for rendering the entire application framework. For instance, in the DesktopUIController class, bootstrapWorkbench initiates the rendering of the entire application framework and mounts the Canvas element.
 
@@ -153,11 +153,11 @@ The definitions of data types related to the Univer sheet are housed in the [Int
 
 The overall data type definitions for Univer sheets are depicted in the above diagram. A workbook encompasses multiple sheets, with the styles referenced by sheets defined at the top-level workbook. This design choice ensures style reusability, reducing memory overhead, aligning with Excel's structure. Within the IWorksheetConfig interface, the cellData field is defined as a two-dimensional matrix, persisting cell information, as specified in the ICellData type. Notably, the p field denotes rich text, referencing the interface type IDocumentData, essentially representing a Univer document. This unique feature underscores Univer's distinctive design aspect, where each cell in a Univer sheet can transform into a Univer document. The s field predominantly consists of a string id, pointing to the styles field in IWorkbookConfig, facilitating the retrieval of style information for the respective cell.
 
-While the diagram does not encompass all fields defined within each interface, for a comprehensive understanding, it is recommended to directly explore the aforementioned [type definition file](https://github.com/dream-num/univer/blob/9a505ec3ba9de96677b9caaa821e287e71ebe0cf/packages/core/src/Types/Interfaces/IWorkbookData.ts#L12), which also includes relevant annotations for further clarity.
+For the full list of fields and their descriptions, see the [type definitions](https://github.com/dream-num/univer/blob/9a505ec3ba9de96677b9caaa821e287e71ebe0cf/packages/core/src/Types/Interfaces/IWorkbookData.ts#L12).
 
-## Chapter Three: Application Initialization to Rendering Process
+## Chapter Three: From startup to the first render [#chapter-three-application-initialization-to-rendering-process]
 
-Understanding how Univer renders its pages essentially encompasses the entire process of Univer application startup, also representing the transition from the model layer to the view layer. Before delving into page rendering, let's first grasp the lifecycle of Univer, which was briefly mentioned in the Services section.
+To see how data travels from the model to the view, we'll follow Univer from startup to the first render. Let's begin with the lifecycle introduced in the section on services.
 
 ### Application Lifecycle
 
@@ -212,12 +212,12 @@ In the above code snippet, SheetRenderController is instantiated during the Rend
 
 **Step One**: Creating the Univer instance, registering necessary plugins for sheets, and creating the Univer sheet instance.
 
-The registered plugins and their functionalities include:
+The following plugins are registered.
 
 - base-docs: Used for cell and formula editing.
 - base-render: Canvas rendering engine, containing essential components for sheet, document, and slide rendering.
 - base-sheets: Manages sheet canvas-related rendering such as row headers, column headers, cells, and handles a significant amount of sheet-related business logic.
-- base-ui: Manages basic React DOM rendering components for menus and the entire Univer sheet page framework rendering. It also handles user interaction operations like keyboard shortcuts registration, copy-paste functionalities, etc.
+- base-ui: Renders menus and the spreadsheet interface with React. It also registers keyboard shortcuts and handles copy and paste.
 - ui-plugin-sheets: Responsible for rendering basic UI elements and business logic related to context menus and rich text editing in cells.
 
 Upon completing plugin registration, the `createUniverSheet` method creates the Univer sheet instance.
@@ -506,7 +506,7 @@ export const SetTextWrapCommand: ICommand<ISetTextWrapCommandParams> = {
 }
 ```
 
-**Step 3**: In `SetStyleCommand`, as the style values within the selection are changed, the parameters for `SetRangeValuesMutation` need to be assembled. For example, setting the `tb` of all cells in the selection to `WrapStrategy.WRAP`. Due to the change in text wrap within the selection, and since the row height is automatically adjusted, the calculation of an `autoHeight` for that row is required. Before calculating the auto row height, `SetRangeValuesMutation` needs to be executed because the autoHeight calculation depends on the updated view data. The value of `autoHeight` is obtained through the interceptor registered in `SheetInterceptorService` (in `redos`).
+**Step 3.** `SetStyleCommand` builds the parameters for `SetRangeValuesMutation`. In this example, it sets `tb` to `WrapStrategy.WRAP` for every selected cell. Wrapping text can change the row height. To calculate `autoHeight` from the updated view, Univer first executes `SetRangeValuesMutation`. It then obtains `autoHeight` through the interceptor registered with `SheetInterceptorService` in `redos`.
 
 ```typescript
 // set-style.command.ts

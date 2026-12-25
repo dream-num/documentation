@@ -10,13 +10,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 const labels: Record<string, string[]> = {
   'en-US': [
     'Number format explorer',
-    'Change the value, format, or locale. Formatting changes the display, not the stored number.',
+    'Change the value, format, or locale. Formatting affects only how the number appears.',
     'Stored value',
     'Format pattern',
     'Format locale',
     'Displayed value',
     'Enter a finite number.',
-    'Try 0.25 as a percentage, or 45658 as a date.',
+    'Try 0.25 as a percentage or 45658 as a date.',
   ],
   'zh-CN': [
     '数字格式示意',

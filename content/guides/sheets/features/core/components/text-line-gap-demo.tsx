@@ -10,9 +10,9 @@ const labels: Record<string, string[]> = {
     'Fixed row height',
     'Auto-sized row',
     'Univer Sheets',
-    'Multi-line cell text',
+    'Multiline cell text',
     'More room between lines',
-    'Schematic preview: fixed row heights can clip text when the line gap increases.',
+    'Increasing the line spacing can clip text in a fixed-height row.',
   ],
   'zh-CN': [
     '额外行距',
@@ -56,8 +56,8 @@ const labels: Record<string, string[]> = {
     'Hauteur ajustée',
     'Feuille Univer',
     'Texte multiligne dans une cellule',
-    'Plus d’espace entre les lignes',
-    'Schéma : une hauteur fixe peut couper le texte quand l’espacement augmente.',
+    "Plus d'espace entre les lignes",
+    "Schéma : une hauteur fixe peut couper le texte quand l'espacement augmente.",
   ],
   'es-ES': [
     'Espacio adicional',

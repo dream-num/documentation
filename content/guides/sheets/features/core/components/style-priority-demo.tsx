@@ -7,7 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 const labels: Record<string, string[]> = {
   'en-US': [
     'Background style priority',
-    'B2 has both a row default and a column default. Change the winner, then add a cell style.',
+    'B2 has default styles for both its row and its column. Choose which takes priority, then apply a cell style.',
     'Prefer the row style',
     'Set a background on B2',
     'Worksheet',
@@ -15,7 +15,7 @@ const labels: Record<string, string[]> = {
     'Column',
     'Cell',
     'B2 uses',
-    'This illustration compares background colors; other style properties are merged independently.',
+    'This example compares background colors. Univer merges each style property separately.',
   ],
   'zh-CN': [
     '背景色优先级示意',

@@ -18,12 +18,12 @@ interface IShadowDemoLabels {
 const labels: Record<string, IShadowDemoLabels> = {
   'en-US': {
     title: 'Protection shadow preview',
-    description: 'Compare the same areas under different strategies for the current user.',
+    description: 'Switch strategies to see how the same ranges appear to the current user.',
     strategy: 'Shadow strategy',
     areas: ['Unprotected', 'Protected · editable', 'Protected · read-only', 'Protected · not viewable'],
     shadow: 'Shadow shown',
     clear: 'No shadow',
-    note: 'Illustration only: changing the shadow does not change permissions. Hidden content stays hidden, even with none.',
+    note: 'Changing the shadow leaves permissions unchanged. Hidden content stays hidden even when you select “none”.',
   },
   'zh-CN': {
     title: '权限阴影示意',
@@ -62,13 +62,13 @@ const labels: Record<string, IShadowDemoLabels> = {
     note: '표시 방식을 설명하는 예시입니다. 음영을 바꿔도 권한은 바뀌지 않으며, none을 선택해도 볼 수 없는 내용은 표시되지 않습니다.',
   },
   'fr-FR': {
-    title: 'Aperçu de l’ombrage de protection',
-    description: 'Comparez l’affichage des mêmes zones pour l’utilisateur actuel selon la stratégie.',
-    strategy: 'Stratégie d’ombrage',
+    title: "Aperçu de l'ombrage de protection",
+    description: "Comparez l'affichage des mêmes zones pour l'utilisateur actuel selon la stratégie.",
+    strategy: "Stratégie d'ombrage",
     areas: ['Sans protection', 'Protégée · modifiable', 'Protégée · lecture seule', 'Protégée · non consultable'],
     shadow: 'Avec ombrage',
     clear: 'Sans ombrage',
-    note: 'Illustration : changer l’ombrage ne modifie pas les droits. Le contenu non consultable reste masqué, même avec none.',
+    note: "Illustration : changer l'ombrage ne modifie pas les droits. Le contenu non consultable reste masqué, même avec none.",
   },
   'es-ES': {
     title: 'Vista previa de las sombras de protección',

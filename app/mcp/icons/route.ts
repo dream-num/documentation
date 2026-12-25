@@ -5,7 +5,6 @@ import {
   originValidationResponse,
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-
 import { searchIcons } from '@/lib/icons/catalog'
 import catalog from '@/public/assets/icons/catalog.json'
 
@@ -19,7 +18,7 @@ const handler = createMcpHandler(() => {
     { name: 'univer-icons', version: catalog.version },
     {
       instructions:
-        'Choose existing Univer Icons by purpose. Translate the user’s intent into short English search terms, then call search_icons. All query terms must match; shorten the query if there are no results. Call get_icon for the chosen component before generating React or Vue code. Never invent an export. This server searches metadata; it does not call a language model.',
+        "Choose existing Univer Icons by purpose. Translate the user's intent into short English search terms, then call search_icons. All query terms must match; shorten the query if there are no results. Call get_icon for the chosen component before generating React or Vue code. Never invent an export. This server searches metadata; it does not call a language model.",
     },
   )
 

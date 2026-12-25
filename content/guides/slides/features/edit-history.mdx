@@ -97,9 +97,11 @@ To verify the integration, edit slide text, shapes, or slide order, wait for the
 
 If the list is empty, check whether history was recorded for this document, then check the document ID and the service URL. If versions are visible but restoration fails, check the restore permissions and the collaboration connection. Reading history also requires authorization, because older versions may contain data that has since been deleted.
 
-### List and restore via Facade
+### List and restore versions with the Facade API [#list-and-restore-via-facade]
 
 Import `@univerjs-pro/edit-history/facade` to paginate history entries and restore a collaborative presentation programmatically.
+
+Call `univerAPI.getUnitHistory(unitId, query?)` to list versions. If `page.hasMore` is `true`, pass `lastLabel: page.lastLabel` in the next query. You can also filter by `userIds` or `origin`.
 
 ```ts
 import { RevisionRestoreReloadError } from '@univerjs-pro/collaboration'
@@ -109,10 +111,15 @@ const presentation = univerAPI.getActivePresentation()
 if (!presentation) throw new Error('No active presentation')
 const unitId = presentation.getId()
 
-// Fetch history pages (pass lastLabel to load subsequent pages while hasMore is true)
-const page = await univerAPI.getUnitHistory(unitId)
-const target = page.versions[0]
+// Fetch the first page and, if available, the next one.
+let page = await univerAPI.getUnitHistory(unitId)
+const versions = [...page.versions]
+if (page.hasMore) {
+  page = await univerAPI.getUnitHistory(unitId, { lastLabel: page.lastLabel })
+  versions.push(...page.versions)
+}
 
+const target = versions.find((version) => !version.isCurrent) ?? versions[0]
 if (target) {
   try {
     await univerAPI.restoreUnitRevision(unitId, target.endRevision)
@@ -130,7 +137,9 @@ if (target) {
 }
 ```
 
-`restoreUnitRevision()` creates a new server revision and cannot be undone or redone. Start the call while online; local edits stay blocked while the client synchronizes the replacement unit, and any previously held unit Facade references must be reacquired afterward.
+- **Restore while online.** `restoreUnitRevision()` creates a new revision on the server. You **cannot undo or redo** a restore. The client blocks local edits while it synchronizes the replacement unit.
+- **Refresh Facade references.** A successful restore replaces the unit. Get new Facade references for the unit and its children before continuing.
+- **Handle reload failures.** If the call throws `RevisionRestoreReloadError` from `@univerjs-pro/collaboration`, the server has already committed `error.committedRevision`. Reload the document before continuing. Do not submit the restore request again.
 
 ## Compare snapshots [#compare-snapshots]
 

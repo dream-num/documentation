@@ -17,7 +17,7 @@ const labels: Record<string, string[]> = {
     'Not loaded',
     'Load',
     'Catch-up · global stage unchanged',
-    'Slowed down to show synchronous hook calls.',
+    'This demo runs slowly so you can see the order of synchronous hook calls.',
   ],
   'zh-CN': [
     '插件生命周期',

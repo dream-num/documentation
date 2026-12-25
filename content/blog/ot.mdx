@@ -1,22 +1,22 @@
 ---
-title: The OT algorithm and Univer's Collaborative Editing Design
+title: "How Univer Uses Operational Transformation for Collaborative Editing"
 author: Wenzhao Hu
 date: 2024-06-27
 ---
 
-> This blog post is a compilation of internal discussions and insights from the [Univer team](https://github.com/dream-num). At Univer, we regularly share and discuss fascinating technical challenges. If you find this blog post engaging, we encourage you to consider [joining us](mailto:huwenzhao@univer.ai).
+> This article grew out of a technical discussion within the [Univer team](https://github.com/dream-num). We regularly share ideas about problems like this. If you enjoy these discussions, consider [joining us](mailto:huwenzhao@univer.ai).
 
-Univer is an enterprise data collaboration tool committed to enabling users to edit and collaborate with their colleagues anytime, anywhere, and on any device. Throughout our journey in achieving this goal, we've encountered numerous intriguing technical challenges. Among them, one of the most challenging we faced was the design and implementation of the collaborative editing module.
+We want people to be able to edit shared data with their colleagues from any device, wherever they are. One of the hardest parts of building Univer was designing and implementing collaborative editing.
 
-After careful consideration, Univer adopted a solution belonging to the family of [Operational Transformation (OT) algorithms](https://en.wikipedia.org/wiki/Operational_transformation). This blog post will introduce the principles behind the OT algorithm and delve into our considerations while designing the collaborative editing module for Univer. While there are abundant resources available in the community regarding OT algorithms, many of them lack extensive discussions on how to schedule transforms and the various unexpected scenarios encountered in a production environment. In this article, we strive to cover these topics comprehensively.
+We chose [operational transformation (OT)](https://en.wikipedia.org/wiki/Operational_transformation). This article explains the underlying ideas and the decisions we made when designing collaborative editing for Univer. We also explore two topics that many introductions skip: how to schedule transformations and how to handle failures in production.
 
 ---
 
 ## Why do we need a collaborative editing algorithm?
 
-What is collaborative editing? If you have used tools like Google Docs or Figma, you may have already experienced collaborative editing. It allows multiple users to **simultaneously** edit the same document, with real-time updates appearing on everyone's screens.
+If you have used Google Docs, Tencent Docs, or Figma, you have probably seen collaborative editing in action. Multiple people can edit the same document **at the same time**, and everyone sees the changes in real time.
 
-The remaining content of this article will mainly focus on collaborative editing for spreadsheets. So, let's use a spreadsheet as an example: Users Alice and Bob are simultaneously editing a spreadsheet. Alice wants to insert text into cell C2, while Bob wants to insert a column before column B. In the end, both users should see that a column has been inserted before column B, and the text has been added to cell D2.
+Consider a spreadsheet. Alice enters text in C2 while Bob inserts a column before column B. Both users should see the new column and the text in D2, where the original C2 has moved.
 
 ![Concurrent edits by Alice and Bob](./ot/0.png "When Bob inserts a column before B, the text Alice entered in C2 moves to D2.")
 
@@ -27,13 +27,13 @@ Collaborative editing refers to the simultaneous editing of **multiple copies** 
 - **Consistency of content across all copies**: This ensures that the content in each copy eventually becomes consistent, in another word, achieving eventual consistency.
 - **Preservation of users' intent**: The final content should align with the user's expectations.
 
-The first requirement is a strong guarantee, while the second one is a best-effort endeavor. We cannot guarantee that the outcome will always match the user's expectations, but we should make every effort to align the outcome with the intuitions of the majority of users.
+The first requirement is a guarantee. The second is a best effort. We cannot always satisfy every user's expectations, but we can aim for the result most users would expect.
 
 In addition to the goals of eventual consistency and preserving user intent, there is another goal that is often overlooked:
 
 - **User edits should always take effect locally first**.
 
-Next, let's explore how the Operation Transformation (OT) algorithm satisfies these requirements for collaborative editing.
+How does operational transformation meet these requirements?
 
 <Callout title="ℹ️">
   The problem of collaborative editing can be seen as a special case of distributed data synchronization, adhering to the principles of the [CAP theorem](https://en.wikipedia.org/wiki/CAP_theorem). Collaborative editing guarantees availability (users can always edit their local copies), partition tolerance (copies can temporarily be inconsistent), and sacrifices strong consistency while providing eventual consistency. It is AP without C.
@@ -43,11 +43,11 @@ Next, let's explore how the Operation Transformation (OT) algorithm satisfies th
   In recent years, there has been increasing attention and application of [Conflict-free Replicated Data Types (CRDTs)](https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type). However, Univer did not choose CRDTs. We will discuss the reasons for this decision at the end of the article.
 </Callout>
 
-## The Solution of OT
+## How OT works [#the-solution-of-ot]
 
 ### Definition of Operations
 
-Firstly, let's provide a definition for **operations**. We define a user's editing behavior as a data structure with the following characteristics:
+An **operation** is a data structure that represents an edit. It has the following properties.
 
 1. An operation consists of several fields: the **type** of the operation (also referred to as its name or ID, essentially indicating the kind of operation), the **parameters** specific to the operation type, and the **coordinates** of the operation.
 2. Operations are categorized by their **semantic features**, meaning they possess semantics that users can perceive, such as inserting text, setting attributes, or deleting regions, among others.
@@ -181,19 +181,17 @@ Summary:
 
 However, there are two noticeable issues with the current approach:
 
-The first issue is that when a client performs an operation, it is not immediately applied locally but instead waits for the server's ordering, which does not satisfy the condition that "users' edits should always take effect locally first."
+First, the client waits for the server to order each edit before applying it locally. Users have to wait for a network round trip to see their own changes.
 
-The second issue is that the current approach does not guarantee that the results align with the user's expectations.
+Second, putting edits in the same order on every client does not guarantee the result users expect.
 
-To address these two issues, we need to introduce operation transformation.
+Consider Alice and Bob again.
 
-Let's use the example at the beginning to illustrate:
+> Alice types in C2 while Bob inserts a column before column B. Both expect the text to end up in D2.
 
-> An example: User Alice and User Bob are simultaneously editing a spreadsheet. Alice wants to insert text in cell C2, while Bob wants to insert a column before column B. After both of them have finished editing, we need to insert a column before column B and insert the text in cell D2.
+If the server assigns Alice's edit the lower `revision`, the column insertion moves the text to D2 as expected. If Bob's edit comes first, Alice's edit still targets C2, so the text ends up in the wrong cell.
 
-If Alice's operation's `revision` is smaller than Bob's operation's `revision`, the result aligns with expectations. However, if Bob's operation's `revision` is smaller than Alice's operation's `revision`, the result does not align with expectations. In this case, the text remains inserted in cell C2, instead of being moved to D2 due to Bob's operation.
-
-To solve these two problems, we need to introduce operation transformation.
+OT addresses both problems.
 
 ### Operation Transformation
 
@@ -239,11 +237,11 @@ A, B, and C each apply these three operations locally on their respective copies
 
 ![An ACK to A and broadcasts to B and C](./ot/3.png "The server advances to revision 13, acknowledges a to A and broadcasts it to B and C.")
 
-We assume that the server always prioritizes processing the operations sent by A, B, and C copies in sequential order. At this point, the `baseRev` of `a` is aligned with the latest `revision` of the server's last operation. Therefore, this operation can be directly applied to the replica held by the server. After applying this operation, the server assigns the `revision` property of `a` as 13, sends an ACK event to A to indicate that the operation has been accepted by the server, and broadcasts this operation, `a`, to B and C.
+Assume the server processes the operations from A, B, and C in that order. The base revision of `a` matches the server's current revision, so the server can apply it directly. It assigns `a` revision 13, sends an acknowledgment (ACK) to A, and broadcasts `a` to B and C.
 
 Upon receiving the ACK, A increments its local revision number to 13.
 
-**Here comes the interesting thing.** When B receives `a`, it notices that the `revision` of `a` is 13, while B's revision number is 12. Therefore, B should apply this operation. However, since B has already applied its own operation, `b`, it cannot directly apply this operation. B must calculate how to transform `a` into `a'` and `b` into `b'` under the assumption that `b` has already been applied, in order to ensure consistency between applying `ab'` and `ba'`? This is known as operation transformation.
+B receives `a` at revision 13, the next revision after its local revision 12. But B has already applied its own edit, `b`. How can it transform `a` into `a'` and `b` into `b'` so that `ab'` and `ba'` produce the same result?
 
 <Callout title="ℹ️">
   It is possible that the `revision` is not simply one higher than the local revision number. If the `revision` is lower than the local revision number plus one, it can be discarded. If the `revision` is higher than the local revision number plus one, it indicates that the local replica has missed some operations and needs to fetch those operations from the server and perform operation transformation. We will analyze these edge cases in subsequent sections.
@@ -251,7 +249,7 @@ Upon receiving the ACK, A increments its local revision number to 13.
 
 Here is an informal definition of transformation (Transform):
 
-Let `a` and `b` be two concurrent operations based on the same revision but applied to different replicas. The purpose of transformation is to adjust the operations `a` and `b` into `a'` and `b'`, respectively, assuming that `a` and `b` have already been applied to their respective replicas, in order to achieve consistent results when applying `ab'` and `ba'` on different replicas.
+Suppose two replicas start at the same revision. One applies `a` and the other applies `b` concurrently. Transformation produces `a'` and `b'` so that applying `b'` after `a` gives the same result as applying `a'` after `b`.
 
 <Callout title="ℹ️">
   From the definition, it is clear that the `baseRevision` of `a` and `b` must be the same.
@@ -269,7 +267,7 @@ const aPrime = {
 }
 ```
 
-After transforming to `b'`, although it does not need to be applied locally, the `baseRevision` attribute of `b'` needs to be set to 13. Why is that? According to the definition of transformation, `b'` is valid assuming that `a` has been applied to its respective replica (with correct parameters). At this point, replica B has already applied `a` received from the server (transformed into `a'`) and its revision number is 13. Therefore, `b'` becomes an operation that is based on the replica with revision 13.
+B has already applied its own operation, so it does not apply `b'` locally. It does update the `baseRevision` of `b'` to 13. The transformed operation assumes that `a` has already taken effect, and B reached revision 13 when it applied `a'`.
 
 The content of `b'` can be described in pseudocode as follows:
 
@@ -284,7 +282,7 @@ const bPrime = {
 ```
 
 <Callout title="ℹ️">
-  We have already understood why `revision` needs to be set to 13. But why is `revision` set here? Wasn't `b` already sent to the server? This actually relates to marginal cases such as network anomalies, which we will discuss in subsequent sections.
+  Why update the local copy of `b` to use `baseRevision: 13` if B has already sent it to the server? This matters when network problems force a retry, as we will see later.
 </Callout>
 
 C handles `a` in a similar way to B, without further elaboration.
@@ -293,29 +291,27 @@ C handles `a` in a similar way to B, without further elaboration.
 
 ![B receives an acknowledgment while A and C receive b′](./ot/4.png "The server transforms b against a and broadcasts the resulting b′ at revision 14.")
 
-First, the `baseRevision` of `b` is 12, but at this point, the revision number of the server replica becomes 13 because `a` has been applied. Therefore, when the server receives this operation, it needs to transform `a` and `b` into `b'`, then apply `b'` to its own replica, and set the `revision` of `b'` to 14. After that, an ACK event is sent to B, and `b'` is broadcasted to A and C.
+The server receives `b` with `baseRevision: 12`, but applying `a` has already advanced the server to revision 13. It transforms `b` against `a`, applies the resulting `b'`, and assigns it revision 14. It then acknowledges the change to B and broadcasts `b'` to A and C.
 
 <Callout title="ℹ️">
-  Here's an interesting question: Why is `b'` broadcasted instead of `b`?
+  Why does the server broadcast `b'` instead of `b`?
 
   For A, its revision number has already increased to 13 at this point, so applying `b'` directly will bring it to revision 14. It's easy to see that the operations applied by A and the server replica are exactly the same.
 
-  For C, when it received `a`, it had already transformed it into `c'`, with a `baseRevision` of 13. If we were to transform `c'` and `b` directly, it wouldn't work because their `baseRevision`s are inconsistent. Instead, it is more convenient to use the pre-transformed `b'` provided by the server.
+  When C received `a`, it transformed its pending operation `c` into `c'`, with a `baseRevision` of 13. The original `b` is based on revision 12, so C cannot transform it directly against `c'`. The server sends `b'`, which is also based on revision 13.
 </Callout>
 
 **Handling `c`**
 
 ![Final state of all three replicas after the third operation](./ot/5.png "After the server processes c, all three replicas converge at revision 15.")
 
-The handling of `c` is similar to that of `b`, and will not be further elaborated. You can deduce it on your own.
+The server processes `c` in the same way, accounting for both earlier edits.
 
-In summary:
-
-- By introducing operation transformation, operations can take effect locally while maintaining the intended outcome.
+In short, OT lets each user see local edits immediately while helping preserve the intent of concurrent edits.
 
 ### What Does Operation Transformation Change?
 
-When applying changes through operations, it is common to modify the coordinates and other parameters of the operations. However, in special cases, it is also possible to change the type of the operation.
+A transformation usually adjusts coordinates or other parameters. In some cases, it can also change the operation type.
 
 Let T~ij~ denote the rule for transforming an operation of type i against one of type j. With n atomic operation types, each index has n possible values, including pairs where i and j are equal. The number of combinations to handle is therefore O(n^2^).
 
@@ -327,29 +323,29 @@ Writing these rules individually takes time, but it lets us decide how to preser
 
 ## Issues to Consider in Real-World Scenarios
 
-The aforementioned algorithms of the OT provide a basic foundation. However, in practical production environments, there are several other considerations to take into account.
+The basic algorithm leaves several practical problems to solve in production.
 
 ### Operation Merging and Compression
 
-To reduce network overhead and minimize the number of operation transformations, we need to merge and encapsulate operations.
+We can cut network traffic and reduce the number of transformations by combining operations in two ways.
 
-1. Merging refers to combining multiple operations of the same type into one operation. For example, when a user inputs multiple characters in a document, we can merge those characters into a single insert operation. Similarly, when a user enters content in multiple cells, we can merge the write operations for those cells into a single operation.
-2. Encapsulation involves packaging multiple operations into a larger unit, which serves as the basis for revisioning. In Univer, this unit is called a changeset. For example, if a user sets the content and then the style of a cell, we can encapsulate these two operations into a changeset and send it to the server.
+1. **Merge similar operations.** Combine several typed characters into one insert operation, or combine values entered in multiple cells into one write.
+2. **Group operations into a changeset.** A changeset receives a single revision. For example, we can send a change to a cell's value and a change to its style together.
 
 ### Undo and Redo
 
 After applying collaborative operations from other replicas, the operations recorded in the Undo and Redo stacks may no longer be directly executable.
 
-Using the example of Alice and Bob, if Alice wants to undo an insert operation after all the edits have been synchronized, it should clear the content of cell D2, not C2. Therefore, before applying operations from other replicas, local operation transformations need to be performed on the Undo and Redo stacks.
+Consider Alice and Bob again. After synchronization, undoing Alice's edit should clear D2, where her text now appears. Before applying a remote operation, the client transforms the operations on its undo and redo stacks to account for that change.
 
 ### Dealing with Network Errors and Complex Scenarios
 
-During the collaborative editing process, heavy reliance on network communication is inevitable, leading to various network interruptions (such as network issues or the user closing the web page before network transmission is complete). The collaborative module must handle these unexpected situations.
+An interrupted connection or a closed browser tab can prevent edits from reaching the server. The collaboration module must handle several failure modes.
 
-1. Clients may miss some operations broadcasted by the server, resulting in a lag in the local revision number. How can clients detect this situation? There are two ways for clients to detect it. First, when receiving remote operations from the server, if the `revision` of the operation is greater than the local revision number plus one, it indicates that the client has missed some operations. Secondly, when sending operations to the server, if the `revision` in the ACK event returned by the server is greater than the local revision number, it also indicates that the client has missed some operations. In these cases, the client needs to fetch those missed operations from the server. The range of operations to fetch should be from the local revision number plus one to `revision` minus one (inclusive). This behavior of fetching is called a fetch miss. During the fetch miss, local operations may still occur, and it is possible to receive updated operations from the server, requiring operation transformation between these operations.
-2. If client-submitted operations are lost, the client needs to set a timeout mechanism to resend the operations in such cases. It is worth noting that in this situation, the `baseRevision` of the operations being sent may have been modified, which can reduce the number of transformations the server needs to perform.
-3. Clients may miss the ACK from the server. To avoid duplicate sending and execution of the same operation, each operation needs to be assigned a globally unique ID. When the server receives an operation, it first checks if the operation has already been executed. If it has, the server directly returns an ACK without re-executing the operation. If the client does not receive an ACK within a certain period, it needs to resend the operation.
-4. If the client loses network connection while some operations are not synchronized with the server, it must cache the user's editing operations locally and resend them when the network connection is restored. This requires support for offline caching.
+1. A client can miss a broadcast. A gap in the revision sequence of a remote operation or an ACK signals missing edits. Fetch the missing operations from the server, starting at the local revision plus one and ending at the received `revision` minus one, inclusive. During this recovery step, called a fetch miss, the client must still transform new local and remote edits against one another.
+2. A submission can get lost. Retry it after a timeout. By then, its `baseRevision` may have advanced, reducing the number of transformations the server needs to perform.
+3. An ACK can get lost even if the server has applied the operation. Give each operation a globally unique ID. When a client retries after a timeout, the server checks the ID and acknowledges an already applied operation without running it again.
+4. A client can disconnect with unsynced edits. Cache them locally and resend them when the connection returns.
 
 ### Offline Caching
 
@@ -359,13 +355,13 @@ When caching offline, it is important to distinguish between changesets that hav
 
 ### Conflict Resolution
 
-While we strive for the collaborative algorithm to handle all concurrent edits perfectly, this is practically unachievable. There will be cases where conflicts cannot be resolved by the collaborative algorithm, and in such situations, users must resolve the conflicts themselves. For example, if Alice deletes a subtable while Bob performs operations on that same subtable, if Bob's operations are silently discarded, his edits will be completely lost, which is undesirable. The solution is to disconnect collaborative editing when conflicts occur while preserving the conflict context (Bob's edits), allowing users to save their edits.
+Some concurrent edits require a user decision. Suppose Alice deletes a worksheet while Bob edits it. Silently discarding Bob's changes would lose his work. Instead, the editor stops collaboration and preserves the conflicting state so Bob can save his changes.
 
 Fortunately, such exceptional cases are rare and do not significantly impact the user's editing experience.
 
 ### Revision History
 
-Users may need to view the historical revisions of a document. Therefore, we need to save every operation on the server. When a user wants to view the content of a specific revision, we replay all the operations up to that revision. To speed up the replay process, we often save snapshots at certain revisions. This allows users to replay operations directly after the snapshot. Snapshots can be based on time intervals, number of operations, or specific events. Snapshots can have a data structure different from operations or be completely identical in structure, involving a trade-off between data structure readability and the simplicity of homomorphism.
+To reconstruct a revision, the server stores each operation and replays them up to the requested revision. Snapshots speed this up by letting us replay only the operations that follow the latest applicable snapshot. We can take snapshots at set intervals, after a certain number of operations, or in response to specific events. A dedicated snapshot format can be easier to read, while reusing the operation format simplifies implementation.
 
 ### Collaborative Cursors
 
@@ -373,7 +369,7 @@ During collaborative editing, users may want to see the current cursor positions
 
 Additionally, collaborative cursors need to undergo operation transformation. For example, if User B's cursor is in cell C1 and User A deletes column B, User B's cursor should be moved to cell B1. To avoid excessive network transmissions caused by such operations, we typically do not broadcast the cursor information in such cases. Instead, each client handles the cursor position locally.
 
-## Practices of Univer Collaborative Editing
+## Collaborative editing in Univer [#practices-of-univer-collaborative-editing]
 
 During the development of the Univer collaborative editing module, we implemented some interesting design choices that we would like to share.
 
@@ -393,9 +389,9 @@ Next, we will provide a detailed explanation of some of these key points.
 
 ### Building Collaborative Editing as a Plugin
 
-In Univer, collaborative editing is not tightly integrated into the core system but rather implemented as a plugin. This design allows us to support multiple collaborative editing algorithms without modifying the Univer core.
+Univer implements collaborative editing as a plugin so we can support different algorithms without changing the core.
 
-The Univer tech stack utilizes a dependency injection framework that enables plugins to override certain core services. Collaborative editing relies on this feature for handling undo and redo operations. In Univer, the dependency injection token for the undo/redo service is `IUndoRedoService`, and the default implementation is `LocalUndoRedoService`, which does not support converting operations in the undo/redo stack. However, the collaborative editing plugin in Univer replaces this implementation with `CollaborativeUndoRedoService` to enable undo and redo operation conrevision.
+Univer uses dependency injection to let plugins replace core services. For undo and redo, the default implementation of `IUndoRedoService` is `LocalUndoRedoService`. It cannot transform operations on the undo and redo stacks. The collaboration plugin replaces it with `CollaborativeUndoRedoService`, which transforms the stored operations as remote edits arrive.
 
 ```typescript {17}
 export class CollaborativeUndoRedoService extends LocalUndoRedoService implements ICollaborativeUndoRedoService {
@@ -471,7 +467,7 @@ Collaborative editing is a complex field that represents the collective wisdom o
 
 We hope that this article has helped you gain a better understanding of collaborative editing. If you have any questions, we welcome you to discuss them with us under the Tweet.
 
-## Appendix: Why Univer Doesn't Use CRDT?
+## Appendix: Why doesn't Univer use a CRDT? [#appendix-why-univer-doesnt-use-crdt]
 
 We chose the OT algorithm instead of CRDT as a solution for the following reasons:
 

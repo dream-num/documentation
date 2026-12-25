@@ -1,18 +1,18 @@
 ---
-title: Architecture of Web Worker
+title: "How Univer Uses Web Workers"
 author: Univer Engineering Team
 date: 2025-06-30
 ---
 
-Certain modules, such as the formula engine, are naturally resource-intensive. To prevent them from blocking the main thread and degrading the interactive user experience, Univer supports running these modules within Web Workers.
+Resource-intensive modules such as the formula engine can run in Web Workers to keep the main thread free for user interactions.
 
-A Univer codebase running within a Web Worker is essentially a separate `Univer` instance, and instances communicate with each other via the RPC mechanism provided by the `@univerjs/rpc` package. This plugin also offers a mechanism for synchronizing data and mutations between the two Univer instances.
+Each worker runs its own `Univer` instance. The `@univerjs/rpc` plugin handles remote procedure calls (RPC) between instances and synchronizes their data and mutations.
 
 ## Example
 
-Utilizing Web Workers in Univer is quite simple.
+This example moves formula calculation to a Web Worker.
 
-In the main thread's Univer instance, import the `@univerjs/rpc` plugin, specify the path of the Web Worker entry file, and configure the formula plugin in the main thread to not compute formulas.
+In the main thread, load `@univerjs/rpc`, specify the path to the worker entry file, and disable calculation in the main thread's formula plugin.
 
 ```typescript title="main.ts"
 import { UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
@@ -47,9 +47,8 @@ univer.registerPlugin(UniverRemoteSheetsFormulaPlugin)
 After running the code, you will notice a Web Worker thread, and formula computations will occur within it.
 
 <Callout>
-  Because there's no need to worry about UI and rendering in the Web Worker, the plugins introduced are significantly
-  fewer than in the main thread. This is one of the advantages of a pluginized architecture - enabling Univer to run
-  with minimal resources in any environment.
+  The worker handles neither the UI nor rendering, so it loads fewer plugins than the main thread.
+  This lets each environment load only the features it needs.
 </Callout>
 
 For more information, please refer to [examples/sheets](https://github.com/dream-num/univer/tree/dev/examples/src/sheets).
@@ -71,7 +70,7 @@ The calculation results of the Web Worker's formula are written back to the main
 
 ## RPC Mechanism
 
-As shown in the previous explanation, modules of Univer in different threads appear to be able to directly call each other's methods, which is provided by the RPC mechanism of the `@univerjs/rpc` plugin.
+The `@univerjs/rpc` plugin lets a module call methods on an instance running in another thread.
 
 As an example, let's consider the main thread calling the `IRemoteInstanceService` in the Web Worker thread. In the main thread, acting as a client, an `IRemoteInstanceService` interface needs to be declared as a dependency, and the specific implementation is provided by the `toModule` method of the RPC module. This method accepts a `Channel` as a parameter and returns an object that implements the `IRemoteInstanceService` interface. This object is actually a `Proxy`, and calls to its methods are intercepted by the `Proxy`. The channel name, method name, and arguments are serialized by the RPC module and sent to the Web Worker thread.
 
@@ -119,4 +118,4 @@ export class UniverRPCWorkerThreadPlugin extends Plugin {
 }
 ```
 
-Indeed, the RPC mechanism provided by the `@univerjs/rpc` plugin can be used for communication between any two Univer instances, not limited to the main thread and Web Worker. Therefore, implementing server-side calculations or using multi-process with Electron is also straightforward. All that is needed is to implement the corresponding communication mechanism (`messageProtocol`) in the corresponding environment.
+You can use `@univerjs/rpc` to connect any two Univer instances. To run calculations on a server or communicate across Electron processes, implement the `messageProtocol` for that environment.

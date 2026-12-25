@@ -1,7 +1,7 @@
 ---
 icon: Workflow
 title: Réutilisation du Runtime et Daemon
-description: Partez du cycle de vie d’une commande CLI, puis découvrez comment un daemon possède un pool de Worker Runtimes et réutilise les Units chargées entre appels.
+description: Partez du cycle de vie d'une commande CLI, puis découvrez comment un daemon possède un pool de Worker Runtimes et réutilise les Units chargées entre appels.
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
@@ -22,7 +22,7 @@ La réutilisation dépend de la séparation de trois vies :
 | --- | --- | --- | --- |
 | Processus CLI | Sur chaque commande | Après la sortie du résultat | Arguments, une requête, formatage de sortie |
 | Processus Daemon | Première requête ou démarrage direct | Arrêt, redémarrage de mise à niveau ou crash | Pool Runtime, handlers métier, socket local |
-| Worker Runtime | Première rencontre d’une clé par le pool | Éviction TTL/LRU[^runtime-cache], invalidation, arrêt du daemon ou crash Worker | Un Worker, un handle backend, une Unit chargée et son état collaboratif |
+| Worker Runtime | Première rencontre d'une clé par le pool | Éviction TTL/LRU[^runtime-cache], invalidation, arrêt du daemon ou crash Worker | Un Worker, un handle backend, une Unit chargée et son état collaboratif |
 
 Une règle de propriété régit la conception : **l'ICL fait un appel, le démon possède la piscine, la piscine possède les travailleurs, et chaque travailleur possède un Runtime.**
 
@@ -58,17 +58,17 @@ try {
 
 Un appel `load()` fait plus que lire un fichier. Il effectue les étapes suivantes dans l'ordre :
 
-1. Ouverture du backend collaboratif fourni par l’application ;
+1. Ouverture du backend collaboratif fourni par l'application ;
 2. Création de headless Univer et installation de la collaboration ;
-3. Chargement d’UnitData ou d’un point de contrôle Snapshot ;
+3. Chargement d'UnitData ou d'un point de contrôle Snapshot ;
 4. Rejeu des modifications portées par le point de contrôle ;
-5. Récupération et rejeu de l’écart jusqu’à la dernière révision distante ;
-6. Attente de l’application des derniers résultats des modules de formules installés ;
-7. Retour d’un Runtime prêt pour `execute()`, `pull()` et `commit()`.
+5. Récupération et rejeu de l'écart jusqu'à la dernière révision distante ;
+6. Attente de l'application des derniers résultats des modules de formules installés ;
+7. Retour d'un Runtime prêt pour `execute()`, `pull()` et `commit()`.
 
 Une invocation unique complète se produit comme suit :
 
-<Mermaid chart={"sequenceDiagram\n  autonumber\n  actor User as Utilisateur\n  participant CLI as Processus CLI\n  participant RT as Collaboration Runtime\n  participant U as headless Univer\n  participant B as Backend\n\n  User->>CLI: Exécuter la commande\n  CLI->>CLI: Démarrer Node.js, charger les modules, analyser les arguments\n  CLI->>RT: factory.load(unitId, unitType)\n  RT->>B: Ouvrir et lire point de contrôle / modifications\n  RT->>U: Créer Univer, installer les plugins, charger et rejouer Unit\n  RT->>U: Attendre les formules\n  RT-->>CLI: Runtime prêt\n  CLI->>RT: pull()\n  CLI->>RT: execute()\n  opt Opération d’écriture\n    CLI->>RT: commit()\n    RT->>B: Soumettre les modifications\n  end\n  CLI->>RT: close()\n  RT->>B: Fermer le handle backend\n  RT->>U: Libérer Univer\n  CLI-->>User: Afficher et quitter"} />
+<Mermaid chart={"sequenceDiagram\n  autonumber\n  actor User as Utilisateur\n  participant CLI as Processus CLI\n  participant RT as Collaboration Runtime\n  participant U as headless Univer\n  participant B as Backend\n\n  User->>CLI: Exécuter la commande\n  CLI->>CLI: Démarrer Node.js, charger les modules, analyser les arguments\n  CLI->>RT: factory.load(unitId, unitType)\n  RT->>B: Ouvrir et lire point de contrôle / modifications\n  RT->>U: Créer Univer, installer les plugins, charger et rejouer Unit\n  RT->>U: Attendre les formules\n  RT-->>CLI: Runtime prêt\n  CLI->>RT: pull()\n  CLI->>RT: execute()\n  opt Opération d'écriture\n    CLI->>RT: commit()\n    RT->>B: Soumettre les modifications\n  end\n  CLI->>RT: close()\n  RT->>B: Fermer le handle backend\n  RT->>U: Libérer Univer\n  CLI-->>User: Afficher et quitter"} />
 
 La propriété est directe ici, et une défaillance ne laisse aucun état derrière, de sorte que cet arrangement convient aux commandes à basse fréquence et aux tâches ponctuelles. Le coût est que la prochaine commande CLI démarre un nouveau processus Node.js et répète l'ensemble de la séquence de chargement, de sorte qu'il ne peut pas réutiliser la Univer ou l'unité indique que la commande précédente a été construite.
 
@@ -121,7 +121,7 @@ La piscine a quatre comportements qui déterminent la réutilisation:
 - Un seul bail contient une clé à la fois. Les demandes simultanées attendent dans l'ordre de FIFO, de sorte que deux appels ne peuvent pas modifier simultanément le même état en direct;
 - `release()` retourne un Runtime de confiance au cache inactif, où la prochaine requête pour cette clé peut la réutiliser;
 - `invalidate()` marque l'état comme n'étant plus digne de confiance. Le Worker et son Runtime sont détruits, et la demande suivante effectue une charge froide;
-- TTL et LRU peuvent évincer les Runtimes inactifs. Délais dépassés, crashes Worker et erreurs de protocole invalident aussi l’instance.
+- TTL et LRU peuvent évincer les Runtimes inactifs. Délais dépassés, crashes Worker et erreurs de protocole invalident aussi l'instance.
 
 Si le pool lui-même vit à l'intérieur d'un processus CLI à courte durée de vie, cependant, la réutilisation ne peut toujours pas franchir les limites des commandes :
 
@@ -213,7 +213,7 @@ Le premier accès à une clé suit le chemin du froid : le démon peut avoir bes
 
 L'accès ultérieur à la même clé suit le chemin chaud. Le processus CLI recommence, mais la charge de Runtime chère n'est pas répétée:
 
-<Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as Appel CLI suivant\n  participant D as Daemon actif\n  participant P as Pool Runtime\n  participant R as Runtime A chargé\n\n  CLI->>D: unit.execute(target A)\n  D->>P: acquire(key A, init)\n  P-->>D: Cache trouvé, renvoyer Lease A\n  D->>R: pull()\n  Note over R: Synchroniser les changements distants pendant l’inactivité\n  D->>R: execute()\n  opt Opération d’écriture\n    D->>R: commit()\n  end\n  D->>P: release()\n  D-->>CLI: Résultat JSON\n  Note over CLI,R: La CLI quitte, Runtime A reste actif"} />
+<Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as Appel CLI suivant\n  participant D as Daemon actif\n  participant P as Pool Runtime\n  participant R as Runtime A chargé\n\n  CLI->>D: unit.execute(target A)\n  D->>P: acquire(key A, init)\n  P-->>D: Cache trouvé, renvoyer Lease A\n  D->>R: pull()\n  Note over R: Synchroniser les changements distants pendant l'inactivité\n  D->>R: execute()\n  opt Opération d'écriture\n    D->>R: commit()\n  end\n  D->>P: release()\n  D-->>CLI: Résultat JSON\n  Note over CLI,R: La CLI quitte, Runtime A reste actif"} />
 
 La réutilisation s'applique à un Runtime en direct qui a déjà été créé et chargé. Il ne contourne pas la cohérence de collaboration. Après l'acquisition d'un bail, l'appelant devrait normalement appeler `pull()`; après `commit()`, il devrait inspecter le statut final et manipuler `pull-required`, `retry`, `unknown` ou `conflict`.
 
@@ -227,9 +227,9 @@ La réutilisation s'applique à un Runtime en direct qui a déjà été créé e
 | Démarrage Worker et entrée | Aucun Worker | Création à froid par clé |
 | Création Univer et plugins | Chaque fois | Création à froid par clé |
 | Point de contrôle, rejeu initial, attente des formules | Chaque fois | Création à froid par clé |
-| `pull()` des changements pendant l’inactivité | Chaque fois | Généralement encore nécessaire à chaque fois |
+| `pull()` des changements pendant l'inactivité | Chaque fois | Généralement encore nécessaire à chaque fois |
 | `execute()` et `commit()` | Chaque fois | Chaque fois |
-| Mémoire inactive, handle backend et processus Worker | Libérés à la sortie | Conservés jusqu’à éviction, invalidation ou arrêt du daemon |
+| Mémoire inactive, handle backend et processus Worker | Libérés à la sortie | Conservés jusqu'à éviction, invalidation ou arrêt du daemon |
 
 Réutiliser la mémoire résidente et Worker compte pour une latence de démarrage plus faible sur les appels ultérieurs. Set `idleTtlMs`, `maxEntries` , le timeout ouvert , et les timeouts d'opération des événements de pool et de latence mesurée , plutôt que de conserver chaque unité indéfiniment .
 
@@ -238,7 +238,7 @@ Réutiliser la mémoire résidente et Worker compte pour une latence de démarra
 Quatre règles décrivent le comportement du système :
 
 1. **Demandes simultanées pour la même clé d'attente.** Un Runtime en direct appartient à un bail à la fois, de sorte que les appels interleaved ne peuvent pas modifier l'état de collaboration.
-2. **Des clés différentes s’exécutent en parallèle dans des Workers différents.** Chaque clé résidente coûte un Worker et un Runtime propres.
+2. **Des clés différentes s'exécutent en parallèle dans des Workers différents.** Chaque clé résidente coûte un Worker et un Runtime propres.
 3. **Seul un état de confiance peut être réutilisé.** Appelez `release()` après une opération réussie et les mutations locales ont été effacées. Appelez `invalidate()` après une panne, un crash ou une erreur de protocole, ou chaque fois que l'application ne peut pas confirmer l'état local.
 4. **La responsabilité de l'arrêt est dirigée vers le bas.** Le CLI remplit une demande; démon stopdown appelle `pool.close()`; le pool résilie les travailleurs et ferme leurs Runtimes et leurs moteurs.
 
@@ -248,9 +248,9 @@ Consultez le [catalogue des paquets](/ai/packages) pour la liste complète.
 
 [^document-unit]: Une Unit est une instance de document, par exemple un classeur ou un document texte. Une feuille appartient à un classeur et ne constitue pas une Unit distincte.
 
-[^live-runtime]: Ici, Runtime désigne l’instance Univer active et les ressources nécessaires pour manipuler une Unit chargée, et non l’exécutable Node.js ou un instantané enregistré.
+[^live-runtime]: Ici, Runtime désigne l'instance Univer active et les ressources nécessaires pour manipuler une Unit chargée, et non l'exécutable Node.js ou un instantané enregistré.
 
-[^runtime-cache]: Le TTL évince un Runtime inactif à l’expiration de sa durée de vie ; le LRU évince les moins récemment utilisés quand la capacité est limitée. Ces règles libèrent les ressources sans supprimer la Unit persistée.
+[^runtime-cache]: Le TTL évince un Runtime inactif à l'expiration de sa durée de vie ; le LRU évince les moins récemment utilisés quand la capacité est limitée. Ces règles libèrent les ressources sans supprimer la Unit persistée.
 
-*[FIFO]: First In, First Out — traitement dans l’ordre d’arrivée des requêtes
+*[FIFO]: First In, First Out — traitement dans l'ordre d'arrivée des requêtes
 *[RPC]: Remote Procedure Call — appel de procédure à distance

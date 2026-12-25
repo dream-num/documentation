@@ -204,7 +204,7 @@ async function renderIndexPageEntry(lang: Locale, page: AgentDocsPage) {
       description = topics.length ? topics.join(' · ') : undefined
       if (!description && page.url.includes('/packages/presets/')) {
         const factory = body.match(/import \{ (Univer\w+Preset) \} from/)?.[1]
-        if (factory) description = `Configure \`${factory}()\` in the browser editor’s presets array.`
+        if (factory) description = `Configure \`${factory}()\` in the browser editor's presets array.`
       }
     }
   }
