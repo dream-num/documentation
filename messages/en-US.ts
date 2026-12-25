@@ -282,10 +282,63 @@ const enUSMessages = {
     },
   },
   home: {
-    slogan: 'High-performance, fully customizable Office SDK',
-    description: 'Univer Office SDK lets people and AI agents work together in your app. Embed any combination of',
+    slogan: 'Embed Office editors in your app',
+    description: 'Combine editors with Univer Office SDK to collaborate in real time and review AI agents’ edits.',
+    webIntro:
+      'Write project data to a sheet with the Facade API. Edit it in a browser or calculate progress in Node.js with the same API.',
+    serverIntro:
+      'Let teammates update one project tracker and revisit past versions. Connect collaboration to your existing accounts, permissions and storage.',
+    aiIntro:
+      'Have an agent reschedule delayed tasks. With Server SDK Worktrees, your team can compare the changes before merging them.',
+    features: 'Features and licensing',
+    why: {
+      title: 'Why Univer',
+      engine: 'One high-speed engine',
+      engineBody: 'One engine powers all six editors so your users can navigate and edit large files smoothly.',
+      plugins: 'Extend with plugins',
+      pluginsBody: 'Build your editor with built-in plugins. Write your own to add menus, formulas and business rules.',
+      runtime: 'One API for web and server',
+      runtimeBody: 'Embed an editor in your app and reuse the same logic to process documents in batches in Node.js.',
+      compatibility: 'Office compatibility',
+      compatibilityBody: 'Use the Server SDK to add XLSX, DOCX and PPTX import and export to your app.',
+      hosting: 'Flexible deployment',
+      hostingBody:
+        'Use the SDK to combine the features your workflows need. You can deploy your app on your own servers.',
+    },
+    stories: {
+      title: 'Product examples',
+      progressTab: 'Linked reports',
+      quoteTab: 'CRM quotes',
+      teamTab: 'Team editing',
+      reviewTab: 'AI review',
+      previous: 'Previous example',
+      next: 'Next example',
+      pause: 'Pause automatic switching',
+      play: 'Play examples',
+      progressTitle: 'Update a chart from its source sheet',
+      progressBody:
+        'Edit a sheet inside a slide deck. Changing audio acceptance from 25% to 50% raises weighted project progress from 35% to 50%.',
+      progressLink: 'Embedding',
+      quoteTitle: 'Check a PDF quote from a customer record',
+      quoteBody:
+        'Open the quote attached to a customer record in Bases. Highlight the 12% first-year discount in the PDF.',
+      quoteLink: 'PDF annotations',
+      teamTitle: 'Discuss a release on the board',
+      teamBody: 'Ava leaves a comment on the review step in Boards. Leo confirms the release and resolves the thread.',
+      teamLink: 'Board comments',
+      reviewTitle: 'Review an agent’s edits to a launch brief',
+      reviewBody:
+        'An agent extends QA from two days to three in a separate Worktree. Mia compares the text in Docs before merging the edit.',
+      reviewLink: 'Worktrees',
+    },
+    menu: 'Custom menu',
+    menuHint: 'Add a ribbon button that selects the project data.',
+    customFunction: 'Custom function',
+    customFunctionHint: 'Use =NETPRICE(100,0.12) to calculate the price after a 12% discount.',
+    plugin: 'Plugin',
+    pluginHint: 'In plugin mode, register the filter model before creating the workbook.',
     products:
-      '<sheets>spreadsheets</sheets>, <docs>documents</docs>, <slides>presentations</slides>, <bases>Bases</bases>, <boards>Boards</boards> and <pdfs>PDFs</pdfs>.',
+      '<sheets>Spreadsheets</sheets>, <docs>documents</docs>, <slides>presentations</slides>, <bases>Bases</bases>, <boards>Boards</boards> and <pdfs>PDFs</pdfs>.',
     release: 'Univer Office SDK v{version} released',
     customers: 'Trusted by teams and companies across industries',
     cta: {

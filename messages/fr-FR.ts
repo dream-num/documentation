@@ -286,10 +286,69 @@ const frFRMessages = {
     },
   },
   home: {
-    slogan: 'Un SDK Office performant et entièrement personnalisable',
-    description: 'Avec Univer Office SDK, utilisateurs et agents IA collaborent dans votre application. Combinez',
+    slogan: 'Intégrez les éditeurs Office à votre application',
+    description:
+      'Avec Univer Office SDK, combinez les éditeurs pour collaborer en temps réel et examiner les modifications des agents IA.',
+    webIntro:
+      'Inscrivez les données du projet dans une feuille via l’API Facade. Modifiez-les dans le navigateur ou calculez l’avancement avec la même API dans Node.js.',
+    serverIntro:
+      'Mettez le planning à jour en équipe et consultez les versions précédentes. Utilisez vos comptes, vos autorisations et votre stockage existants.',
+    aiIntro:
+      'Un agent ajuste le planning en cas de retard. Avec Worktree du Server SDK, comparez ses modifications avant de les fusionner.',
+    features: 'Fonctions et licences',
+    why: {
+      title: 'Pourquoi choisir Univer',
+      engine: 'Un moteur haute performance',
+      engineBody:
+        'Un seul moteur permet à vos utilisateurs de parcourir et de modifier de gros fichiers avec fluidité dans les six éditeurs.',
+      plugins: 'Extension par plugins',
+      pluginsBody:
+        'Combinez les plugins fournis et créez les vôtres pour ajouter des menus, des formules et des règles métier.',
+      runtime: 'Une API côté client et serveur',
+      runtimeBody:
+        'Intégrez un éditeur à votre site et réutilisez la même logique dans Node.js pour traiter des documents par lots.',
+      compatibility: 'Compatibilité Office',
+      compatibilityBody:
+        'Avec le Server SDK, ajoutez à votre application l’import et l’export de fichiers XLSX, DOCX et PPTX.',
+      hosting: 'Intégration et déploiement',
+      hostingBody:
+        'Avec le SDK, combinez les fonctions utiles à votre métier. Vous pouvez déployer votre application sur vos serveurs.',
+    },
+    stories: {
+      title: 'Exemples',
+      progressTab: 'Rapports',
+      quoteTab: 'Devis CRM',
+      teamTab: 'Équipe',
+      reviewTab: 'Révision IA',
+      previous: 'Exemple précédent',
+      next: 'Exemple suivant',
+      pause: 'Suspendre le défilement',
+      play: 'Lire les exemples',
+      progressTitle: 'Les graphiques suivent les données de la feuille',
+      progressBody:
+        'Dans la présentation, la part audio validée passe de 25 à 50 %. L’avancement pondéré du projet passe alors de 35 à 50 %.',
+      progressLink: 'Intégration',
+      quoteTitle: 'Vérifier un devis PDF depuis la fiche client',
+      quoteBody:
+        'Ouvrez le devis joint à la fiche client dans Bases. Surlignez dans le PDF la remise de 12 % sur la première année.',
+      quoteLink: 'Annotations PDF',
+      teamTitle: 'Discuter de la publication sur le tableau',
+      teamBody:
+        'Ava laisse un commentaire à l’étape de validation dans Boards. Leo donne son accord et marque la discussion comme résolue.',
+      teamLink: 'Commentaires dans Boards',
+      reviewTitle: 'Relire le plan de lancement modifié par un agent',
+      reviewBody:
+        'L’agent fait passer les tests de deux à trois jours dans un Worktree distinct. Mia compare les textes dans Docs avant de fusionner la modification.',
+      reviewLink: 'Édition et révision',
+    },
+    menu: 'Menu personnalisé',
+    menuHint: 'Ajoutez un bouton au ruban pour sélectionner les données du projet.',
+    customFunction: 'Fonction personnalisée',
+    customFunctionHint: 'Utilisez =NETPRICE(100,0.12) pour calculer le prix après une remise de 12 %.',
+    plugin: 'Plugin',
+    pluginHint: 'En mode plugin, enregistrez le modèle de filtre avant de créer le classeur.',
     products:
-      '<sheets>des feuilles de calcul</sheets>, <docs>des documents</docs>, <slides>des présentations</slides>, <bases>Bases</bases>, <boards>Tableaux blancs</boards> et <pdfs>PDF</pdfs>.',
+      '<sheets>Feuilles de calcul</sheets>, <docs>documents</docs>, <slides>présentations</slides>, <bases>Bases</bases>, <boards>Tableaux blancs</boards> et <pdfs>PDF</pdfs>.',
     release: 'Univer Office SDK v{version} est disponible',
     customers: 'Adopté par des équipes et des entreprises de tous secteurs',
     cta: {

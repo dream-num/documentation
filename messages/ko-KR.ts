@@ -284,9 +284,61 @@ const koKRMessages = {
     },
   },
   home: {
-    slogan: '고성능, 자유롭게 맞춤 설정하는 Office SDK',
+    slogan: '앱에 Office 편집기를 추가하세요',
     description:
-      'Univer Office SDK를 사용하면 앱에서 사람과 AI 에이전트가 함께 작업할 수 있습니다. 원하는 도구를 조합해 보세요.',
+      'Univer Office SDK로 편집기를 조합해 실시간으로 협업하고 AI 에이전트의 변경 사항을 검토할 수 있습니다.',
+    webIntro:
+      'Facade API로 프로젝트 데이터를 시트에 기록하세요. 브라우저에서 편집하고 같은 API로 Node.js에서 진행률을 계산할 수 있습니다.',
+    serverIntro:
+      '팀이 함께 진행 상황을 기록하고 이전 버전을 확인할 수 있습니다. 기존 계정, 권한 및 저장소를 그대로 활용하세요.',
+    aiIntro:
+      '에이전트가 지연된 일정을 조정합니다. Server SDK의 Worktree를 사용하면 팀에서 변경 사항을 비교한 후 병합할 수 있습니다.',
+    features: '기능 및 라이선스',
+    why: {
+      title: 'Univer를 선택하는 이유',
+      engine: '하나의 고성능 엔진',
+      engineBody: '하나의 엔진이 여섯 가지 편집기를 구동해 앱에서 대용량 파일도 부드럽게 탐색하고 편집할 수 있습니다.',
+      plugins: '플러그인으로 자유롭게 확장',
+      pluginsBody: '기본 플러그인으로 편집기를 구성하고 직접 만든 플러그인으로 메뉴, 함수, 비즈니스 규칙을 추가하세요.',
+      runtime: '프런트엔드와 서버의 공통 API',
+      runtimeBody: '웹에 편집기를 삽입하고 Node.js에서 같은 로직으로 문서를 일괄 처리하세요.',
+      compatibility: 'Office 형식 호환',
+      compatibilityBody: 'Server SDK로 앱에 XLSX, DOCX, PPTX 파일 가져오기와 내보내기 기능을 추가하세요.',
+      hosting: '유연한 통합과 배포',
+      hostingBody: 'SDK로 업무에 필요한 기능을 조합하고 자체 서버에 앱을 배포할 수 있습니다.',
+    },
+    stories: {
+      title: '활용 사례',
+      progressTab: '보고서',
+      quoteTab: 'CRM 견적',
+      teamTab: '공동 편집',
+      reviewTab: 'AI 검토',
+      previous: '이전 예시',
+      next: '다음 예시',
+      pause: '자동 전환 일시 정지',
+      play: '자동 전환 재생',
+      progressTitle: '시트를 수정하면 발표 자료의 차트도 갱신됩니다',
+      progressBody:
+        '슬라이드에 삽입한 시트에서 오디오 검수율을 25%에서 50%로 바꾸면 프로젝트의 가중 진행률이 35%에서 50%로 오릅니다.',
+      progressLink: '문서 삽입',
+      quoteTitle: '고객 레코드에서 PDF 견적서 확인하기',
+      quoteBody: 'Bases의 고객 레코드에 첨부된 PDF 견적서를 열고 첫해 12% 할인 조건을 강조 표시합니다.',
+      quoteLink: 'PDF 주석',
+      teamTitle: '보드에서 출시 과정 논의하기',
+      teamBody:
+        'Ava가 보드의 검토 단계에 댓글을 남깁니다. Leo가 출시해도 좋다고 답한 후 스레드를 해결됨으로 표시합니다.',
+      teamLink: '보드 댓글',
+      reviewTitle: '에이전트가 수정한 출시 계획서 검토하기',
+      reviewBody:
+        '에이전트가 별도의 Worktree에서 테스트 기간을 이틀에서 사흘로 변경합니다. Mia는 문서 원본과 비교한 후 변경 사항을 병합합니다.',
+      reviewLink: '편집 및 검토',
+    },
+    menu: '사용자 지정 메뉴',
+    menuHint: '리본에 프로젝트 데이터를 선택하는 버튼을 추가합니다.',
+    customFunction: '사용자 지정 함수',
+    customFunctionHint: '=NETPRICE(100,0.12)로 12% 할인된 가격을 계산합니다.',
+    plugin: '플러그인',
+    pluginHint: '플러그인 모드에서 통합 문서를 만들기 전에 필터 모델을 등록합니다.',
     products:
       '<sheets>스프레드시트</sheets>, <docs>문서</docs>, <slides>프레젠테이션</slides>, <bases>Bases</bases>, <boards>Boards</boards> 및 <pdfs>PDF</pdfs>.',
     release: 'Univer Office SDK v{version}이 출시되었습니다',

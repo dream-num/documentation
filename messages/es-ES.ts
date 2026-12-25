@@ -287,10 +287,66 @@ const esESMessages = {
     },
   },
   home: {
-    slogan: 'Un SDK de Office de alto rendimiento y totalmente personalizable',
-    description: 'Con Univer Office SDK, las personas y los agentes de IA colaboran en su aplicación. Combine',
+    slogan: 'Integre editores de Office en su aplicación',
+    description:
+      'Combine editores con Univer Office SDK para colaborar en tiempo real y revisar los cambios de los agentes de IA.',
+    webIntro:
+      'Escriba los datos del proyecto en una hoja con la API Facade. Edítelos en el navegador o calcule el progreso en Node.js con la misma API.',
+    serverIntro:
+      'Actualice el plan en equipo y consulte versiones anteriores. Integre el servicio con sus cuentas, permisos y almacenamiento.',
+    aiIntro:
+      'Un agente reajusta el calendario si hay retrasos. Con Worktree de Server SDK, el equipo puede comparar los cambios antes de integrarlos.',
+    features: 'Funciones y licencias',
+    why: {
+      title: 'Por qué elegir Univer',
+      engine: 'Un motor de alto rendimiento',
+      engineBody:
+        'Un motor común permite a tus usuarios explorar y editar archivos grandes con fluidez en los seis editores.',
+      plugins: 'Extiende el editor con plugins',
+      pluginsBody: 'Combina los plugins incluidos o crea los tuyos para añadir menús, fórmulas y reglas de negocio.',
+      runtime: 'Una API para web y servidor',
+      runtimeBody: 'Integra el editor en tu web y reutiliza la lógica en Node.js para procesar documentos por lotes.',
+      compatibility: 'Compatible con Office',
+      compatibilityBody: 'Usa el Server SDK para que tu aplicación importe y exporte archivos XLSX, DOCX y PPTX.',
+      hosting: 'Integración y despliegue',
+      hostingBody:
+        'Combina con el SDK las funciones que necesitas para tu trabajo. Puedes alojar tu aplicación en tus propios servidores.',
+    },
+    stories: {
+      title: 'Ejemplos',
+      progressTab: 'Informes',
+      quoteTab: 'Ofertas CRM',
+      teamTab: 'Equipo',
+      reviewTab: 'Revisión IA',
+      previous: 'Ejemplo anterior',
+      next: 'Ejemplo siguiente',
+      pause: 'Pausar el cambio automático',
+      play: 'Reproducir ejemplos',
+      progressTitle: 'Los gráficos se actualizan al editar la hoja',
+      progressBody:
+        'En la hoja de la presentación, el audio aprobado pasa del 25% al 50%. El avance ponderado del proyecto sube del 35% al 50%.',
+      progressLink: 'Contenido integrado',
+      quoteTitle: 'Revisa un presupuesto en PDF desde la ficha del cliente',
+      quoteBody:
+        'Abre el presupuesto adjunto a la ficha del cliente en Bases. Resalta en el PDF el descuento del 12 % para el primer año.',
+      quoteLink: 'Anotaciones en PDF',
+      teamTitle: 'Comenta el lanzamiento en la pizarra',
+      teamBody:
+        'Ava deja un comentario en la etapa de revisión de Boards. Leo confirma que se puede publicar y marca el hilo como resuelto.',
+      teamLink: 'Comentarios en Boards',
+      reviewTitle: 'Revisa los cambios del agente en el plan de lanzamiento',
+      reviewBody:
+        'El agente amplía las pruebas de dos a tres días en un Worktree aparte. Mia compara el texto en Docs antes de integrar el cambio.',
+      reviewLink: 'Edición y revisión',
+    },
+    menu: 'Menú propio',
+    menuHint: 'Añada un botón a la cinta para seleccionar los datos del proyecto.',
+    customFunction: 'Función propia',
+    customFunctionHint: 'Use =NETPRICE(100,0.12) para calcular el precio con un 12% de descuento.',
+    plugin: 'Plugin',
+    pluginHint: 'En modo plugin, registre el modelo de filtros antes de crear el libro.',
     products:
-      '<sheets>hojas de cálculo</sheets>, <docs>documentos</docs>, <slides>presentaciones</slides>, <bases>Bases</bases>, <boards>Tableros</boards> y <pdfs>PDF</pdfs>.',
+      '<sheets>Hojas de cálculo</sheets>, <docs>documentos</docs>, <slides>presentaciones</slides>, <bases>Bases</bases>, <boards>Tableros</boards> y <pdfs>PDF</pdfs>.',
     release: 'Univer Office SDK v{version} ya disponible',
     customers: 'Con la confianza de equipos y empresas de todos los sectores',
     cta: {

@@ -1,5 +1,14 @@
 import { highlight } from 'fumadocs-core/highlight'
-import { ArrowRightIcon, FileJsonIcon, SigmaIcon, SunMoonIcon, TypeIcon } from 'lucide-react'
+import {
+  ArrowRightIcon,
+  FileJsonIcon,
+  FunctionSquareIcon,
+  MenuIcon,
+  PuzzleIcon,
+  SigmaIcon,
+  SunMoonIcon,
+  TypeIcon,
+} from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
 import type { Locale } from '@/i18n/routing'
 import { CopyCodeButton } from '@/components/mdx/copy-code-button'
@@ -47,6 +56,38 @@ const json = JSON.stringify(snapshot, null, 2)`,
 }
 switchTheme()`,
   },
+  {
+    id: 'menu',
+    icon: MenuIcon,
+    method: 'FUniver.createMenu',
+    href: '/reference/facade/univer#createmenu',
+    code: `univerAPI.createMenu({
+  id: 'project.select-data',
+  title: 'Select project data',
+  action: () => {
+    univerAPI.getActiveWorkbook()?.getActiveSheet().getRange('A4:D7').activate()
+  },
+}).appendTo('ribbon.start.others')`,
+  },
+  {
+    id: 'customFunction',
+    icon: FunctionSquareIcon,
+    method: 'FFormula.registerFunction',
+    href: '/reference/facade/formula#registerfunction',
+    code: `const formula = univerAPI.getFormula()
+formula.registerFunction('NETPRICE', (price, discount) => {
+  return Number(price) * (1 - Number(discount))
+}, 'Apply a discount to the unit price')`,
+  },
+  {
+    id: 'plugin',
+    icon: PuzzleIcon,
+    method: 'UniverSheetsFilterPlugin',
+    href: '/reference/packages/plugins/univerjs/sheets-filter',
+    code: `import { UniverSheetsFilterPlugin } from '@univerjs/sheets-filter'
+
+univer.registerPlugin(UniverSheetsFilterPlugin, {})`,
+  },
 ] as const
 
 export async function FacadeExamples({ lang }: { lang: Locale }) {
@@ -56,7 +97,7 @@ export async function FacadeExamples({ lang }: { lang: Locale }) {
     <Tabs defaultValue="formula" className="gap-0 demo-moving:[view-transition-name:match-element]">
       <TabsList
         aria-labelledby="facade-title"
-        className="h-auto w-full justify-start gap-x-6 rounded-none border-b border-(--edge) bg-transparent px-(--cell-pad) py-0 max-[800px]:grid max-[800px]:grid-cols-2 max-[800px]:gap-x-2"
+        className="h-auto w-full flex-wrap justify-start gap-x-5 rounded-none border-b border-(--edge) bg-transparent px-(--cell-pad) py-0 max-[940px]:grid max-[940px]:grid-cols-3 max-[940px]:gap-x-2 max-[690px]:grid-cols-2"
       >
         {samples.map(({ id, icon: Icon }) => (
           <TabsTrigger

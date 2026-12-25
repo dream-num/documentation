@@ -285,9 +285,62 @@ const jaJPMessages = {
     },
   },
   home: {
-    slogan: '高性能で自由にカスタマイズできる Office SDK',
+    slogan: 'アプリに Office エディターを組み込む',
     description:
-      'Univer Office SDK なら、人と AI エージェントがアプリ内で共同作業できます。組み込める機能は次のとおりです。',
+      'Univer Office SDK で必要なエディターを組み合わせ、リアルタイムの共同編集や AI エージェントの変更のレビューを実現できます。',
+    webIntro:
+      'Facade API でプロジェクトのデータをシートに書き込み、ブラウザーで編集したり、同じ API で Node.js 上の進捗を計算したりできます。',
+    serverIntro:
+      'チームで進捗表を編集し、過去のバージョンを確認できます。既存のアカウント、権限、ストレージと連携できます。',
+    aiIntro:
+      'エージェントに遅延に応じた日程調整を任せます。Server SDK の Worktree を使うと、チームで差分を確認してからマージできます。',
+    features: '機能とライセンス',
+    why: {
+      title: 'Univer を選ぶ理由',
+      engine: '共通の高速エンジン',
+      engineBody: '6 種類のエディターが同じエンジンで動作し、アプリ内で大きなファイルもスムーズに閲覧・編集できます。',
+      plugins: 'プラグインで自由に拡張',
+      pluginsBody: '標準プラグインでエディターを構成し、独自のプラグインでメニューや関数、業務ルールを追加できます。',
+      runtime: 'フロントとサーバーで共通の API',
+      runtimeBody: 'Web にエディターを組み込み、同じロジックを Node.js での文書の一括処理にも使えます。',
+      compatibility: 'Office 形式に対応',
+      compatibilityBody: 'Server SDK で XLSX、DOCX、PPTX の読み込みと書き出しをアプリに追加できます。',
+      hosting: '柔軟な組み込みと運用',
+      hostingBody: 'SDK で業務に必要な機能を組み合わせ、アプリを自社のサーバーにデプロイできます。',
+    },
+    stories: {
+      title: '活用例',
+      progressTab: 'レポート',
+      quoteTab: '見積もり',
+      teamTab: '共同編集',
+      reviewTab: 'AI レビュー',
+      previous: '前の例',
+      next: '次の例',
+      pause: '自動切り替えを一時停止',
+      play: '自動切り替えを再開',
+      progressTitle: 'シートの変更をスライドのグラフに反映',
+      progressBody:
+        'スライド内で音声作業の検収率を 25% から 50% に変更すると、工数で重み付けした進捗率が 35% から 50% に上がります。',
+      progressLink: '埋め込み',
+      quoteTitle: '顧客レコードから見積書を確認',
+      quoteBody:
+        '多次元テーブルの顧客レコードに添付された PDF を開き、初年度の 12% 割引に関する条項をハイライトします。',
+      quoteLink: 'PDF の注釈',
+      teamTitle: 'ボード上でリリースを確認',
+      teamBody:
+        'Ava がボードのレビュー工程にコメントを残します。Leo は公開してよいと返信し、スレッドを解決済みにします。',
+      teamLink: 'ボードのコメント',
+      reviewTitle: 'エージェントが修正したリリース計画を確認',
+      reviewBody:
+        'エージェントは別の Worktree でテスト期間を 2 日から 3 日に変更します。Mia は文書の原文と比較してから変更をマージします。',
+      reviewLink: '編集とレビュー',
+    },
+    menu: 'メニューの追加',
+    menuHint: 'プロジェクトのデータを選択するボタンをリボンに追加します。',
+    customFunction: 'カスタム関数',
+    customFunctionHint: '=NETPRICE(100,0.12) で 12% 割引後の価格を計算します。',
+    plugin: 'プラグイン',
+    pluginHint: 'プラグインモードでは、ブックを作成する前にフィルターモデルを登録します。',
     products:
       '<sheets>スプレッドシート</sheets>、<docs>ドキュメント</docs>、<slides>プレゼンテーション</slides>、<bases>Bases</bases>、<boards>Boards</boards>と<pdfs>PDF</pdfs>。',
     release: 'Univer Office SDK v{version} を公開',

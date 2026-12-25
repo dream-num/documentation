@@ -11,6 +11,10 @@ interface IPoint {
   y: number
 }
 
+interface IVertex extends IPoint {
+  via?: boolean
+}
+
 interface IProductDef {
   id: 'sheets' | 'docs' | 'slides' | 'bases' | 'boards' | 'pdf'
   label: string
@@ -68,12 +72,13 @@ function hexToRgba(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-function buildFilletedRoute(vertices: IPoint[], radius = 10) {
+function buildFilletedRoute(vertices: IVertex[], radius = 10) {
+  const vias: IPoint[] = []
   const samples: IPoint[] = []
   let d = ''
 
   if (vertices.length < 2) {
-    return { d: '', samples, cumLen: [0], totalLen: 0 }
+    return { d: '', samples, vias, cumLen: [0], totalLen: 0 }
   }
 
   d = `M${vertices[0].x.toFixed(1)} ${vertices[0].y.toFixed(1)}`
@@ -97,6 +102,9 @@ function buildFilletedRoute(vertices: IPoint[], radius = 10) {
     const p1 = { x: curr.x - (v1x / len1) * r, y: curr.y - (v1y / len1) * r }
     const p2 = { x: curr.x + (v2x / len2) * r, y: curr.y + (v2y / len2) * r }
 
+    // Place the via where the rounded corner meets the outgoing trace.
+    if (curr.via) vias.push(p2)
+
     d += ` L${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
 
     const last = samples[samples.length - 1]
@@ -119,6 +127,7 @@ function buildFilletedRoute(vertices: IPoint[], radius = 10) {
   }
 
   const end = vertices[vertices.length - 1]
+  if (end.via) vias.push(end)
   d += ` L${end.x.toFixed(1)} ${end.y.toFixed(1)}`
   const last = samples[samples.length - 1]
   const endLen = Math.hypot(end.x - last.x, end.y - last.y)
@@ -133,7 +142,7 @@ function buildFilletedRoute(vertices: IPoint[], radius = 10) {
     cumLen.push(cumLen[i - 1] + Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y))
   }
 
-  return { d, samples, cumLen, totalLen: cumLen[cumLen.length - 1] }
+  return { d, samples, vias, cumLen, totalLen: cumLen[cumLen.length - 1] }
 }
 
 function findNearestArcDist(samples: IPoint[], cumLen: number[], target: IPoint) {
@@ -193,42 +202,42 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
   const railBotY = railMidY + 22
   const chipEdge = cx - 23
 
-  const mirror = (pts: IPoint[]) => pts.map((p) => ({ x: width - p.x, y: p.y }))
+  const mirror = (pts: IVertex[]) => pts.map((p) => ({ ...p, x: width - p.x }))
 
   const topLead = Math.min(54, topY - 12)
-  const sheetsVerts: IPoint[] = [
+  const sheetsVerts: IVertex[] = [
     { x: sheetsX + topLead, y: -12 },
     { x: sheetsX + topLead, y: topY - topLead },
     { x: sheetsX, y: topY },
     { x: sheetsX, y: railTopY - 22 },
-    { x: sheetsX + 22, y: railTopY },
+    { x: sheetsX + 22, y: railTopY, via: true },
     { x: cx - 92, y: railTopY },
     { x: cx - 78, y: railMidY - 12 },
     { x: chipEdge, y: railMidY - 12 },
   ]
 
   const docsDropDiag = Math.min(18, Math.max(10, docsSpineX - docsX - 28))
-  const docsVerts: IPoint[] = [
+  const docsVerts: IVertex[] = [
     { x: -12, y: midY },
     { x: docsX, y: midY },
     { x: docsSpineX - docsDropDiag, y: midY },
     { x: docsSpineX, y: midY + docsDropDiag },
     { x: docsSpineX, y: railMidY - 18 },
-    { x: docsSpineX + 18, y: railMidY },
+    { x: docsSpineX + 18, y: railMidY, via: true },
     { x: chipEdge, y: railMidY },
   ]
 
-  const slidesVerts: IPoint[] = [
+  const slidesVerts: IVertex[] = [
     { x: -12, y: botY },
     { x: slidesX, y: botY },
     { x: slidesX, y: railBotY - 16 },
-    { x: slidesX + 16, y: railBotY },
+    { x: slidesX + 16, y: railBotY, via: true },
     { x: cx - 92, y: railBotY },
     { x: cx - 78, y: railMidY + 12 },
     { x: chipEdge, y: railMidY + 12 },
   ]
 
-  const routeMap: Record<IProductDef['id'], { cx: number; cy: number; verts: IPoint[] }> = {
+  const routeMap: Record<IProductDef['id'], { cx: number; cy: number; verts: IVertex[] }> = {
     sheets: { cx: sheetsX, cy: topY, verts: sheetsVerts },
     docs: { cx: docsX, cy: midY, verts: docsVerts },
     slides: { cx: slidesX, cy: botY, verts: slidesVerts },
@@ -237,9 +246,11 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     pdf: { cx: width - slidesX, cy: botY, verts: mirror(slidesVerts) },
   }
 
+  const vias: IPoint[] = []
   const channels: IBuiltChannel[] = PRODUCTS.map((prod) => {
     const def = routeMap[prod.id]
     const built = buildFilletedRoute(def.verts, 9)
+    vias.push(...built.vias)
     const chipDist = findNearestArcDist(built.samples, built.cumLen, { x: def.cx, y: def.cy })
     return {
       id: prod.id,
@@ -259,17 +270,17 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     }
   })
 
-  const leftAuxRoutes: IPoint[][] = [
+  const leftAuxRoutes: IVertex[][] = [
     [
       { x: sheetsX + topLead + 14, y: -12 },
       { x: sheetsX + topLead + 14, y: topY - topLead + 6 },
       { x: sheetsX + 20, y: topY + 20 },
-      { x: sheetsX + 20, y: topY + 76 },
+      { x: sheetsX + 20, y: topY + 76, via: true },
     ],
     [
       { x: -12, y: midY - 14 },
       { x: Math.max(24, docsX - 42), y: midY - 14 },
-      { x: Math.max(46, docsX - 20), y: midY - 36 },
+      { x: Math.max(46, docsX - 20), y: midY - 36, via: true },
     ],
     [
       { x: docsX, y: midY + 22 },
@@ -280,22 +291,16 @@ function computeBoardLayout(width: number, height: number): IBoardLayout {
     [
       { x: -12, y: botY + 14 },
       { x: slidesX - 36, y: botY + 14 },
-      { x: slidesX - 18, y: botY + 32 },
+      { x: slidesX - 18, y: botY + 32, via: true },
     ],
   ]
 
   const allAuxRoutes = [...leftAuxRoutes, ...leftAuxRoutes.map(mirror)]
-  const auxPaths = allAuxRoutes.map((pts) => buildFilletedRoute(pts, 7).d)
-
-  const leftViaPoints: IPoint[] = [
-    { x: sheetsX + 20, y: topY + 76 },
-    { x: Math.max(46, docsX - 20), y: midY - 36 },
-    { x: slidesX - 18, y: botY + 32 },
-    { x: sheetsX + 22, y: railTopY },
-    { x: docsSpineX + 18, y: railMidY },
-    { x: slidesX + 16, y: railBotY },
-  ]
-  const vias = [...leftViaPoints, ...leftViaPoints.map((v) => ({ x: width - v.x, y: v.y }))]
+  const auxPaths = allAuxRoutes.map((points) => {
+    const route = buildFilletedRoute(points, 7)
+    vias.push(...route.vias)
+    return route.d
+  })
 
   return {
     width,
@@ -758,15 +763,6 @@ export function HeroCircuit() {
               ))}
             </g>
 
-            <g>
-              {layout.vias.map((via) => (
-                <g key={`${via.x}-${via.y}`} transform={`translate(${via.x} ${via.y})`}>
-                  <circle r="3.2" className="fill-(--paper) stroke-(--edge) stroke-[1.1]" />
-                  <circle r="1.2" className="fill-(--secondary-ink) opacity-35" />
-                </g>
-              ))}
-            </g>
-
             {layout.channels.map((ch) => (
               <path
                 key={`track-${ch.id}`}
@@ -780,6 +776,15 @@ export function HeroCircuit() {
                 )}
               />
             ))}
+
+            <g>
+              {layout.vias.map((via) => (
+                <g key={`${via.x}-${via.y}`} transform={`translate(${via.x} ${via.y})`}>
+                  <circle r="3.2" className="fill-(--paper) stroke-(--edge) stroke-[1.1]" />
+                  <circle r="1.2" className="fill-(--secondary-ink) opacity-35" />
+                </g>
+              ))}
+            </g>
           </svg>
 
           {/* Layer 2: 60 FPS Canvas2D Tapered Optical Comets & Cursor Probe Illumination */}
