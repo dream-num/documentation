@@ -82,7 +82,7 @@ export function PrimaryNavigation({ sdks }: { sdks: INavigationItem[] }) {
                       className="size-3 opacity-70 group-data-popup-open/trigger:rotate-180 motion-safe:transition-transform"
                     />
                   </NavigationMenu.Trigger>
-                  <NavigationMenu.Content className="w-max max-w-full outline-none data-ending-style:opacity-0 data-starting-style:opacity-0 data-[activation-direction=left]:data-ending-style:translate-x-4 data-[activation-direction=left]:data-starting-style:-translate-x-4 data-[activation-direction=right]:data-ending-style:-translate-x-4 data-[activation-direction=right]:data-starting-style:translate-x-4 motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out">
+                  <NavigationMenu.Content className="max-h-(--available-height) w-max max-w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none data-ending-style:opacity-0 data-starting-style:opacity-0 data-[activation-direction=left]:data-ending-style:translate-x-4 data-[activation-direction=left]:data-starting-style:-translate-x-4 data-[activation-direction=right]:data-ending-style:-translate-x-4 data-[activation-direction=right]:data-starting-style:translate-x-4 motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out">
                     <NavigationPanel href={item.href} />
                   </NavigationMenu.Content>
                 </>
@@ -101,7 +101,7 @@ export function PrimaryNavigation({ sdks }: { sdks: INavigationItem[] }) {
             className="isolate z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width) home-palette before:absolute before:inset-x-0 before:-top-4 before:h-4 data-instant:transition-none motion-safe:transition-[left,top] motion-safe:duration-240 motion-safe:ease-out max-[72rem]:hidden"
           >
             <NavigationMenu.Popup className="relative h-(--popup-height) w-(--popup-width) origin-(--transform-origin) rounded-xl bg-(--paper) text-(--ink) shadow-[0_12px_36px_-12px_#0003,0_2px_6px_#00000008] ring-1 ring-(--edge) outline-none data-ending-style:-translate-y-1 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:-translate-y-1 data-starting-style:scale-[.99] data-starting-style:opacity-0 motion-safe:transition-[width,height,opacity,translate,scale] motion-safe:duration-240 motion-safe:ease-out">
-              <NavigationMenu.Viewport className="relative size-full max-h-(--available-height) overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit]" />
+              <NavigationMenu.Viewport className="relative size-full overflow-hidden rounded-[inherit]" />
             </NavigationMenu.Popup>
           </NavigationMenu.Positioner>
         </NavigationMenu.Portal>
