@@ -53,9 +53,9 @@ const labels: Record<string, IShadowDemoLabels> = {
     note: '影の表示を変えても権限は変わりません。none を選んでも閲覧権限のない内容は表示されません。',
   },
   'ko-KR': {
-    title: '보호 음영 미리보기',
-    description: '전략을 전환하여 현재 사용자에게 동일한 영역이 어떻게 표시되는지 비교하세요.',
-    strategy: '음영 전략',
+    title: '보호 범위 음영 미리 보기',
+    description: '음영 표시 방식을 바꿔 현재 사용자에게 같은 범위가 어떻게 보이는지 비교하세요.',
+    strategy: '음영 표시 방식',
     areas: ['보호 없음', '보호됨 · 편집 가능', '보호됨 · 읽기 전용', '보호됨 · 보기 불가'],
     shadow: '음영 표시',
     clear: '음영 없음',

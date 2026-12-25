@@ -1,84 +1,84 @@
 ---
 title: "Worktree"
-description: "초안 격리, 기준 리비전, OT 병합과 AI SDK의 Agent·사용자 검토 연결 원리를 설명합니다."
+description: Worktree에서 초안을 분리하고 기준 리비전과 OT를 이용해 병합하는 원리, AI SDK로 에이전트 편집과 사용자 검토를 연결하는 방법을 설명합니다.
 icon: GitBranch
 ---
 
-Worktree는 사람들과 대리인이 아직도 함께 편집할 수 있는 사무실 내용의 고립된 초안을 제공합니다. 대리인은 예산을 개정할 수 있고, 자료를 재구성하거나, 간선이라고 칭하는 사람들 동안 간선을 편집하는 동안 간략한 간결을 재쓰기할 수 있습니다. 초안은 그것의 변화가 간선에 도달하기 전에 검증되고 검토됩니다.
+Worktree를 사용하면 원본과 분리된 초안에서 사용자와 에이전트가 함께 Office 문서를 편집할 수 있습니다. 사용자가 원본(trunk)을 계속 편집하는 동안 에이전트는 초안에서 예산을 조정하거나 데이터를 재구성하고 기획서를 다시 작성할 수 있습니다. 초안의 변경 사항은 검증과 검토를 거친 뒤 원본에 반영됩니다.
 
-isolation은 문서 내용과 그 변경에 적용되며 Git 작업 디렉토리에 아닙니다. 단일 작업은 여러 [단위 단위](/guides/sheets/getting-started/quickstart#unit)를 경작 할 수 있습니다. 예를 들어 워크북, 문서 및 프레젠테이션.
+Worktree가 분리하는 대상은 문서 내용과 변경 이력입니다. Git 작업 디렉터리와는 관계가 없습니다. 하나의 작업에 통합 문서, 텍스트 문서, 프레젠테이션 등 여러 [Unit](/guides/sheets/getting-started/quickstart#unit)을 포함할 수 있습니다.
 
-## 격리 원리: 같은 기준에서 독립적으로 진행 [#isolation]
+## 같은 리비전에서 시작해 독립적으로 편집하기 [#isolation]
 
-Worktree는 기존 단위를 위해 생성될 때, 서비스 기록은 **기본 정보**로 단위의 현재 간선 개정을 기록합니다. 초안은 그 개정에서 시작하고 그것의 자신의 스냅샷, 변경, 개정, 존재 및 협력 방이 있습니다. 초안에서 한 편집은 간선에 영향을 미치지 않습니다.
+기존 Unit으로 Worktree를 만들면 서비스는 원본의 현재 리비전을 **기준 리비전(baseline)** 으로 기록합니다. 초안은 이 지점에서 시작해 스냅샷, 변경 집합, 리비전, 접속 상태(Presence), 공동 편집 채널을 별도로 관리합니다. 초안에서 편집해도 원본은 바뀌지 않습니다.
 
 <Mermaid chart={"flowchart LR\n    A[\"생성 시 원본<br/>Baseline\"]\n    B[\"원본 편집 지속\"]\n    C[\"Worktree 초안\"]\n    D[\"Ready · 검토\"]\n    E[\"OT 병합\"]\n    F[\"원본 새 버전\"]\n    A --> B\n    A --> C --> D\n    B --> E\n    D --> E --> F"} />
 
 | 개념 | 역할 |
 | --- | --- |
-| Baseline | 초안 버전은 비교 및 수은에 사용되어 시작되었습니다. |
-| Draft head | 새로운 확인 된 초안 개정. 초안 제출은 앞으로 이동. |
-| Ready head | 검토하고 합병되는 것을 정의하는 냉동 초안 개정. |
+| Baseline | 초안이 시작된 원본 리비전입니다. 비교와 병합의 기준이 됩니다. |
+| Draft head | 초안에서 마지막으로 확정된 리비전입니다. 초안에 변경 사항을 제출하면 갱신됩니다. |
+| Ready head | 검토와 병합 대상으로 고정한 초안 리비전입니다. |
 
-트렁크와 초안은 독립적으로 발전합니다. 각 측면에 대한 개정은 별도의 제출 순서로, 그래서 더 높은 수는 내용이 더 새로운 것을 나타내지 않습니다. 초안을 동기화하는 것은 초안의 자신의 변경을. 새로운 트렁크 편집은 자신의 검토 아래 버전을 입력하지 않습니다; 병합 미리보기와 병합 자체는 두 가지를 재구성합니다.
+원본과 초안의 리비전 번호는 각각의 제출 순서에 따라 증가합니다. 두 번호의 크기만으로 어느 쪽이 더 최신인지 판단할 수 없습니다. 초안에서 변경 사항을 가져오면 해당 초안의 변경 사항만 동기화됩니다. 원본의 새 변경 사항은 검토 중인 초안에 자동으로 반영되지 않으며 병합 미리 보기와 실제 병합 시점에 두 쪽의 변경 사항을 조정합니다.
 
-## AI SDK가 같은 초안을 연결하는 방식 [#ai-sdk]
+## AI SDK에서 작업할 초안 지정하기 [#ai-sdk]
 
-AI SDK의 Collaboration Runtime는 1개의 단위의 스냅샷, 변경 집합 및 개정을 처리합니다. Server SDK 측에, Worktree 서비스는 창조, 수명주기 및 merging를 소유합니다. 런타임은 Worktrees와 일하기 위하여 두번째 편집 엔진을 요구하지 않습니다.
+AI SDK의 Collaboration Runtime은 Unit 하나의 스냅샷, 변경 집합, 리비전을 관리합니다. Server SDK의 Worktree 서비스는 초안 생성부터 상태 관리와 병합까지 담당합니다. Worktree 전용 편집 엔진을 따로 실행할 필요는 없습니다.
 
-이 응용 프로그램은 `worktreeID + unitID`를 초안의 스냅 샷, 제출, WebSocket 및 세션 티켓 URL로 수정하여 Runtime에 전달합니다. 동일한 검사 및 편집 도구는 트렁크 또는 초안을 대상으로 할 수 있습니다.
+앱에서 `worktreeID + unitID`에 해당하는 초안의 스냅샷 조회, 변경 제출, WebSocket 연결, 세션 티켓 발급 URL을 구해 런타임에 전달합니다. 같은 검사 도구와 편집 도구를 원본과 초안에 모두 사용할 수 있습니다.
 
 <Mermaid chart={"flowchart LR\n    A[\"Agent / 업무 CLI\"]\n    B[\"사용자 Web 검토\"]\n    C[\"앱 대상 어댑터\"]\n    D[\"Worktree Endpoint\"]\n    E[\"같은 초안 Unit\"]\n    A --> C\n    B --> C\n    C --> D --> E"} />
 
-하나의 단위 ID는 트렁크에 존재하고 한 번에 여러 워크 트리에서. 대상은 Worktree를 포함해야, 이는 생명, 검사, 실행, 스크린 샷 및 웹 미리보기는 모두 같은 대상을 사용해야합니다. 그렇지 않으면 도구는 초안에서 읽고 트렁크로 쓸 수 있습니다. 웹 클라이언트는 그것을 일치시키는 협업 구성과 동일한 초안을로드합니다.
+같은 Unit ID가 원본과 여러 Worktree에 동시에 존재할 수 있습니다. 대상을 지정할 때는 소속 Worktree까지 명시하세요. 검사, 실행, 스크린샷, 웹 미리 보기에 모두 같은 대상을 사용하지 않으면 초안을 읽고 원본에 쓰는 일이 생길 수 있습니다. 웹 클라이언트도 해당 초안의 공동 편집 설정으로 같은 초안을 불러옵니다.
 
 | 구성 요소 | 역할 |
 | --- | --- |
-| Web SDK | 공유 콘텐츠 엔진, 헤드리스 에이전트 작업 및 브라우저에서 편집을위한. |
-| Server SDK | 초안 격리, 변경·버전 저장, 상태, OT 병합. |
-| AI SDK | 구성 가능한 실행 시간, 검사, API 조회, Facade 실행 및 시각 검사. |
-| 앱 | 모델 선택, 대상 매핑, 정체성, 권한 부여, 작업 및 검토 UI. |
+| Web SDK | 헤드리스 에이전트 작업과 브라우저 편집에 쓰이는 공통 콘텐츠 엔진 |
+| Server SDK | 초안 분리, 변경 사항과 버전 저장, 상태 관리, OT 병합 |
+| AI SDK | 조합 가능한 런타임, 콘텐츠 검사, API 검색, Facade 실행, 시각적 검사 |
+| 앱 | 모델 선택, 대상 매핑, 사용자 식별과 권한 부여, 작업 및 검토 화면 |
 
-## Agent 편집에서 전달까지 [#agent-workflow]
+## 에이전트 편집부터 사용자 검토까지 [#agent-workflow]
 
-이 응용 프로그램은 각 에이전트 자신의 Worktree를 제공 하 여 병렬에서 작업을 실행할 수 있습니다. 각 에이전트는 그 초안을 편집 하 고 결과를 표시 하 고 준비를 표시 합니다. 한 사람이 한 번에 초안을 검토 하 고 더 많은 작업을 필요로 하는 초안을 다시 열고, 허용 된 초안을 현재의 트렁크에 병합.
+에이전트마다 Worktree를 따로 할당하면 여러 작업을 병렬로 진행할 수 있습니다. 각 에이전트가 초안을 수정하고 결과를 확인한 뒤 Ready로 전환합니다. 사용자는 초안을 하나씩 검토해 보완이 필요한 초안은 다시 열고 승인한 초안은 현재 원본에 병합합니다.
 
 <Mermaid chart={"flowchart TB\n    TRUNK[\"원본 · Trunk\"]\n    subgraph PARALLEL[\"여러 Agent의 병렬 작업\"]\n        direction LR\n        AGENT_A[\"Agent A<br/>Worktree A<br/>편집과 검증\"]\n        AGENT_B[\"Agent B<br/>Worktree B<br/>편집과 검증\"]\n        AGENT_C[\"Agent C<br/>Worktree C<br/>편집과 검증\"]\n    end\n    REVIEW[\"사용자 검토<br/>초안과 미리보기\"]\n    MERGE[\"개별 Merge<br/>최신 원본에 병합\"]\n    RESULT[\"원본 새 버전\"]\n    TRUNK --> AGENT_A\n    AGENT_A -->|\"Ready\"| REVIEW\n    TRUNK --> AGENT_B\n    AGENT_B -->|\"Ready\"| REVIEW\n    TRUNK --> AGENT_C\n    AGENT_C -->|\"Ready\"| REVIEW\n    REVIEW -->|\"승인\"| MERGE\n    REVIEW -.->|\"해당 초안 Reopen\"| PARALLEL\n    MERGE --> RESULT"} />
 
-1. Worktree를 만들고로드하십시오. 작업 덮개가 있는 단위를 선택하고 Worktree 표적을 연결하고 최신 콘텐츠를 끌어냅니다.
-2. 검사와 구조 검사를 검사하고, API를 필요에 따라 파악하고, Facades를 통해 변화를 만듭니다.
-3. 초안에 제출하면 데이터와 계산 결과를 다시 읽고 필요한 경우 스크린 샷을 캡처 할 수 있습니다. 슬라이드는 Layout Lint를 실행할 수 있습니다. 체크가 문제를 보고하면 다시 초안을 편집합니다.
-4. Mark Ready. 이 각 단위의 초안 개정을 동결하고, 검토가 완료 될 때까지 편집 중지합니다.
-5. 검토. 받아 들여진 초안을 병합합니다. 한 사람 또는 에이전트가 다시 편집하기 전에 초안을 다시 엽니다. 필요한 초안을 버리십시오.
+1. Worktree를 만들고 불러옵니다. 작업할 Unit을 선택하고 해당 Worktree에 연결해 최신 내용을 가져옵니다.
+2. Inspection으로 구조를 확인하고 필요에 따라 API를 검색한 뒤 Facade를 통해 수정합니다.
+3. 초안에 변경 사항을 제출하고 데이터와 계산 결과를 다시 읽습니다. 필요하면 스크린샷을 캡처합니다. 슬라이드는 Layout Lint로도 검사할 수 있습니다. 문제가 발견되면 초안을 다시 수정합니다.
+4. Ready로 전환합니다. 각 Unit의 초안 리비전이 고정되고 검토 중에는 편집이 중단됩니다.
+5. 초안을 검토한 뒤 승인한 초안은 병합합니다. 사용자나 에이전트가 다시 수정하려면 Reopen으로 Draft 상태로 되돌립니다. 불필요한 초안은 폐기합니다.
 
 | 작업 | 효과 |
 | --- | --- |
-| `runtime.commit()` | 초안에 제출하고, 초안 개정을 진행합니다. |
-| `markReady()` | 트렁크에 아무것도 merging없이 검토 버전을 동결합니다. |
-| `reopenWorktree()` | 준비된 뒤에서 초안으로 가져가서 편집이 계속될 수 있습니다. |
-| `mergeWorktree()` | 얼어붙은 변화는 트렁크로, 단위로 단위로 변화합니다. |
+| `runtime.commit()` | 초안에 변경 사항을 제출해 초안 리비전을 갱신합니다. |
+| `markReady()` | 원본에는 병합하지 않고 검토할 버전만 고정합니다. |
+| `reopenWorktree()` | Ready에서 Draft로 되돌려 편집을 재개합니다. |
+| `mergeWorktree()` | 검토를 위해 고정한 변경 사항을 Unit별로 원본에 병합합니다. |
 
-Commit, Ready 및 Merge는 세 가지 별도의 작업입니다. 초안이 준비되면 사람이거나 에이전트가 다시 열릴 때까지 편집 할 수 없습니다. Runtime과 CLI 사이의 관계를 위해 [AI SDK 워크플로우](/ai/worktree)를 참조하십시오.
+Commit, Ready, Merge는 서로 다른 작업입니다. Ready로 전환한 초안은 다시 열기 전까지 사용자도 에이전트도 수정할 수 없습니다. 런타임과 CLI의 관계는 [AI SDK 작업 흐름](/ai/worktree)을 참고하세요.
 
 ## 최신 원본에 변경을 병합하는 원리 [#merge]
 
-트렁크에서 가져온 Unit의 경우 서버는 **Baseline부터 Ready head까지**의 초안 changeset을 읽고, 그 안의 mutation을 수집해 트렁크의 Collaboration Service에 제출합니다. 그사이 트렁크가 앞서 나갔다면 협업 엔진은 [OT(Operational Transformation)](/overview/features/shared/collaboration)을 사용해 해당 mutation을 이후의 trunk 변경 사항에 맞게 변환한 뒤 새 트렁크 리비전을 확정합니다.
+원본에서 가져온 Unit은 **기준 리비전부터 Ready로 고정한 리비전까지** 초안의 변경 집합을 읽어 변경 연산을 모은 뒤 원본의 공동 편집 서비스를 통해 제출합니다. 그동안 원본이 바뀌었다면 [OT](/overview/features/shared/collaboration)로 이후 원본의 수정 내역에 맞춰 초안의 연산을 변환한 뒤 새 리비전을 확정합니다.
 
-따라서 병합은 이전 스냅샷으로 전체 문서를 덮어쓰는 것이 아니라, 초안을 새 제출로서 OT를 거쳐 현재 트렁크에 적용하는 방식으로 동작합니다. 변환 가능한 동시 수정은 OT가 조율하며(같은 위치 수정은 병합되는 초안이 우선하므로 검토 시 미리보기와 비교로 확인해야 합니다), 변환할 수 없는 수정은 충돌로 반환됩니다(자세한 내용은 [Worktree 확장 모듈](/server/collaboration/extensions/worktree#concepts) 참고).
+따라서 병합은 현재 원본에 초안의 변경 사항을 새로 제출하는 방식으로 진행됩니다. 이전 스냅샷으로 전체 문서를 덮어쓰지 않습니다. OT로 변환할 수 있는 동시 편집은 자동으로 조정됩니다. 같은 위치를 수정한 경우 병합하는 초안이 우선하므로 병합 미리 보기와 Compare로 결과를 확인하세요. 변환할 수 없는 수정은 충돌로 반환됩니다. 자세한 내용은 [Worktree 확장 모듈](/server/collaboration/extensions/worktree#concepts)을 참고하세요.
 
-Worktree 내부에서 새로 생성한 Unit은 병합할 트렁크 기준선이 없습니다. 병합 시 트렁크에 해당 Unit이 새로 생성되지만 전체 초안 changeset 이력은 복사되지 않습니다.
+Worktree 안에서 새로 만든 Unit에는 원본의 기준 리비전이 없습니다. 병합할 때 원본에 해당 Unit을 새로 만들며 초안의 전체 변경 이력은 복사하지 않습니다.
 
 ## 수정 내용과 병합 결과 검토 [#review]
 
-- 초안에서 어떤 변경이 이루어졌는지 확인하려면 [콘텐츠 비교](/overview/features/shared/compare)를 사용해 Baseline과 Ready 초안의 전체 내용을 비교할 수 있으며, 추가·삭제·수정 사항이 모두 표시됩니다.
-- 현재 시점에 병합하면 어떤 결과가 나올지 미리 보려면 Ready 이후 `evaluateUnitMerge()`를 호출합니다. 트렁크가 이미 앞서 나간 경우 이 호출은 격리된 Runtime에서 OT로 변환된 후보 변경 사항을 현재 트렁크에 적용해 읽기 전용 미리보기를 생성합니다. changeset을 제출하지 않으며 트렁크나 초안도 수정하지 않습니다.
+- 무엇이 바뀌었는지 확인하려면 [Compare](/overview/features/shared/compare)로 기준 리비전의 전체 상태와 Ready 상태의 초안을 비교하세요.
+- 지금 병합하면 어떤 결과가 나올지 확인하려면 Ready로 전환한 뒤 `evaluateUnitMerge()`를 호출하세요. 원본이 변경되었다면 별도 런타임에서 OT 변환을 거친 후보 연산을 현재 원본에 적용해 읽기 전용 미리 보기를 만듭니다. 변경 집합을 제출하지 않으며 원본과 초안 모두 그대로 유지됩니다.
 
-미리보기는 요청 시점의 상태만 반영합니다. 이후 트렁크가 다시 변경될 수 있으므로 실제 Merge는 실행 시점에 읽은 트렁크 상태를 기준으로 다시 계산됩니다. 또한 여러 Unit의 병합은 하나의 원자적 트랜잭션이 아니므로 특정 Unit이 실패하더라도 이미 병합된 Unit은 트렁크에 그대로 유지됩니다. 각 Unit별로 결과를 표시하고 실패를 개별적으로 처리해야 합니다.
+미리 보기는 요청한 시점의 결과입니다. 이후 원본이 바뀌면 실제 병합은 실행 시점의 상태를 기준으로 진행됩니다. 여러 Unit을 병합하는 작업은 하나의 원자적 트랜잭션으로 처리되지 않습니다. 하나가 실패해도 앞서 병합한 Unit은 그대로 남습니다. Unit별로 결과를 표시하고 실패한 항목을 개별적으로 처리하세요.
 
 ## 통합과 범위 [#integration]
 
-Worktree의 Client, Service, Endpoint 및 데이터베이스 어댑터를 협업 코어와 조합해 구성합니다. 초안은 독립된 스토리지를 사용하고, Session Ticket Store는 트렁크와 하나를 공유합니다. 초안 접근 권한과 트렁크 쓰기 권한은 애플리케이션이 각각 별도로 인가해야 하며, 격리 자체만으로 접근 권한이 부여되지는 않습니다.
+공동 편집의 핵심 모듈에 Worktree Client, Service, Endpoint와 데이터베이스 어댑터를 연결하세요. 초안 저장소는 분리하고 세션 티켓 저장소는 원본과 공유합니다. 초안을 분리해도 접근 권한이 자동으로 부여되지는 않습니다. 앱에서 초안 접근과 원본 쓰기 권한을 각각 검사하세요.
 
-현재 Sheet, Doc, Slide, Canvases 및 Relational Table을 지원하며 PDF는 포함되지 않습니다. [Worktree 확장 모듈](/server/collaboration/extensions/worktree), [Worktree 예제](/server/collaboration/examples#worktree) 및 [Agent 연동 가이드](/ai/worktree)에서 시작해 보세요.
+Sheets, Docs, Slides, Boards, Bases를 지원합니다. PDF는 지원하지 않습니다. [Worktree 확장 모듈](/server/collaboration/extensions/worktree), [Worktree 예제](/server/collaboration/examples#worktree), [에이전트 연동 가이드](/ai/worktree)에서 시작하세요.
 
 [전체 기능으로 돌아가기](/overview/features)

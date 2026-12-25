@@ -4,7 +4,7 @@ title: 가져오기/내보내기 성능 테스트 보고서
 description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 환경, 지표, 실측 결과 및 모든 형식에 공통 적용되는 풀 분리, 워커 격리, 타임아웃 제어 가이드."
 ---
 
-이 보고서는 `@univerjs-pro/exchange-node`의 서버 측 파일 변환 지연 시간, 프로세스 메모리 사용량 및 프로덕션 격리 운영 방안을 정리합니다. 사이징, 풀 분리, 프로세스 타임아웃 패턴은 [지원 제품 및 형식](/server/import-export#supported-formats) 전체에 적용되며, 아래 벤치마크 실측치는 현재 **Sheets(`.xlsx`)**를 다룹니다.
+이 보고서는 `@univerjs-pro/exchange-node`의 서버 측 파일 변환 지연 시간과 프로세스 메모리 사용량을 측정하고 운영 환경에서 작업을 격리하는 방법을 설명합니다. 리소스 산정, 풀 분리, 프로세스 제한 시간 설정은 [지원하는 모든 제품과 형식](/server/import-export#supported-formats)에 적용됩니다. 아래 벤치마크는 **Sheets(`.xlsx`)** 를 대상으로 합니다.
 
 ## 테스트 환경
 
@@ -46,7 +46,7 @@ description: "@univerjs-pro/exchange-node 서버 측 파일 변환의 테스트 
 ### 측정 방법
 
 - **워밍업**: 초기 1회성 로딩 비용이 지연 시간 백분위수를 왜곡하지 않도록 각 독립 프로세스는 측정 전에 워밍업을 수행합니다.
-- **샘플링**: 단일 동시성 및 다중 동시성(4 동시, 8 동시) 모두 픽스처당 5라운드를 측정했습니다.
+- **표본 수**: 요청을 하나씩 처리할 때(`concurrency = 1`)와 `4`개 또는 `8`개씩 동시에 처리할 때 모두 테스트 파일별로 5회 측정했습니다.
 - **기본 변환 흐름**: 모든 라운드에서 기본 `importBuffer`와 `exportToBuffer` API를 그대로 호출하며, 가져오기와 내보내기 양 단계에서 내장 Rust 수식 엔진이 수식을 재계산합니다(외부/온라인 데이터 소스를 사용할 수 없거나 순환 참조 반복 계산이 비활성화된 경우 기존 캐시 값을 유지합니다).
 
 ```ts
@@ -181,7 +181,7 @@ const exported = await exportToBuffer(workbook, {
 - **단일 동시성 지연 시간 및 메모리**: 8 vCPU / 16 GiB 환경에서 `small-10k` 왕복 P95는 70.7 ms(379.5 MiB RSS), `medium-100k`는 557.2 ms(540.9 MiB RSS), `xlarge-1m`(가져오기·내보내기 양 단계 15만 수식 재계산)은 4.81 s(1.40 GiB RSS)입니다.
 - **8코어 동시 처리 성능 확보**: 8 vCPU / 16 GiB 단일 프로세스에서 `UV_THREADPOOL_SIZE=8`을 설정하면 8 동시 처리량이 `small-10k`에서 25.2%(40.64 → 50.90 ops/s), `medium-100k`에서 11.0%(5.19 → 5.76 ops/s) 향상됩니다. 8개 상주 자식 프로세스 워커 풀로 전환해 단일 V8 힙 GC 경합을 제거하면 `medium-100k`에서 6.24 ops/s(4 vCPU / 8 GiB 대비 1.81×), 총 RSS 4.36 GiB에 도달합니다.
 - **순수 서버 파이프라인에는 Snapshot API 권장**: JavaScript에서 `IWorkbookData`를 직접 다룰 필요가 없다면 `importBufferToSnapshot`과 `exportSnapshotToBuffer`를 사용해 8 동시 처리량을 `small-10k` 56.03 ops/s, `medium-100k` 6.52 ops/s(4코어 대비 8코어 1.90×)까지 높이고 워커당 RSS를 약 64 MiB 줄일 수 있습니다.
-- **단일 노드 최대 처리량 및 16코어 선형 확장**: 16 vCPU / 32 GiB(`ecs.c9i.4xlarge`)에서 16개 상주 워커 풀로 CPU를 15.0 / 16코어까지 활용하면 `small-10k`에서 **97.97 ops/s**(P95 162.4 ms, 총 RSS 6.42 GiB), `medium-100k`에서 **11.96 ops/s**(P95 1,347.5 ms, 총 RSS 8.92 GiB)에 도달해 8 vCPU 대비 **1.91×–1.92×**의 거의 선형적인 확장을 보입니다. 단일 프로세스에서 `UV_THREADPOOL_SIZE=16`만 설정해도 819.4 MiB / 1.71 GiB 메모리로 **92.29 ops/s**와 **10.38 ops/s**를 달성합니다.
+- **단일 노드 최대 처리량 및 16코어 선형 확장**: 16 vCPU / 32 GiB(`ecs.c9i.4xlarge`)에서 16개 상주 워커 풀로 CPU를 15.0 / 16코어까지 활용하면 `small-10k`에서 **97.97 ops/s**(P95 162.4 ms, 총 RSS 6.42 GiB), `medium-100k`에서 **11.96 ops/s**(P95 1,347.5 ms, 총 RSS 8.92 GiB)에 도달해 8 vCPU 대비 **1.91~1.92배**의 거의 선형적인 확장을 보입니다. 단일 프로세스에서 `UV_THREADPOOL_SIZE=16`만 설정해도 819.4 MiB / 1.71 GiB 메모리로 **92.29 ops/s**와 **10.38 ops/s**를 달성합니다.
 
 ## 프로덕션 사이징 및 풀 배포
 

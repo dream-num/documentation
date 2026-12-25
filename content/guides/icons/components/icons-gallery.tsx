@@ -111,13 +111,13 @@ const translations = {
     channel: '채널',
     clearSearch: '검색 지우기',
     copied: '복사됨',
-    copyImport: 'import 복사',
+    copyImport: 'import 문 복사',
     double: '2색',
     emptyTitle: '아이콘을 찾을 수 없습니다',
     emptyHint: '다른 이름으로 검색하거나 카테고리를 바꿔 보세요.',
     multi: '다색',
     pickColor: '색상 선택',
-    searchPlaceholder: '아이콘 이름 검색…',
+    searchPlaceholder: '이름 또는 용도 검색…',
     showing: '표시 중',
     single: '단색',
     size: '크기',
@@ -190,9 +190,67 @@ const subgroupNamesZh: Record<string, string> = {
   multi: '多色',
 }
 
+const galleryLabels = {
+  en: {
+    controls: 'Icon preview controls',
+    search: 'Search icons by name or purpose',
+    searchPlaceholder: 'Search name or purpose…',
+    colorStyle: 'Color style',
+    category: 'Icon category',
+    allCategories: 'All categories',
+    fixedStroke: 'Fixed stroke',
+    reset: 'Reset preview',
+    download: 'Download metadata JSON ↗',
+    clipboardError: 'Clipboard access failed. Use the displayed component name to write your import.',
+    supportsFixedStroke: 'Supports fixed stroke width',
+  },
+  zh: {
+    controls: '图标预览设置',
+    search: '搜索图标名称或用途',
+    searchPlaceholder: '搜索名称或用途…',
+    colorStyle: '颜色类型',
+    category: '图标分类',
+    allCategories: '全部分类',
+    fixedStroke: '保持描边',
+    reset: '重置预览',
+    download: '下载元数据 JSON ↗',
+    clipboardError: '无法访问剪贴板，请根据图标名称手动导入。',
+    supportsFixedStroke: '支持保持描边宽度',
+  },
+  ko: {
+    controls: '아이콘 미리 보기 설정',
+    search: '이름 또는 용도로 아이콘 검색',
+    searchPlaceholder: translations['ko-KR'].searchPlaceholder,
+    colorStyle: '색상 유형',
+    category: '아이콘 카테고리',
+    allCategories: '전체 카테고리',
+    fixedStroke: '선 두께 유지',
+    reset: '미리 보기 초기화',
+    download: '메타데이터 JSON 다운로드 ↗',
+    clipboardError: '클립보드에 접근할 수 없습니다. 표시된 컴포넌트 이름으로 import 문을 직접 작성하세요.',
+    supportsFixedStroke: '선 두께 유지 지원',
+  },
+}
+
+const subgroupNamesKo: Record<string, string> = {
+  general: '일반',
+  diagram: '다이어그램과 연결선',
+  'stroke-size': '선 두께',
+  brand: '브랜드와 앱',
+  chart: '차트',
+  currency: '통화',
+  function: '함수',
+  formula: '수식과 수학',
+  shape: '도형',
+  double: '2색',
+  multi: '다색',
+}
+
 export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
   const t = translations[locale]
-  const zh = locale === 'zh-CN' || locale === 'zh-TW'
+  const language = locale === 'ko-KR' ? 'ko' : locale === 'zh-CN' || locale === 'zh-TW' ? 'zh' : 'en'
+  const labels = galleryLabels[language]
+  const categories = { ko: subgroupNamesKo, zh: subgroupNamesZh, en: subgroupNames }[language]
   const { resolvedTheme } = useTheme()
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState('all')
@@ -212,7 +270,7 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
   const sections = [...new Set(results.map((icon) => `${icon.group}/${icon.subgroup}`))]
 
   function categoryLabel(value: string) {
-    return (zh ? subgroupNamesZh[value] : subgroupNames[value]) ?? value
+    return categories[value] ?? value
   }
 
   function resetPreview() {
@@ -237,18 +295,18 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
     <div className="not-prose text-sm leading-normal [overflow-anchor:none]" data-icon-gallery>
       <div
         className="relative z-20 mb-7 border-b border-border bg-background py-4 lg:sticky lg:-top-8 lg:-mx-6 lg:px-6"
-        aria-label={zh ? '图标预览设置' : 'Icon preview controls'}
+        aria-label={labels.controls}
         data-icon-controls
       >
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_10rem]">
           <div className="relative col-span-2 sm:col-span-1">
             <SearchIcon className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
             <Input
-              aria-label={zh ? '搜索图标名称或用途' : 'Search icons by name or purpose'}
+              aria-label={labels.search}
               className="h-9 bg-muted/35 pr-9 pl-9 shadow-none"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={zh ? '搜索名称或用途…' : 'Search name or purpose…'}
+              placeholder={labels.searchPlaceholder}
             />
             {query ? (
               <Button
@@ -272,7 +330,7 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
               }
             }}
           >
-            <SelectTrigger className="w-full shadow-none" aria-label={zh ? '颜色类型' : 'Color style'}>
+            <SelectTrigger className="w-full shadow-none" aria-label={labels.colorStyle}>
               <SelectValue>{group === 'all' ? t.all : t[group as 'single' | 'double' | 'multi']}</SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
@@ -288,13 +346,11 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
               if (value) setSubgroup(value)
             }}
           >
-            <SelectTrigger className="w-full shadow-none" aria-label={zh ? '图标分类' : 'Icon category'}>
-              <SelectValue>
-                {subgroup === 'all' ? (zh ? '全部分类' : 'All categories') : categoryLabel(subgroup)}
-              </SelectValue>
+            <SelectTrigger className="w-full shadow-none" aria-label={labels.category}>
+              <SelectValue>{subgroup === 'all' ? labels.allCategories : categoryLabel(subgroup)}</SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
-              <SelectItem value="all">{zh ? '全部分类' : 'All categories'}</SelectItem>
+              <SelectItem value="all">{labels.allCategories}</SelectItem>
               {subgroups.map((value) => (
                 <SelectItem key={value} value={value}>
                   {categoryLabel(value)}
@@ -337,15 +393,9 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
               className="h-8 text-xs"
             >
               <ScanLineIcon className="size-3.5" />
-              {zh ? '保持描边' : 'Fixed stroke'}
+              {labels.fixedStroke}
             </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-8"
-              aria-label={zh ? '重置预览' : 'Reset preview'}
-              onClick={resetPreview}
-            >
+            <Button size="icon" variant="ghost" className="size-8" aria-label={labels.reset} onClick={resetPreview}>
               <RotateCcwIcon className="size-3.5" />
             </Button>
           </div>
@@ -357,14 +407,12 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
           {catalog.icons.length}
         </span>
         <a download href="/assets/icons/catalog.json" className="transition-colors hover:text-foreground">
-          {zh ? '下载元数据 JSON ↗' : 'Download metadata JSON ↗'}
+          {labels.download}
         </a>
       </div>
       {copyError ? (
         <p role="alert" className="mb-4 text-sm">
-          {zh
-            ? '无法访问剪贴板，请根据图标名称手动导入。'
-            : 'Clipboard access failed. Use the displayed component name to write your import.'}
+          {labels.clipboardError}
         </p>
       ) : null}
       {sections.map((section) => {
@@ -423,7 +471,7 @@ export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
                       </span>
                       {item.preserveStrokeWidthSupport === 'full' ? (
                         <span
-                          title={zh ? '支持保持描边宽度' : 'Supports fixed stroke width'}
+                          title={labels.supportsFixedStroke}
                           className="absolute top-3 left-3 text-muted-foreground/60"
                         >
                           <ScanLineIcon className="size-3" />

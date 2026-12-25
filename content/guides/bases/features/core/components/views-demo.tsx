@@ -72,7 +72,7 @@ const labels: Record<string, string[]> = {
   ],
   'ko-KR': [
     '하나의 테이블, 여러 뷰',
-    'Sheets 과정의 상태를 변경한 뒤 뷰를 전환하세요. 모든 뷰는 같은 기록을 사용합니다.',
+    'Sheets 과정의 상태를 바꾼 뒤 뷰를 전환해 보세요. 모든 뷰에 같은 레코드가 표시됩니다.',
     '그리드',
     '칸반',
     '캘린더',
@@ -84,7 +84,7 @@ const labels: Record<string, string[]> = {
     '상태',
     '날짜',
     '예시 학습 일정 · 2026년 9월',
-    '공유 기록',
+    '공유 레코드',
   ],
   'fr-FR': [
     'Une table, plusieurs vues',
