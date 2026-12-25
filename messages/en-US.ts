@@ -305,6 +305,18 @@ const enUSMessages = {
       hostingBody:
         'Use the SDK to combine the features your workflows need. You can deploy your app on your own servers.',
     },
+    benchmarks: {
+      title: 'Server benchmarks',
+      report: 'XLSX test report',
+      exchange: 'XLSX round trip',
+      exchangeBody: '{cells, number} cells with {formulas, number} formulas recalculated on both import and export.',
+      cells: '{cells, number, ::compact-short} cells',
+      collaboration: 'Edit confirmation',
+      collaborationBody: '{books} workbooks on one node',
+      formula: 'Snapshot load and full calculation',
+      formulaBody: 'Nearly 2M formula nodes',
+      median: 'Median',
+    },
     stories: {
       title: 'Product examples',
       progressTab: 'Linked reports',

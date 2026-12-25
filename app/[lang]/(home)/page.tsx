@@ -25,6 +25,7 @@ import { LogoCloud } from '@/components/home/logo-cloud'
 import { ProductStories } from '@/components/home/product-stories'
 import { ProjectSketch } from '@/components/home/project-sketch'
 import { SdkSketch } from '@/components/home/sdk-sketch'
+import { ServerBenchmarks } from '@/components/home/server-benchmarks'
 import { Showcase } from '@/components/home/showcase'
 import { WhyUniver } from '@/components/home/why-univer'
 import { CopyCodeButton } from '@/components/mdx/copy-code-button'
@@ -274,6 +275,16 @@ export default async function Page({ params }: IProps) {
           <FrameBox>
             <WhyUniver />
           </FrameBox>
+        </section>
+
+        <section className={sectionBlockClass} id="benchmarks" aria-labelledby="benchmarks-title">
+          <SectionHeading
+            id="benchmarks-title"
+            title={t('home.benchmarks.title')}
+            href="/server/import-export/performance"
+            label={t('home.benchmarks.report')}
+          />
+          <ServerBenchmarks />
         </section>
 
         <ProductStories className={sectionBlockClass} />

@@ -307,6 +307,18 @@ const koKRMessages = {
       hosting: '유연한 통합과 배포',
       hostingBody: 'SDK로 업무에 필요한 기능을 조합하고 자체 서버에 앱을 배포할 수 있습니다.',
     },
+    benchmarks: {
+      title: '서버 성능 측정',
+      report: 'XLSX 테스트 보고서',
+      exchange: 'XLSX 가져오기 및 내보내기',
+      exchangeBody: '셀 {cells, number}개를 가져오고 내보낼 때마다 수식 {formulas, number}개를 다시 계산합니다.',
+      cells: '셀 {cells, number}개',
+      collaboration: '편집 확인 응답',
+      collaborationBody: '노드 하나에 통합 문서 {books}개',
+      formula: '스냅샷 로드 및 전체 계산',
+      formulaBody: '수식 노드 약 200만 개',
+      median: '중앙값',
+    },
     stories: {
       title: '활용 사례',
       progressTab: '보고서',

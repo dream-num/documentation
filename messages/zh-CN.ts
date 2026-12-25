@@ -300,6 +300,19 @@ const zhCNMessages = {
       hosting: '灵活集成，自主部署',
       hostingBody: '用 SDK 按业务需求组合办公能力，应用可部署在自己的服务器上。',
     },
+    benchmarks: {
+      title: '服务端性能实测',
+      report: 'XLSX 测试报告',
+      exchange: 'XLSX 导入导出',
+      exchangeBody:
+        '{cells, number, ::compact-short} 个单元格，导入和导出各重算 {formulas, number, ::compact-short} 个公式。',
+      cells: '{cells, number, ::compact-short} 个单元格',
+      collaboration: '协同提交确认',
+      collaborationBody: '单节点 · {books} 份工作簿',
+      formula: '快照加载与全量计算',
+      formulaBody: '近 200 万个公式节点',
+      median: '中位数',
+    },
     stories: {
       title: '产品场景',
       progressTab: '报表联动',

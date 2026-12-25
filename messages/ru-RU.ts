@@ -310,6 +310,18 @@ const ruRUMessages = {
       hosting: 'Интеграция и развёртывание',
       hostingBody: 'С помощью SDK объедините нужные для работы функции. Приложение можно развернуть на своих серверах.',
     },
+    benchmarks: {
+      title: 'Тесты на сервере',
+      report: 'Отчёт по XLSX',
+      exchange: 'Импорт и экспорт XLSX',
+      exchangeBody: '{cells, number} ячеек с пересчётом {formulas, number} формул при импорте и ещё раз при экспорте.',
+      cells: '{cells, number, ::compact-short} ячеек',
+      collaboration: 'Подтверждение правки',
+      collaborationBody: '{books} книг на одном узле',
+      formula: 'Загрузка снимка и расчёт',
+      formulaBody: 'Почти 2 млн узлов формул',
+      median: 'Медиана',
+    },
     stories: {
       title: 'Примеры',
       progressTab: 'Отчёты',

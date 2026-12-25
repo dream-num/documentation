@@ -314,6 +314,18 @@ const frFRMessages = {
       hostingBody:
         'Avec le SDK, combinez les fonctions utiles à votre métier. Vous pouvez déployer votre application sur vos serveurs.',
     },
+    benchmarks: {
+      title: 'Performances serveur',
+      report: 'Rapport XLSX',
+      exchange: 'Import et export XLSX',
+      exchangeBody: '{cells, number} cellules et {formulas, number} formules recalculées à l’import puis à l’export.',
+      cells: '{cells, number, ::compact-short} cellules',
+      collaboration: 'Confirmation des modifications',
+      collaborationBody: '{books} classeurs sur un nœud',
+      formula: 'Chargement et calcul complet',
+      formulaBody: 'Près de 2 M de nœuds de formule',
+      median: 'Médiane',
+    },
     stories: {
       title: 'Exemples',
       progressTab: 'Rapports',

@@ -312,6 +312,18 @@ const esESMessages = {
       hostingBody:
         'Combina con el SDK las funciones que necesitas para tu trabajo. Puedes alojar tu aplicación en tus propios servidores.',
     },
+    benchmarks: {
+      title: 'Rendimiento del servidor',
+      report: 'Informe de XLSX',
+      exchange: 'Importación y exportación de XLSX',
+      exchangeBody: '{cells, number} celdas con {formulas, number} fórmulas recalculadas al importar y al exportar.',
+      cells: '{cells, number, ::compact-short} celdas',
+      collaboration: 'Confirmación de cambios',
+      collaborationBody: '{books} libros en un nodo',
+      formula: 'Carga y cálculo completo',
+      formulaBody: 'Casi 2 millones de nodos de fórmula',
+      median: 'Mediana',
+    },
     stories: {
       title: 'Ejemplos',
       progressTab: 'Informes',

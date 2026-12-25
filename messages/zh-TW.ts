@@ -299,6 +299,19 @@ const zhTWMessages = {
       hosting: '彈性整合，自主部署',
       hostingBody: '使用 SDK 依業務需求組合辦公功能，應用程式可部署在自己的伺服器上。',
     },
+    benchmarks: {
+      title: '伺服器端效能實測',
+      report: 'XLSX 測試報告',
+      exchange: 'XLSX 匯入匯出',
+      exchangeBody:
+        '{cells, number, ::compact-short} 個儲存格，匯入與匯出各重算 {formulas, number, ::compact-short} 個公式。',
+      cells: '{cells, number, ::compact-short} 個儲存格',
+      collaboration: '協同編輯確認',
+      collaborationBody: '單一節點 · {books} 份活頁簿',
+      formula: '載入快照與完整計算',
+      formulaBody: '近 200 萬個公式節點',
+      median: '中位數',
+    },
     stories: {
       title: '產品情境',
       progressTab: '報表連動',

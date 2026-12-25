@@ -308,6 +308,19 @@ const jaJPMessages = {
       hosting: '柔軟な組み込みと運用',
       hostingBody: 'SDK で業務に必要な機能を組み合わせ、アプリを自社のサーバーにデプロイできます。',
     },
+    benchmarks: {
+      title: 'サーバー性能の実測値',
+      report: 'XLSX テストレポート',
+      exchange: 'XLSX の読み込みと書き出し',
+      exchangeBody:
+        '{cells, number, ::compact-short} セルのうち、数式 {formulas, number, ::compact-short} 件を読み込み時と書き出し時にそれぞれ再計算。',
+      cells: '{cells, number, ::compact-short} セル',
+      collaboration: '編集の確認応答',
+      collaborationBody: '1 ノードで {books} 冊のブック',
+      formula: 'スナップショットの読み込みと全計算',
+      formulaBody: '約 200 万の数式ノード',
+      median: '中央値',
+    },
     stories: {
       title: '活用例',
       progressTab: 'レポート',
