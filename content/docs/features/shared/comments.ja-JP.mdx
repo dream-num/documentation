@@ -1,96 +1,96 @@
 ---
 title: "コメントとレビューのスレッド"
-description: "セル、テキスト、要素、またはレコードにディスカッションを紐付け、返信・添付ファイル・リアクションで共同作業したり、PDF ページに注釈を付けたりできます。"
+description: "セル、テキスト、要素、レコードにコメントを付け、返信、添付ファイル、リアクションを使ってレビューできます。PDF にはページ単位で注釈を付けられます。"
 icon: MessageSquare
 ---
 
-コメント機能を使うと、フィードバックを外部のチャットツールに散在させることなく、レビュー対象のコンテンツに直接ディスカッションを紐づけて管理できます。Sheets、Docs、Slides、Relational Table、Canvases は Univer 共通のスレッドコメントシステムを採用しており、PDF は永続的なページ注釈を提供します。
+コメント機能を使うと、レビューのやり取りを対象のコンテンツと一緒に管理できます。Sheets、Docs、Slides、Relational Table、Canvases では共通のスレッド形式のコメントを使い、PDF ではページに注釈を保存します。
 
 ## アンカーとスレッドの保存を分離する仕組み [#architecture]
 
-Univer は各コメントスレッドを次の 2 つの要素に分割することで、コンテンツを編集してもディスカッションが壊れないようにしています。
+コンテンツを編集してもやり取りが失われないように、Univer は各スレッドを次の 2 つに分けて管理します。
 
-- **アンカーはドキュメント Unit 内に保持**: 各スレッドは、セル範囲、Docs のテキスト範囲デコレーション、要素 ID やレコード ID、ページ座標など、コンテンツモデル内の対象に紐づきます。行・列や周囲のテキストが変更されると（ローカル編集または共同編集 OT のどちらでも）、アンカーはコンテンツに追従して移動します。Docs でコメント対象のテキストが削除された場合、スレッドは明示的に削除されるまでサイドバー上でデタッチ状態（`"Original text unavailable"`）になり、元に戻す（Undo）と自動的に再接続されます。
+- **アンカーはドキュメントの Unit 内に保存します。** 各スレッドは、セル範囲、Docs のテキスト範囲に付けた装飾、要素 ID、レコード ID、ページ座標などに関連付けられます。ローカル編集や共同編集の OT によって行、列、周囲のテキストが変更されると、アンカーも内容に追従します。Docs で対象のテキストを削除すると関連付けが外れ、スレッド自体を削除するまでサイドバーに `"Original text unavailable"` と表示されます。削除を元に戻すと関連付けも自動で復元されます。
 - **スレッドデータは分離して管理**: ルートコメント、返信、添付ファイル、絵文字リアクション、解決状態は、ローカル利用時は Unit リソース内に保存され、共同編集環境では Server SDK の **Comment Service** が管理します。共同編集時は専用の HTTP ルートでコメントを読み書きし、ドキュメントの共同編集 Room を通じて更新をリアルタイムに配信します。
 
 <Mermaid chart={"flowchart LR\n    U[\"ドキュメント Unit (Web SDK)\"] --> A[\"アンカー<br/>セル · テキスト範囲 · ID · 座標\"]\n    U --> T[\"スレッド<br/>返信 · 添付ファイル · リアクション · 状態\"]\n    A -->|\"ローカル編集 / OT\"| US[\"Unit スナップショット<br/>コンテンツとアンカー\"]\n    T -->|\"スタンドアロン\"| US\n    T -->|\"共同編集\"| CS[\"Server SDK Comment Service<br/>専用 HTTP ルートと DB\"]\n    CS -.->|\"リアルタイム配信\"| U"} />
 
 ## 質問から結論まで [#review-workflow]
 
-スレッドコメントに対応したすべての製品で、ディスカッションは共通のライフサイクルに沿って進行します。
+スレッド形式のコメントに対応するすべての製品で、次の手順でレビューを進められます。
 
 - **ルートコメントと返信**: コンテンツに紐づいたスレッドを開始し、プレーンテキストまたはリッチテキストを含むタイムスタンプ付きの返信でやり取りを続けます。
-- **対象指定の返信と添付ファイル**: `replyToCommentId` を使ってスレッド内の特定のコメントを引用して返信でき（元のコメントへ戻るジャンプ機能付き）、`attachments` にリソース ID の配列を渡せます。`attachments` が空でない場合は、本文を空文字（`''`）にすることも可能です。
+- **特定のコメントへの返信と添付ファイル**：`replyToCommentId` で返信先を指定すると、元のコメントを引用し、そこに戻るリンクを付けられます。添付ファイルは `attachments` にリソース ID の配列で指定します。`attachments` が空でなければ本文を空文字列（`''`）にできます。
 - **絵文字リアクション**: `setCommentReactionAsync()` と `getCommentReactionsAsync()` で閲覧者ごとの絵文字リアクションを切り替え・取得でき、`univerAPI.Event.CommentReactionsChanged` でリアルタイムの更新を購読できます。設定されたデータソースがリアクションに対応していない場合、どちらのメソッドも `{ supported: false }` を返します。
 - **解決・再オープン・フィルター**: 修正内容を確認したらスレッドを解決済みにし（`resolveCommentAsync()`）、再確認が必要な場合は `resolved: false` を渡して以前のやり取りをすべて残したままスレッドを再オープンできます。コメントパネルでは、すべて、未解決、解決済み、または現在のユーザーが関与しているディスカッションで絞り込めます。
 - **コメント専用権限（`UnitAction.Comment`）**: コメント権限はドキュメントの編集権限（`UnitAction.Edit`）とは独立しています。`UnitAction.Edit` を持たず `UnitAction.Comment` のみが付与されたレビュー担当者でも、サーバー側で対応する認可が行われていれば、読み取り専用コンテンツに対してアンカー付きディスカッション（Docs のテキスト範囲コメント装飾を含む）を作成・管理できます。詳細は[権限と認可](/overview/features/shared/permissions)を参照してください。
 
 ## 製品別のコメントと注釈 [#product-comments]
 
-スレッドコメントは 5 つの製品で単一のコアモデルを共有しており、オプションの Pro プラグインを追加することでフローティング画像、チャート、図形へもコメント機能を拡張できます。PDF は返信スレッドや解決状態を持たない独立したページ注釈モデルを採用しています。
+スレッドコメントは 5 つの製品で単一のコアモデルを共有しており、オプションの Pro プラグインを追加することでフローティング画像、グラフ、図形へもコメント機能を拡張できます。PDF は返信スレッドや解決状態を持たない独立したページ注釈モデルを採用しています。
 
 <div className="[&_table]:min-w-180">
 
-| 製品 | 対応するアンカー | 入口となる Facade メソッド | ガイド |
+| 製品 | コメントを付けられる対象 | Facade API のメソッド | ガイド |
 | --- | --- | --- | --- |
-| Sheets | セル範囲。オプションで画像、チャート、図形にも対応 | `range.addCommentAsync()`、および画像・チャート・図形上の `createCommentAsync()` | [Sheets コメント](/guides/sheets/features/comments) |
-| Docs | テキスト範囲（削除時はデタッチ状態へフォールバック）。オプションで画像とチャートにも対応 | `textRange.createCommentAsync()`、および画像・チャート上の `createCommentAsync()` | [Docs コメント](/guides/docs/features/comments) |
+| Sheets | セル範囲。オプションで画像、グラフ、図形にも対応 | `range.addCommentAsync()`、および画像・グラフ・図形上の `createCommentAsync()` | [Sheets コメント](/guides/sheets/features/comments) |
+| Docs | テキスト範囲（削除時は関連付けを解除）。オプションで画像とグラフにも対応 | `textRange.createCommentAsync()`、画像・グラフの `createCommentAsync()` | [Docs のコメント](/guides/docs/features/comments) |
 | Slides | ページ要素または正規化ページ座標、および図形 | `slide.createElementCommentAsync()`、`slide.createPositionCommentAsync()`、`element.createCommentAsync()`、`shape.createCommentAsync()` | [Slides コメント](/guides/slides/features/comments) |
-| Relational Table | ビジネスレコード ID（グリッド、カンバン、ギャラリー、カレンダー、ガントの各ビューで共有） | `record.createCommentAsync()` | [Relational Table コメント](/guides/bases/features/thread-comment) |
+| Relational Table | 業務レコードの ID（グリッド、カンバン、ギャラリー、カレンダー、ガントの各ビューで共有） | `record.createCommentAsync()` | [Relational Table コメント](/guides/bases/features/thread-comment) |
 | Canvases | キャンバス要素またはボード座標、および図形 | `board.createElementCommentAsync()`、`board.createPositionCommentAsync()`、`shape.createCommentAsync()` | [Canvases コメント](/guides/boards/features/comments) |
 | PDF | 永続的なページ注釈（ハイライト、下線、取り消し線、波線、インク） | `page.insertAnnotation()` | [PDF 注釈](/guides/pdfs/features/core/annotations-and-native-text) |
 
 </div>
 
-画像、チャート、または図形の Facade ハンドルに直接コメントを付けるには、ホスト機能とあわせて対応する Pro 連携プラグインを登録してください（[`@univerjs-pro/sheets-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-drawing-thread-comment)、[`@univerjs-pro/sheets-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-chart-thread-comment)、[`@univerjs-pro/docs-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-drawing-thread-comment)、[`@univerjs-pro/docs-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-chart-thread-comment)、[`@univerjs-pro/shape-thread-comment`](/reference/packages/plugins/univerjs-pro/shape-thread-comment)）。
+画像、グラフ、または図形の Facade ハンドルに直接コメントを付けるには、ホスト機能とあわせて対応する Pro 連携プラグインを登録してください（[`@univerjs-pro/sheets-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-drawing-thread-comment)、[`@univerjs-pro/sheets-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/sheets-chart-thread-comment)、[`@univerjs-pro/docs-drawing-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-drawing-thread-comment)、[`@univerjs-pro/docs-chart-thread-comment`](/reference/packages/plugins/univerjs-pro/docs-chart-thread-comment)、[`@univerjs-pro/shape-thread-comment`](/reference/packages/plugins/univerjs-pro/shape-thread-comment)）。
 
 以下のスクリーンショットは、英語版の共通 Northstar リリースプロジェクトを題材に、実際のエディター上で Facade API を使って撮影したものです。画像をクリックすると原寸で表示されます。
 
 ### Sheets [#sheets]
 
-予算の数値、予測の前提条件、承認セルなどに直接ディスカッションを紐づけられます。さらに、オプションで埋め込みチャート、画像、図形にもコメントを拡張できます。
+予算の数値、予測の前提条件、承認欄のセルなどに直接コメントを付けられます。オプションで埋め込まれたグラフや画像、図形にも対応します。
 
-![Sheets のコメント：ローンチ予算、セルへのアンカー、レビュアーの返信、解決済みのディスカッション](/assets/features/comments/sheets.png)
+![リリース予算のセルに付けたコメント、レビュー担当者の返信、解決済みのスレッド](/assets/features/comments/sheets.png)
 
 [Sheets の導入と API](/guides/sheets/features/comments)
 
 ### Docs [#docs]
 
-契約条項、仕様書の箇所、本文の選択範囲などにフィードバックを紐づけられます（引用テキストが各カードに保持されます）。コメント専用モードでもスムーズにレビューを進められます。
+契約条項、仕様書の一部、本文の選択範囲などにコメントを付けられます。各カードに引用文が残るため、コメント専用モードでも対象を確認しながらレビューできます。
 
-![Docs のコメント：引用テキストと 3 つのレビューディスカッションを含むローンチ概要](/assets/features/comments/docs.png)
+![リリース概要の引用文と 3 件のレビュースレッド](/assets/features/comments/docs.png)
 
 [Docs の導入と API](/guides/docs/features/comments)
 
 ### Slides [#slides]
 
-安定した要素 ID を使って特定のチャート、テキストボックス、図形について議論したり、正規化ページ座標を使ってスライド上の任意の位置にフィードバックを残したりできます。
+固定の要素 ID を使って特定のグラフ、テキストボックス、図形にコメントできます。正規化したページ座標を使えば、スライド上の任意の位置にコメントを残せます。
 
-![Slides のコメント：ローンチレビュー、要素へのアンカー、複数のレビュアーによる返信](/assets/features/comments/slides.png)
+![リリースレビューのスライド上の要素に付いたコメントと複数の担当者からの返信](/assets/features/comments/slides.png)
 
 [Slides の導入と API](/guides/slides/features/comments)
 
 ### Relational Table [#bases]
 
-ディスカッションは表示上の行番号ではなくビジネスレコード ID に紐づくため、グリッド、カンバン、ギャラリー、カレンダー、ガントの各ビューを切り替えてもスレッドの同期が保たれます。
+スレッドは表示上の行番号ではなく業務レコードの ID に関連付けられます。グリッド、カンバン、ギャラリー、カレンダー、ガントの各ビューを切り替えても、同じレコードに同じスレッドが表示されます。
 
-![Relational Table のコメント：ローンチレコード、コメントマーカー、引き継ぎのディスカッション](/assets/features/comments/bases.png)
+![リリース管理のレコード、コメントの印、引き継ぎに関するやり取り](/assets/features/comments/bases.png)
 
 [Relational Table の導入と API](/guides/bases/features/thread-comment)
 
 ### Canvases [#boards]
 
-計画や設計レビューの際に、オブジェクト ID で図形や図表ノードにコメントを固定したり、キャンバス上の明示的な座標にメモを残したりできます。
+計画や設計のレビュー時に、オブジェクト ID を指定して図形や図のノードにコメントを付けたり、キャンバス上の座標を指定してメモを残したりできます。
 
-![Canvases のコメント：色分けされたリリースワークフロー、要素と位置へのアンカー、返信](/assets/features/comments/boards.png)
+![色分けしたリリース手順と、要素や座標に付けたコメントと返信](/assets/features/comments/boards.png)
 
 [Canvases の導入と API](/guides/boards/features/comments)
 
 ### PDF：ページ注釈 [#pdfs]
 
-ドキュメントレビューのワークフロー向けに、永続的なハイライト、下線、取り消し線、波線、インクストロークで PDF ページにマークアップできます。
+PDF のページには、ハイライト、下線、取り消し線、波線、手書きの線を注釈として保存できます。
 
-![PDF 注釈：ハイライト、下線、取り消し線、インクを使ったローンチレビュー](/assets/features/comments/pdfs.png)
+![ハイライト、下線、取り消し線、手書きで注釈を付けたリリースレビューの PDF](/assets/features/comments/pdfs.png)
 
 [PDF 注釈と API](/guides/pdfs/features/core/annotations-and-native-text)
 

@@ -1,32 +1,32 @@
 ---
 icon: FilePenLine
-title: ドキュメントの読み込みと内容操作
-description: AI Agent の最小の内容操作フローを学び、Collaboration Runtime、Inspection、API Reference、Content Execution を組み合わせます。
+title: 文書の読み込みとコンテンツ操作
+description: Collaboration Runtime、Inspection、API Reference、Content Execution を組み合わせ、AI エージェントが文書を操作するための最小構成を作ります。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/packages/univer-collaboration-runtime/README.md
 ---
 
-## AI Agent の最小内容操作フロー
+## AI エージェントが文書を操作する基本手順
 
-あらゆるコンテンツコマンドで、CLI は、対象の Unit[^document-unit] をロードし、最新のコンテンツと同期します。エージェントの視点から、典型的なコンテンツ操作は次のようになります。
+業務用 CLI は、コンテンツ操作コマンドを実行するたびに対象の Unit[^document-unit] を読み込み、最新の内容と同期します。エージェントは通常、次の手順で操作します。
 
 <Mermaid chart={"flowchart LR\n    Task([編集タスクを受信]) --> Inspect[\"inspect<br/>構造と主要内容を理解\"]\n    Inspect --> API[\"api find / api show<br/>必要時：API が不明\"]\n    API --> Read[\"execute · read<br/>必要時：Inspection の対象外\"]\n    Read --> Write[\"execute · write<br/>編集してコミット\"]\n    Write --> Review[\"inspect / execute · read<br/>同じ境界に従い確認\"]\n    Review --> Done([完了])"} />
 
-`api find` / `api show`ノード、読み取りモード、最終レビューは条件付きステップのみです。 エージェントは、次の境界に従って機能を選択します。
+このうち、必要に応じて実行するのは `api find` / `api show`、読み取りモードでの実行、最後のレビューの 3 つです。目的に合わせて以下の機能を使い分けます。
 
-| AI Agent の目的 | 優先する機能 |
+| エージェントの目的 | 推奨する機能 |
 | --- | --- |
-| 構造と主要内容の分布を理解 | `inspect` の概要 |
-| Range、Paragraph、Slide など標準内容を読む | `inspect` セレクター |
-| 条件付き書式、グラフ設定など未対応部分を読む | `execute --mode read` |
+| 文書の構造と主なコンテンツの配置を把握する | `inspect` の概要 |
+| セル範囲、段落、スライドなどの標準的な内容を読み取る | `inspect` セレクター |
+| 条件付き書式やグラフの設定など、Inspection で取得できない情報を読み取る | `execute --mode read` |
 | 不慣れな Facade API を検索・確認 | `api find` / `api show` |
 | ドキュメントを変更・コミット | `execute --mode write` |
 | 結果を確認 | `inspect` / `execute --mode read` |
 
 ### 例：Sheet の範囲を更新 [#range-example]
 
-`book-1`の`Data!A2:B2`を`[["East", 128000]]`に更新するタスクを検討してください。 このページの後に説明した通り、CLIが組み込まれていると仮定すると、エージェントは次のように進行します。
+例として、`book-1` の `Data!A2:B2` を `[["East", 128000]]` に更新します。このページの後半で説明する業務用 CLI を用意したうえで、エージェントが次の手順を実行します。
 
-1. 検査を使用して、ワークブックと対象範囲を理解します。
+1. Inspection でブックと対象のセル範囲を確認します。
 
 ```bash
 UNIT_ID="book-1"
@@ -34,14 +34,14 @@ my-cli inspect workbook --unit "$UNIT_ID" --json
 my-cli inspect range A1:B2 --worksheet name:Data --unit "$UNIT_ID" --json
 ```
 
-2. API リファレンスを実証するには、エージェントが `setValues` を知らず、そのシグネチャを確認する必要があります。
+2. エージェントが `setValues` の使い方を知らない場合は、API Reference でシグネチャを確認します。
 
 ```bash
 my-cli api find setValues --unit sheet
 my-cli api show FWorkbook.getSheetByName FWorksheet.getRange FRange.setValues
 ```
 
-3. 書き込みモードでファサードコードを実行します。アプリケーションの`execute`コマンドはコミットを処理します。
+3. 書き込みモードで Facade コードを実行します。コミットはアプリケーションの `execute` コマンドが行います。
 
 ```bash
 my-cli execute --unit "$UNIT_ID" --mode write \
@@ -50,19 +50,19 @@ if (!sheet) throw new Error("Worksheet Data not found");
 sheet.getRange("A2:B2").setValues([["East", 128000]]);'
 ```
 
-4. タスクのリスクに基づいてレビューするかどうかを決定します。 検査は範囲値をカバーしていますので、もう一度範囲を読みます。
+4. 操作のリスクに応じて結果を確認します。ここでは Inspection で同じ範囲の値を再度読み取ります。
 
 ```bash
 my-cli inspect range A2:B2 --worksheet name:Data --unit "$UNIT_ID" --json
 ```
 
-このタスクは、検査が書込み前後のレンジを読み取りできるため、読み取りモードを必要としません。 読み取りモードは、以下の条件式設定やチャート設定例など、検査がカバーしないコンテンツのために予約されます。
+この例では書き込みの前後に Inspection で値を取得できるため、読み取りモードは不要です。読み取りモードは、後述の条件付き書式やグラフの設定など、Inspection が対応していない情報の取得に使います。
 
-## 業務 CLI に機能を組み込む
+## 各機能を業務用 CLI に組み込む
 
-このセクションは、`@univer-cli/univer-collaboration-runtime` から始まり、検査、API リファレンス、および Content Execution. のスニペットは、各機能のコアインターフェイスを表示します。 サーバー構成、アイデンティティ、エラープレゼンテーション、およびコマンド引数は、アプリケーションの責任を保ちます。
+`@univer-cli/univer-collaboration-runtime` をベースに、Inspection、API Reference、Content Execution を追加します。以下のコード例では各機能の主要なインターフェースを示します。サーバーの設定、ユーザーの識別、エラー表示、コマンド引数の処理はアプリケーション側で実装してください。
 
-各ステップは同じCommanderのルート プログラムで登録されます:
+各ステップで同じ Commander のルートプログラムにコマンドを登録します。
 
 ```ts
 import { Command } from "commander";
@@ -76,7 +76,7 @@ await program.parseAsync();
 
 ### 1. 共同編集 Unit の読み込み
 
-Collaboration Runtime[^live-runtime]は、Node.jsで稼働するエージェントの2つの目的を果たしています。それはユニットを実行し、コラボレーションクライアントとして機能します。ランタイムは、そのライフサイクル全体にわたって単一のユニットにバインドされています。
+Node.js 上のエージェントにとって、Collaboration Runtime[^live-runtime] は Unit の実行環境と共同編集クライアントの 2 つの役割を担います。各 Runtime は、作成から破棄まで 1 つの Unit に紐付きます。
 
 ```ts
 import {
@@ -99,22 +99,22 @@ const unitId = "book-1";
 const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
 ```
 
-アプリケーションは、`@univer-cli/headless-univer` またはカスタム構成から標準実装である `headlessUniverFactory`、を注入します。このページは初期化の詳細を省略します。アプリケーションは、サーバー構成、アイデンティティ、ユニットターゲットをアダプターが必要とするプロトコルアドレスにマップします。ランタイムはスナップショットをロードし、リビジョンとチェンジセットを最新の状態に保ちます。ファサード実行環境を提供します。
+アプリケーションは `headlessUniverFactory` に `@univer-cli/headless-univer` の標準実装または独自の実装を注入します。ここでは初期化の詳細は省略します。アダプターが必要とするプロトコル上のアドレスへの変換も、サーバー設定、ユーザー情報、対象の Unit に基づいてアプリケーション側で行います。Runtime はスナップショットを読み込み、リビジョンと変更セットを最新に保ち、Facade コードの実行環境を提供します。
 
 コアランタイム API は:
 
 | API | 目的 |
 | --- | --- |
-| `pull()` | リモート変更を取得し OT で調整して Unit を更新 |
-| `execute({ mode, code })` | Facade コード実行。`read` は読み取り、`write` は mutation を生成 |
-| `commit()` | 現在の保留 mutation を手動送信 |
-| `exportUnitData()` | Runtime が保持する完全な UnitData を出力 |
-| `getState()` | リビジョン、接続、保留、競合状態を取得 |
-| `close()` | バックエンドハンドルと headless Univer を解放 |
+| `pull()` | リモートの変更セットを取得し、OT で整合性を保ちながら Unit を更新します。 |
+| `execute({ mode, code })` | Facade コードを実行します。`read` では内容を読み取り、`write` ではミューテーションを生成します。 |
+| `commit()` | 保留中のミューテーションを手動で送信します。 |
+| `exportUnitData()` | Runtime が保持している UnitData 全体をエクスポートします。 |
+| `getState()` | リビジョン、接続状況、保留中の変更、競合の有無を確認します。 |
+| `close()` | バックエンドのハンドルとヘッドレスの Univer インスタンスを解放します。 |
 
 ### 2. Inspection で内容を理解
 
-一般的な読み取りタスクは、エージェントがファサードコードを書く必要はありません。 `@univer-cli/content-inspection`は、構造化された読み取り専用結果を返します。
+一般的な読み取り操作では、エージェントが Facade コードを書く必要はありません。`@univer-cli/content-inspection` が読み取り専用の構造化データを返します。
 
 | Unit | Inspection の概要 | エージェントがすぐに学習するもの |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ const runtime = await factory.load(unitId, UniverInstanceType.UNIVER_SHEET);
 | Doc | ドキュメント概要 | モード、段落索引、テキストプレビュー、機能数 |
 | Slide | プレゼンテーション概要 | スライド索引、テキストプレビュー、要素数、サイズ、Layout 数 |
 
-Collaboration Runtimeは既に点検が期待する読まれた実行インターフェイスを満たします:
+Collaboration Runtime は、Inspection が要求する読み取り専用の実行インターフェースを実装しています。
 
 ```ts
 import { inspectContent } from "@univer-cli/content-inspection";
@@ -140,11 +140,11 @@ const workbook = await inspectContent(
 );
 ```
 
-`inspectContent()`は、`unitId`を読み取り専用ファサードプログラムにコンパイルし、`univerAPI.getWorkbook(unitId)`を介して対象ワークブックを見つけます。 `unitType` は、クエリがユニットタイプに一致することを確認します。
+`inspectContent()` は `unitId` を組み込んだ読み取り専用の Facade プログラムを生成し、`univerAPI.getWorkbook(unitId)` で対象のブックを取得します。`unitType` でクエリが Unit の種類と一致するか確認します。
 
-ユニットの構造と主要なコンテンツを確立するために、概要クエリから始めて、ワークシート、範囲、段落、スライドセレクターを使用して、検査カバーの標準的なコンテンツ。 必要な構成または詳細が検査結果から欠落しているとき、完全な条件式フォーマット規則やチャート構成など、`execute({ mode: "read" })`を介して1つの小さな対象クエリを発行します。
+まず概要を取得し、Unit の構造と主な内容を把握します。次にシート、範囲、段落、スライドの各セレクターで必要な情報を取得します。条件付き書式ルールの詳細やグラフの設定など、Inspection の結果に含まれない情報だけを `execute({ mode: "read" })` で個別に取得します。
 
-デフォルトのCommander体験では、`inspect`プリセットを追加します。このアプリケーションは、ランタイムリースのみを提供する必要があります。
+Commander の標準の操作方法を使う場合は、`inspect` プリセットを追加します。アプリケーション側で用意するのは Runtime のリースだけです。
 
 ```ts
 import type { ContentInspectionLease } from "@univer-cli/content-inspection-command";
@@ -173,11 +173,11 @@ program.addCommand(
 );
 ```
 
-`acquireRuntime`は、プリセットのパブリック依存関係フィールドであり、その戻り値は`ContentInspectionLease`に準拠しなければなりません。 この例にはプールはありません。`invalidate()`と`release()`は、排他的なランタイムをすぐに閉じます。 プリセットは、セレクターの解析、テキストまたはJSON出力、およびリースリリースを処理します。 ターゲットマッピング、ランタイムの初期化、認証、リモートローディングは、アプリケーションに残ります。 カスタムエージェントプロトコルの場合は、`inspectContent()`を直接呼び出します。
+プリセットの公開フィールド `acquireRuntime` には、`ContentInspectionLease` に準拠する値を返す関数を指定します。この例ではプールを使わないため、`invalidate()` と `release()` はどちらも専有中の Runtime を直ちに閉じます。セレクターの解析、テキストまたは JSON での出力、リースの解放はプリセットが処理します。対象の特定、Runtime の初期化、認証、リモートからの読み込みはアプリケーション側の役割です。独自のエージェントプロトコルを使う場合は `inspectContent()` を直接呼び出します。
 
 ### 3. Facade API を探して理解
 
-エージェントがタスクを知っているが、対応するFacade APIがわからない場合は、`@univer-cli/api-reference`を使用します。現在のSDKで出荷し、ユニットをロードし、オンラインのドキュメントサービスには連絡しません。
+タスクに必要な Facade API がわからない場合は、SDK に同梱の `@univer-cli/api-reference` を使います。Unit の読み込みやオンラインのドキュメントサービスへの接続は不要です。
 
 ```ts
 import { createStandardApiReference } from "@univer-cli/api-reference";
@@ -193,11 +193,11 @@ const matches = reference.find({
 const details = reference.show(["FRange", "FRange.setValues", "ICellData.v"]);
 ```
 
-- `find()`は、タスク指向の用語を候補のシンボルに変えます。
-- `show()` はクラス、メンバー、型、列挙の正確な詳細を返します。
+- `find()` はタスクに関するキーワードからシンボルの候補を検索します。
+- `show()` はクラス、メンバー、型、列挙型の詳細を返します。
 - `@univer-cli/api-reference-command`は、オプションの`api find`と`api show`プリセットを追加します。
 
-Commanderと同じ参照を登録するには:
+同じリファレンスを Commander に登録する例です。
 
 ```ts
 import { createApiCommand } from "@univer-cli/api-reference-command";
@@ -205,11 +205,11 @@ import { createApiCommand } from "@univer-cli/api-reference-command";
 program.addCommand(createApiCommand({ reference }));
 ```
 
-API リファレンスは実行前に行われます。エージェントは現在のコンテンツを検査し、必要な API を見つけ、記述して、ファサードコードを実行します。
+エージェントは実行前に文書の内容を確認し、必要な API を検索して詳細を調べてから、Facade コードを記述して実行します。
 
 ### 4. Facade の読み書きを実行
 
-任意の読み込みと修正のために、Collaboration Runtimeの`execute()`を使用します。 `@univer-cli/content-execution`は、ファサードJavaScriptを特定のユニットにバインドし、そのユニットタイプのための安定した結合を注入します。
+任意の情報を読み取ったり変更したりするには、Collaboration Runtime の `execute()` を使います。`@univer-cli/content-execution` は Facade の JavaScript コードを特定の Unit に紐付け、Unit の種類に応じて定義済みの変数を注入します。
 
 ```ts
 import { prepareContentExecutionProgram } from "@univer-cli/content-execution";
@@ -226,11 +226,11 @@ const execution = await runtime.execute({
 });
 ```
 
-- `mode: "read"`は任意読まれた照会およびブロックの変異を可能にします。
-- `mode: "write"`はファサードのミューテーションを捕獲し、ランタイムのローカルの保留状態にそれらを加えます。
-- 成功する実行は、コードが実行されることを意味します。 変更セットがサーバーに到達したという意味ではありません。
+- `mode: "read"` では任意の読み取り専用クエリを実行できます。ミューテーションは許可されません。
+- `mode: "write"` では Facade が生成したミューテーションを記録し、Runtime 内で送信待ちの変更に追加します。
+- 実行に成功しても、変更セットがサーバーに届いたとは限りません。
 
-`content-execution` は実行プログラムのみを生成します。ランタイムを取得したり、チェンジセットを提出したり、パブリック `execute`コマンドプリセットパッケージを出荷したりすることはありません。そのため、ビジネス CLI はアプリケーション Commander ファイルでラップします。
+`content-execution` は実行用プログラムを生成するだけです。Runtime の取得や変更セットの送信は行わず、公開の `execute` コマンドプリセットも提供しません。そのため、業務用 CLI では次のようにアプリケーション独自の Commander コマンドに組み込みます。
 
 ```ts
 const executeCommand = new Command("execute")
@@ -286,11 +286,11 @@ const executeCommand = new Command("execute")
 program.addCommand(executeCommand);
 ```
 
-このコマンドは、モードを記述するためのデフォルトです。 モードを読み、ファサードコードの戻り値を印刷します。 ミューテーションなし `commit()`. 書き込みモードは、コミットが確認された後にのみ、ミューテーションカウント、リビジョン、および戻り値を印刷します。そのため、エージェントは投稿の正確な結果を決定することができます。 Commander 引数とコマンドのライフサイクルを所有します。このアプリケーションは、ランタイム取得、コミットレトリー、エラープレゼンテーション、および認可ポリシーを所有しています。この最小限のフラグメントはシートに固定されます。アプリケーションがDoc、スライド、ベース、またはボードをサポートしている場合、CLIユニットタイプから明示的なマッピングを追加します。 `UniverInstanceType`.
+このコマンドは既定で書き込みモードになります。読み取りモードでは Facade コードの戻り値だけを出力し、ミューテーションの生成や `commit()` の呼び出しは行いません。書き込みモードでは、エージェントが送信結果を正確に把握できるよう、コミットの確認後にのみミューテーション数、リビジョン、戻り値を出力します。引数とコマンドのライフサイクルは Commander が管理します。Runtime の取得、コミットの再試行、エラー表示、認可ポリシーはアプリケーション側で実装します。この例は Sheet 専用です。Doc、Slide、Base、Board にも対応するには、CLI の Unit の種類と `UniverInstanceType` の対応を明示してください。
 
-#### Inspection が扱わない内容にだけ読み取りモードを使う
+#### Inspection で取得できない情報だけを読み取りモードで取得する
 
-検査では、ワークシートに含まれる条件式ルールの数が、各規則の完全構成ではないかを報告します。エージェントがその詳細を必要とする場合、API を確認し、読み取りモードでのファサードスニペットを最小限に実行します。
+Inspection ではシート内の条件付き書式ルールの数はわかりますが、個々の設定までは取得できません。詳細が必要な場合は、API を確認してから読み取りモードで次の短い Facade コードを実行します。
 
 ```bash
 my-cli api find getConditionalFormattingRules --unit sheet
@@ -302,18 +302,18 @@ if (!sheet) throw new Error("Worksheet Data not found");
 return sheet.getConditionalFormattingRules();'
 ```
 
-検査は、ワークシートが含まれているチャートの数を同様に報告します。タスクがフルチャートの設定を必要とするとき、集中されたクエリは、`sheet.getCharts().map((chart) => chart.getInfo())`を返すことができます。モードを読んで、突然変異を生成しません。その役割は、検査葉が、検査を交換しないギャップを埋めることです。
+同様に、Inspection で取得できるのはシート内のグラフの数です。グラフの設定全体が必要な場合は `sheet.getCharts().map((chart) => chart.getInfo())` を返すクエリを実行します。読み取りモードではミューテーションは生成されません。Inspection で不足する情報を補うために使います。
 
 ## まとめ
 
-CommanderプログラムがCollaboration Runtime、検査、APIリファレンス、Content Executionを組み合わせました。ランタイムの読み込みとユニットを同期させ、ファサードコードを実行し、要求の検査にコミットします。構造化された読み取りを提供します。 APIリファレンスは、エージェントが正しいFacade APIを見つけるのに役立ちます。 Commanderは、そのすべてが1つのCLIエントリーポイントを介してすべてのものを露出します。
+これで 1 つの Commander プログラムから 4 つの機能を使えます。Collaboration Runtime は Unit の読み込みと同期、Facade コードの実行、要求に応じたコミットを担います。Inspection は構造化されたデータを返し、API Reference は必要な Facade API の検索を支援します。Commander はこれらを 1 つの CLI から利用できるようにします。
 
-典型的な操作は、構造、メインコンテンツ、およびすでにカバーする標準の詳細を確立するために`inspect`から始まります。 APIが不明な場合は、`api find` / `api show`を使用します。 読み取りモードを使用して、検査がカバーしない設定または詳細のためにのみ使用し、編集し、書き込みモードでコミットします。 レビューは同じ境界線検査に従う。
+まず `inspect` で文書の構造、主な内容、取得可能な詳細を確認します。API が不明な場合は `api find` / `api show` で調べます。Inspection で取得できない設定や詳細に限って読み取りモードを使い、書き込みモードで編集してコミットします。結果の確認でも同じ基準で読み取り方法を選びます。
 
 ## 次のステップ
 
-次に、[Office ファイルのインポートとエクスポート](/ai/file-exchange) を追加します。同じコンテンツ操作フローの UnitDataにOfficeファイルを変換し、最新の UnitDataをOfficeファイルとしてエクスポートします。
+次は [Office ファイルのインポートとエクスポート](/ai/file-exchange)を追加します。Office ファイルを UnitData に変換して同じ手順で操作し、最新の UnitData を Office ファイルとして出力できます。
 
-[^document-unit]: Unit は、ワークブックや文書などの文書インスタンスです。ワークシートはワークブックの一部であり、独立した Unit ではありません。
+[^document-unit]: Unit はブックや文書など、1 つのドキュメントのインスタンスです。シートはブックの一部であり、独立した Unit ではありません。
 
-[^live-runtime]: ここでの Runtime は、文書を読み込んだ Univer インスタンスと Unit の操作に必要なリソースです。Node.js の実行ファイルや保存済みのスナップショットではありません。
+[^live-runtime]: ここでの Runtime は、読み込んだ Unit を操作するための実行中の Univer インスタンスと関連リソースを指します。Node.js の実行ファイルや保存済みのスナップショットとは異なります。

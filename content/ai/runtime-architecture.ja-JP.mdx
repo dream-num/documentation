@@ -1,38 +1,38 @@
 ---
 icon: Workflow
-title: Runtime の再利用と Daemon
-description: 単一 CLI コマンドの Runtime ライフサイクルから、daemon が Worker Runtime pool を管理して読み込み済み Unit を呼び出し間で再利用する仕組みを学びます。
+title: ランタイムの再利用とデーモン
+description: CLI コマンド単体での Runtime のライフサイクルと、デーモンが Worker のプールを管理して読み込み済みの Unit を複数の呼び出しで再利用する仕組みを説明します。
 source: https://github.com/dream-num/univer-cli-sdk/blob/main/docs/design/runtime-architecture.md
 ---
 
-CLI コマンドが実行されると、高価な部分は通常引数の解析ではありません。 これは、読み書きできるライブ Univer に Unit[^document-unit]を回しています。Univerの作成、プラグインのインストール、コラボレーションのバックエンドの開き、チェックポイントの読み込み、変更を加え、計算を完了するための式を待ちます。
+CLI コマンドの実行で通常最も時間がかかるのは、引数の解析よりも、Unit[^document-unit] を Univer で読み書きできる状態にする処理です。Univer の初期化、プラグインの登録、共同編集バックエンドへの接続、チェックポイントの読み込み、変更セットの適用を行い、数式の計算が終わるまで待つ必要があります。
 
-2つのRuntime[^live-runtime]機能は、この作業を実行し、このページは両方をカバーしています。
+この処理を担う Runtime[^live-runtime] には、次の 2 つの使い方があります。
 
-- `@univer-cli/univer-collaboration-runtime`はユニットをロードし、現在のプロセスで動作させます。
-- `@univer-cli/univer-collaboration-runtime-pool`は、作業員やリース、再利用、ユニットのアイデンティティによってそれらを退職するランタイムを置きます。
+- `@univer-cli/univer-collaboration-runtime` は、現在のプロセスで Unit を読み込んで操作します。
+- `@univer-cli/univer-collaboration-runtime-pool` は、Worker 内に Runtime を作成し、Unit の識別情報に基づいて貸し出し、再利用、破棄を行います。
 
-ワーカーランタイムは、CLI の呼び出しにとどまらず、長命のプロセスがそれを所有しているときだけ生き残っています。このアーキテクチャでは、その所有者はローカルデーモンです。
+複数の CLI 呼び出しで同じ Worker 内の Runtime を使い続けるには、コマンドの終了後も動作するプロセスが必要です。ここではローカルデーモンがその役割を担います。
 
 ## 3 つのライフサイクル
 
-再利用は3つのライフタイムを離れて保つことに依存します。
+Runtime を再利用するには、次の 3 つのライフサイクルを区別する必要があります。
 
 | オブジェクト | 作成時点 | 終了時点 | 所有するもの |
 | --- | --- | --- | --- |
-| CLI プロセス | すべてのコマンドが実行される | 結果出力後 | 引数、1 回のリクエスト、出力形式 |
-| Daemon プロセス | 初回リクエストまたは直接起動 | 停止、更新による再起動、クラッシュ | Runtime pool、業務ハンドラー、ローカル socket |
-| Worker Runtime | pool が初めて key に遭遇 | TTL/LRU[^runtime-cache] 削除、無効化、daemon 終了、Worker クラッシュ | 1 Worker、1 バックエンドハンドル、1 読み込み済み Unit、共同編集状態 |
+| CLI プロセス | コマンドの実行ごと | 結果の出力後 | 引数、1 回分のリクエスト、出力形式 |
+| デーモンプロセス | 初回リクエスト時または手動起動時 | 停止、更新に伴う再起動、クラッシュ | Runtime プール、業務処理のハンドラー、ローカルソケット |
+| Worker 内の Runtime | プールがキーを初めて受け取ったとき | TTL/LRU[^runtime-cache] による削除、無効化、デーモンの終了、Worker のクラッシュ | Worker、バックエンドのハンドル、読み込み済みの Unit が各 1 つと共同編集の状態 |
 
-1つの所有権規則は設計を支配します:**CLI は 1 つの呼び出しをします。デーモンはプールを所有し、プールはワーカーを所有し、各ワーカーはランタイムを所有しています。**
+**CLI はリクエストを 1 回送信します。デーモンはプールを、プールは各 Worker を、各 Worker は自身の Runtime を管理します。**
 
 <Mermaid chart={"flowchart LR\n  CLI1[CLI 呼び出し 1<br/>短命] -->|JSON リクエスト| D[Daemon<br/>長寿命の所有者]\n  CLI2[CLI 呼び出し 2<br/>短命] -->|JSON リクエスト| D\n  CLIN[CLI 呼び出し N<br/>短命] -->|JSON リクエスト| D\n\n  D --> P[Collaboration Runtime pool]\n  P -->|key: Unit A| WA[Worker A]\n  P -->|key: Unit B| WB[Worker B]\n  WA --> RA[Runtime A<br/>Unit A 読み込み済み]\n  WB --> RB[Runtime B<br/>Unit B 読み込み済み]\n  RA --> BA[Backend A]\n  RB --> BB[Backend B]\n  BA --> DS[(共同編集サーバー<br/>または別データソース)]\n  BB --> DS"} />
 
-デーモンは、アプリケーションが定義するJSONリクエストのみを転送します。 スナップショット、チェンジセット、ブロックはワーカー内のバックエンドによって読み込まれるので、CLIまたはデーモンを通過しません。
+デーモンが転送するのは、アプリケーションで定義した JSON リクエストだけです。スナップショット、変更セット、ブロックは Worker 内のバックエンドが読み込むため、CLI やデーモンを経由しません。
 
 ## 手順 1：コマンドごとに直接 Runtime を読み込む
 
-最も単純な実装は、Commander アクション内で `@univer-cli/univer-collaboration-runtime`を作成し、操作が完了したときに閉じます。
+最もシンプルな方法は、Commander のアクション内で `@univer-cli/univer-collaboration-runtime` を使って Runtime を作成し、処理が終わったら閉じることです。
 
 ```ts
 const runtime = await runtimeFactory.load(unitId, unitType);
@@ -54,27 +54,27 @@ try {
 }
 ```
 
-`runtimeFactory`は`createUniverCollaborationRuntimeFactory()`から来ています。 ロードからクローズまで、ランタイムは正確に1ユニットにバインドされ、ユニットの現在のリビジョン、保留変異、待たされたチェンジセット、および競合状態を保持します。 呼び出し側は、最終的なコミットの状態を確認する必要があります:`confirmed`と`nothing-to-commit`のみが動作が終了していることを意味します。
+`runtimeFactory` は `createUniverCollaborationRuntimeFactory()` で作成します。Runtime は読み込みから終了まで 1 つの Unit に紐付き、その Unit の現在のリビジョン、保留中のミューテーション、応答待ちの変更セット、競合状態を保持します。呼び出し側では必ず最終的なコミット状態を確認してください。処理が完了したと判断できるのは `confirmed` または `nothing-to-commit` の場合だけです。
 
-`load()` 呼び出しは、ファイルを読むよりも多く行われます。次の手順を実行します。
+`load()` はファイルの読み込みに加え、以下の処理を順に実行します。
 
-1. アプリケーション提供の共同編集バックエンドを開く；
-2. headless Univer を作り共同編集機能を導入；
-3. UnitData または Snapshot チェックポイントを読み込む；
-4. チェックポイントに含まれる変更セットを再生；
-5. チェックポイントから最新リモートリビジョンまでの差分を取得・再生；
-6. 導入済み数式モジュールの最新結果が適用されるまで待つ；
-7. `execute()`、`pull()`、`commit()` が使える Runtime を返す。
+1. アプリケーションが提供する共同編集バックエンドに接続します。
+2. ヘッドレスの Univer インスタンスを作成し、共同編集機能を組み込みます。
+3. UnitData またはスナップショットのチェックポイントを読み込みます。
+4. チェックポイントに含まれる変更セットを順に適用します。
+5. チェックポイントからリモートの最新リビジョンまでの差分を取得して適用します。
+6. 登録済みの数式モジュールによる最新の計算結果が反映されるまで待ちます。
+7. `execute()`、`pull()`、`commit()` を実行できる Runtime を返します。
 
-完全な1オフの呼び出しは次のように進行します。
+1 回の呼び出しの流れを図に示します。
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  actor User as ユーザー\n  participant CLI as CLI プロセス\n  participant RT as Collaboration Runtime\n  participant U as headless Univer\n  participant B as Backend\n\n  User->>CLI: コマンド実行\n  CLI->>CLI: Node.js 起動、モジュール読み込み、引数解析\n  CLI->>RT: factory.load(unitId, unitType)\n  RT->>B: 開始してチェックポイント・変更を読む\n  RT->>U: Univer 作成、プラグイン導入、Unit 読み込み・再生\n  RT->>U: 数式の準備を待つ\n  RT-->>CLI: Runtime 準備完了\n  CLI->>RT: pull()\n  CLI->>RT: execute()\n  opt 書き込み操作\n    CLI->>RT: commit()\n    RT->>B: 変更セット送信\n  end\n  CLI->>RT: close()\n  RT->>B: バックエンドハンドルを閉じる\n  RT->>U: Univer を破棄\n  CLI-->>User: 結果出力して終了"} />
 
-オーナーシップはここに直します。失敗は状態を残さないので、この配列は低頻度のコマンドと一オフのタスクに適しています。このコストは、次の CLI コマンドが新しい Node.js プロセスを開始し、ロードシーケンス全体を繰り返すため、以前のコマンドが構築された Univerとユニット状態を再利用することはできません。
+この構成ではコマンドが直接 Runtime を管理し、失敗しても状態が残りません。そのため実行頻度が低いコマンドや単発の処理に適しています。ただし、次のコマンドでは Node.js プロセスを新たに起動し、同じ Unit を操作する場合も読み込みをやり直します。
 
-## 手順 2：Worker pool に Runtime を置く
+## 手順 2：Worker プールで Runtime を管理する
 
-`@univer-cli/univer-collaboration-runtime-pool`は、すべてのレジデンシャルキーのために、別のワーカープロセスとCollaboration Runtimeを維持します。 アプリケーションはワーカーエントリを供給します。 バックエンド、資格情報、Univerはすべてワーカー内で作成されます。
+`@univer-cli/univer-collaboration-runtime-pool` は、保持するキーごとに専用の Worker プロセスと Collaboration Runtime を用意します。アプリケーションが Worker のエントリーポイントを指定し、バックエンド、認証情報、Univer はすべて Worker 内で作成します。
 
 ```ts title="collaboration-worker.ts"
 import { defineUniverCollaborationRuntimeWorker } from "@univer-cli/univer-collaboration-runtime-pool";
@@ -86,9 +86,9 @@ export default defineUniverCollaborationRuntimeWorker({
 });
 ```
 
-ワーカーエントリは、ビルドされたJavaScript ESMファイルを参照する必要があります。 `init`は、ワーカーに冷間作成のみ送信され、構造化されたクローンと互換性があります。
+Worker のエントリーポイントにはビルド済みの JavaScript ファイル（ESM）を指定します。`init` が Worker に渡されるのは新規作成時のみです。構造化複製が可能な値を指定してください。
 
-呼び出し側は、別の Runtime RPC レイヤーを設計する必要はありません。リースは既に公開 API をプロキシします。 `getState()`, `execute()`, `fetch()`, `pull()`, `commit()`, と `exportUnitData()`:
+リースは `getState()`、`execute()`、`fetch()`、`pull()`、`commit()`、`exportUnitData()` などの公開 API の呼び出しを中継します。呼び出し元が Runtime 用の RPC 層を別途実装する必要はありません。
 
 ```ts
 import { createUniverCollaborationRuntimePool } from "@univer-cli/univer-collaboration-runtime-pool";
@@ -114,26 +114,26 @@ try {
 }
 ```
 
-`key`は、Runtimeが再利用するかどうかを識別します。単なるクエリ引数ではありません。同じキーは、常に同じユニット、同じコラボレーションステートチェーン、および互換性のある初期化セマティクスを意味しなければなりません。 プレーンユニットとWorktreeドラフトは、同じ`unitId`を共有しても異なるキーを使用する必要があります。
+`key` は再利用する Runtime を識別します。同じキーには必ず同じ Unit と共同編集の変更履歴が対応し、初期化の条件にも互換性が必要です。通常の Unit と Worktree のドラフトには、`unitId` が同じでも異なるキーを使ってください。
 
-プールには、再利用を決定する4つの行動があります。
+プールでの再利用には次の 4 つのルールがあります。
 
-- 1つのリースのみが鍵を握っています。同時リクエストは FIFO の注文で待ちますので、2つのコールは同じライブ状態を同時に変更することはできません。
-- `release()`は、そのキーが再使用できるアイドルキャッシュに信頼できるランタイムを返します。
-- `invalidate()`は、もはや信頼できない状態をマークします。 ワーカーとそのランタイムは破壊され、次のリクエストはコールドロードを実行します。
+- 同じキーで同時に取得できるリースは 1 つだけです。後続のリクエストは到着順（FIFO）に待機するため、同じ状態を同時に変更することはありません。
+- `release()` は状態の整合性を確認できた Runtime を待機中のキャッシュに戻します。次に同じキーを指定すると再利用できます。
+- `invalidate()` は状態を信頼できない場合に使います。Worker とその Runtime は破棄され、次のリクエストで新たに読み込まれます。
 - アイドル Runtime は TTL/LRU で削除できます。タイムアウト、Worker クラッシュ、プロトコルエラーも現在のインスタンスを無効化します。
 
-プール自体が短命のCLIプロセスの中に住んでいる場合、しかし、再利用はまだコマンド境界を横断することはできません。
+ただし、コマンドとともに終了する CLI プロセス内にプールを作ると、コマンドをまたいで再利用できません。
 
 <Mermaid chart={"flowchart LR\n  subgraph C1[CLI 呼び出し 1]\n    P1[Pool 1] --> W1[Worker A] --> R1[Runtime A]\n  end\n\n  X1[CLI 終了] -.->|pool が閉じ Worker も終了| C1\n\n  subgraph C2[CLI 呼び出し 2]\n    P2[新 Pool 2] --> W2[新 Worker A] --> R2[Runtime A 再読み込み]\n  end\n\n  X1 --> C2"} />
 
-ワーカーは、ランタイム、排他的なリース、および障害の終了のためのプロセス分離を提供します。 CLIの呼び出しを労働者を再利用するために、プールは、任意の単一のコマンドを上回る所有者を必要とします。
+Worker を使うと Runtime をプロセスごとに分離でき、排他的な貸し出しや障害時の終了が可能になります。CLI を呼び出すたびに Worker を再利用するには、コマンド終了後も稼働するプロセスでプールを管理します。
 
-## 手順 3：Daemon を長寿命の所有者にする
+## 手順 3：常駐デーモンでプールを管理する
 
-デーモンは、オンデマンドのローカルNode.jsプロセスです。CLIはUnixソケットまたはWindowsの名前付きパイプを介して呼び出します。CLIを終了すると、デーモンが終了しません。そのため、プール、ワーカー、アイドルランタイムは生き残ります。
+デーモンは必要に応じて起動するローカルの Node.js プロセスです。CLI からは Unix ソケットまたは Windows の名前付きパイプを介して呼び出します。CLI が終了してもデーモンは動作を続け、プール、Worker、待機中の Runtime を次の呼び出しで再利用できます。
 
-デーモンのエントリでプールを1回作成し、各ビジネスハンドラーでリースを取得:
+デーモンの起動時にプールを一度だけ作成し、各ハンドラーでリースを取得します。
 
 ```ts title="daemon-entry.ts"
 import { createDaemonServer, DAEMON_SOCKET_ENV } from "@univer-cli/daemon";
@@ -181,9 +181,9 @@ server.handle("unit.execute", async (payload) => {
 await server.listen();
 ```
 
-アプリケーションは、`parseExecuteRequest()` と `targetKey`ルールを定義します。デーモンは、ローカルトランスポートとライフサイクル管理のみを提供します。ユニット、ランタイム、またはコラボレーションプロトコルを理解しません。デーモンをシャットダウンすると、`pool.close()`を呼び出す必要があります。そのため、アイドルとアクティブワーカーは明確な最終所有者を持っています。この例では、`commitWithPull()`は、`pull-required`の後にプルとコミットシーケンスを処理します。そして、現在のエラーが確認されます。
+`parseExecuteRequest()` と `targetKey` の規則はアプリケーション側で定義します。デーモンはローカル通信とライフサイクル管理だけを担い、Unit、Runtime、共同編集プロトコルの詳細には関与しません。待機中と稼働中のすべての Worker を確実に終了するため、デーモンの停止時に `pool.close()` を呼び出してください。この例では `commitWithPull()` が `pull-required` を受けて変更を取得し、再度コミットして最終状態を確認します。未処理のエラーが発生した場合は、安全のため現在のリースを無効にします。
 
-通常のCLIコマンドは、デーモンに1つのビジネスリクエストを送信します。
+CLI コマンドからは、処理ごとに 1 件のリクエストをデーモンに送ります。
 
 ```ts
 import { createDaemonClient } from "@univer-cli/daemon";
@@ -203,19 +203,19 @@ const result = await client.request("unit.execute", {
 });
 ```
 
-ソケットが存在しない場合、クライアントは設定されたデーモンエントリーを開始します。 アイデンティティとプロトコルハンドシェイクを待ち、リクエストを送信します。 互換性のあるデーモンが既に実行されている場合、クライアントは直接再利用できます。
+ソケットが存在しない場合、クライアントは指定されたエントリーポイントからデーモンを起動し、識別情報とプロトコルの照合が完了してからリクエストを送ります。互換性のあるデーモンが稼働中であれば、そのまま利用します。
 
 ## 手順 4：初回と後続リクエストの比較
 
-キーへの最初のアクセスは、コールドパスに従います。デーモンは起動する必要があります。プールはワーカーとランタイムを作成する必要があります。
+キーへの初回アクセスでは、必要に応じてデーモンを起動し、プールが Worker と Runtime を作成します。
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as 最初の CLI 呼び出し\n  participant D as Daemon\n  participant P as Runtime pool\n  participant W as Worker A\n  participant R as Runtime A\n  participant B as Backend\n\n  CLI->>D: unit.execute(target A)\n  Note over CLI,D: socket がなければ daemon を起動\n  D->>P: acquire(key A, init)\n  P->>W: Worker 作成と入口読み込み\n  W->>R: createRuntime(init)\n  R->>B: バックエンド開始、チェックポイント・変更読み取り\n  R->>R: Univer 作成、Unit 読み込み、数式待ち\n  R-->>P: Runtime 準備完了\n  P-->>D: Lease A\n  D->>R: pull → execute → commit\n  D->>P: release()\n  Note over P,R: Worker A と Runtime A はアイドルキャッシュに残る\n  D-->>CLI: JSON 結果\n  Note over CLI: CLI 終了, daemon・Worker は存続"} />
 
-同じキーへのサブシーケントアクセスはホットパスに従います。CLIプロセスは再び始まりますが、高価なランタイム負荷は繰り返されません。
+同じキーへの 2 回目以降のアクセスでは、CLI プロセスは起動し直しますが、時間のかかる Runtime の読み込みは省略できます。
 
 <Mermaid chart={"sequenceDiagram\n  autonumber\n  participant CLI as 後続 CLI 呼び出し\n  participant D as 実行中の Daemon\n  participant P as Runtime pool\n  participant R as 読み込み済み Runtime A\n\n  CLI->>D: unit.execute(target A)\n  D->>P: acquire(key A, init)\n  P-->>D: キャッシュ命中、Lease A を返す\n  D->>R: pull()\n  Note over R: アイドル中のリモート変更を同期\n  D->>R: execute()\n  opt 書き込み操作\n    D->>R: commit()\n  end\n  D->>P: release()\n  D-->>CLI: JSON 結果\n  Note over CLI,R: CLI 終了, Runtime A は存続"} />
 
-再使用は既に作成され、荷を積まれたライブランタイムに適用されます。それはコラボレーションの一貫性を迂回しません。リースを要求した後、発信者は、通常、`pull()`を呼び出します。`commit()`の後、最終的なステータスを調べ、`pull-required`、`retry`の`unknown`または`conflict`を扱う必要があります。
+再利用できるのは読み込み済みの Runtime です。共同編集の整合性を保つ処理は引き続き必要です。通常はリース取得後に `pull()` を呼び出し、`commit()` の後に最終状態を確認して、`pull-required`、`retry`、`unknown`、`conflict` に応じた処理を行います。
 
 ## 減るコストと残るコスト
 
@@ -231,20 +231,20 @@ const result = await client.request("unit.execute", {
 | `execute()` と `commit()` | 毎回 | 毎回 |
 | アイドルメモリ、バックエンドハンドル、Worker | CLI 終了で解放 | 削除・無効化・daemon 終了まで保持 |
 
-取引を再利用する レジデンシャル メモリとワーカーのカウント 後から呼び出します。 `idleTtlMs`、`maxEntries`、オープンタイムアウト、プールイベントや測定レイテンシの動作タイムアウトは、各ユニットを無期限に保持するのではなく、設定します。
+再利用すると次回以降の起動時間を短縮できますが、常駐メモリと Worker の数が増えます。すべての Unit を無期限に保持せず、プールのイベントやレイテンシーの実測値を基に `idleTtlMs`、`maxEntries`、起動時と操作ごとのタイムアウトを設定してください。
 
 ## 並行処理、障害、終了
 
-4つのルールは、システムの動作を記述します。
+並行処理、障害、終了時の動作は次のとおりです。
 
-1. **同じキーの待ち合わせリクエスト。** ライブランタイムは一度に1つのリースに属しています。そのため、相互の呼び出しはコラボレーション状態を変更できません。
-2. **異なる key は別 Worker で並行実行できます。** 常駐 key ごとに別 Worker と Runtime を割り当てます。
-3. **信頼される状態だけを再利用することができます。** は、動作が成功した後、`release()`を呼び出し、ローカルのミューテーションがクリアされています。 タイムアウト、クラッシュ、またはプロトコルエラーの後、またはアプリケーションがローカルの状態を確認できない場合は、`invalidate()`を呼び出す。
-4. **停止責任は下方に流れます。** CLIは1つのリクエストを完了します。デーモンシャットダウンは`pool.close()`を呼び出します。プールはワーカーを終了し、ランタイムとバックエンドを閉じます。
+1. **同じキーへのリクエストは順番に処理します。** 1 つの Runtime を同時に利用できるリースは 1 つだけなので、複数の呼び出しが共同編集の状態を同時に変更することはありません。
+2. **異なるキーの処理は並列に実行できます。** 保持するキーごとに専用の Worker と Runtime が必要です。
+3. **整合性を確認できた状態だけを再利用します。** 操作が成功し、ローカルに未送信のミューテーションが残っていなければ `release()` を呼び出します。タイムアウト、クラッシュ、プロトコルエラーが発生した場合や、ローカルの状態を確認できない場合は `invalidate()` を呼び出します。
+4. **管理する側がリソースを解放します。** CLI は 1 件のリクエストを完了し、デーモンは停止時に `pool.close()` を呼び出します。プールは各 Worker を終了し、Runtime とバックエンドを閉じます。
 
-`@univer-cli/univer-collaboration-runtime`を直接使用して、一流のレイテンシが許容される低周波命令のために最も簡単な選択です。測定が繰り返されたローディングであることを示すときだけ`@univer-cli/univer-collaboration-runtime-pool`とデーモンを結合すれば、適用は常駐プロセスおよび記憶使用を受け入れることができます。
+実行頻度が低く、毎回の初期読み込み時間を許容できる場合は、`@univer-cli/univer-collaboration-runtime` を直接使うのが簡単です。読み込みの繰り返しがボトルネックだと実測で確認でき、常駐プロセスとメモリ使用量を許容できる場合に限り、`@univer-cli/univer-collaboration-runtime-pool` とデーモンを組み合わせてください。
 
-全パッケージは[パッケージ一覧](/ai/packages)を参照してください。
+使用できるパッケージについては[パッケージ一覧](/ai/packages)を参照してください。
 
 [^document-unit]: Unit は、ワークブックや文書などの文書インスタンスです。ワークシートはワークブックの一部であり、独立した Unit ではありません。
 

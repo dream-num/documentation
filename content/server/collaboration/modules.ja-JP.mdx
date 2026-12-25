@@ -1,14 +1,14 @@
 ---
 icon: Blocks
-title: モジュールの境界と連携関係
-description: 4 つのコアデータ概念、5 層のモジュール分割、読み書きリクエストの全体フロー、サーバー側の組み立て・解放順序を理解します。
+title: モジュールの役割と連携の仕組み
+description: 共同編集の 4 つの基本概念、5 層の構成、読み書きの流れ、サーバー側での初期化と終了の順序を説明します。
 ---
 
-Univer の共同編集経路は、ブラウザー側の共同編集プラグインとサーバー側の 4 層モジュールで構成されます。このページでは、まず 4 つのコアデータ概念を押さえたうえで、サーバー各層を分割している理由、読み書きリクエストの流れ、業務コードを介入させるべき境界を解説します。
+Univer の共同編集機能は、ブラウザーの共同編集プラグインとサーバー側の 4 層のモジュールで構成されます。ここでは、データに関する 4 つの基本概念を確認した上で、サーバーを層に分ける理由、読み書きのリクエストが各層を通る順序、アプリケーション独自の処理を組み込む場所を説明します。
 
 ## 4 つのコア概念 [#core-concepts]
 
-1 つの共同編集ドキュメントは **Unit** として表現されます。クライアントはローカルの編集を 1 件の **Changeset** にまとめてサーバーへ送信し、書き込みが成功するとドキュメントの **Revision** が順に 1 増えます。**Snapshot** はある Revision 時点におけるドキュメントの中間アーカイブであり、ドキュメントを開く処理を高速化するために使われます。
+共同編集の対象となる 1 つのドキュメントを **Unit** と呼びます。クライアントはローカルでの編集内容を 1 つの **Changeset** にまとめてサーバーに送信します。書き込みが成功するたびに、ドキュメントの **Revision** が 1 ずつ増えます。**Snapshot** は、ある Revision のドキュメントの状態を定期的に保存したもので、ドキュメントを開く時間を短縮するために使います。
 
 <Mermaid chart={"%%{init: {\"flowchart\": {\"wrappingWidth\": 260}}}%%\nflowchart TB\n    subgraph Unit[\"Unit（1 つの共同編集ドキュメント）\"]\n        direction TB\n\n        subgraph Write[\"バージョン進行：Changeset を送信するたびに Revision が 1 増加\"]\n            direction LR\n            V1[\"rev 1<br/>初期 Snapshot\"] -->|\"Changeset\"| V2[\"rev 2\"]\n            V2 -->|\"...\"| VN[\"rev N<br/>中間 Snapshot\"]\n            VN -->|\"Changeset\"| VN1[\"rev N+1\"]\n            VN1 -->|\"Changeset\"| VN2[\"rev N+2\"]\n        end\n\n        subgraph Read[\"ドキュメント読込：最新の Snapshot から後続 Changeset をリプレイ\"]\n            direction LR\n            S[\"Snapshot を読込<br/>rev N\"] -->|\"Changeset リプレイ\"| Tail[\"rev N+1、N+2 を適用\"]\n            Tail --> Latest[\"最新ドキュメント<br/>rev N+2\"]\n        end\n\n        Write ~~~ Read\n    end"} />
 
@@ -44,7 +44,7 @@ Collaboration Client は Univer Web SDK のブラウザー側共同編集プラ�
 
 ### Node Transport
 
-`@univerjs-pro/collaboration-transport-node` はホストの HTTP Server に接続し、次の 3 つの入口メソッドでマウントと統一的なインターセプトを行います。
+`@univerjs-pro/collaboration-transport-node` はアプリケーションの HTTP サーバーに接続します。次の 3 つのメソッドで、Endpoint の登録やリクエストの共通処理を行います。
 
 - `transport.use(httpMiddleware)`：HTTP リクエストをインターセプトし、`userID`、`customData`、ログ、分散トレースを設定します。
 - `transport.useUpgrade(upgradeMiddleware)`：WebSocket ハンドシェイクをインターセプトし、接続確立前に不正リクエストを拒否できます。
@@ -106,9 +106,9 @@ Transport Middleware で確立した `userID` と `customData` は現在の HTTP
 
 Database Adapter への書き込み後に確定した Revision がドキュメントの正式な状態となります。ACK と Room ブロードキャストによってオンライン中のクライアントは低遅延で同期でき、万一ブロードキャストを取りこぼした場合も、ローカルで既知の Revision を基点に不足分の Changeset を取得して追いつくことができます。
 
-## 組み立てと解放の順序 [#assembly-and-disposal]
+## 初期化と終了の順序 [#assembly-and-disposal]
 
-サーバーは依存関係に沿って**内側から外側へ**組み立てます（`Adapter → Service → Endpoint → Transport → HTTP Server`）。フロントエンドとバックエンドの完全な実行サンプルは[クイックスタート](/server/collaboration/quick-start)を参照してください。
+サーバー側では、依存先から順に初期化します（`Adapter → Service → Endpoint → Transport → HTTP Server`）。フロントエンドとバックエンドを組み合わせて実行できるサンプルは、[クイックスタート](/server/collaboration/quick-start)を参照してください。
 
 ```ts
 import { createServer } from "node:http";
@@ -130,7 +130,7 @@ transport.attach(server);
 server.listen(3010);
 ```
 
-終了時は**組み立てと逆の順序**で解放します。`transport.dispose()` は登録済みの Endpoint もまとめて解放するため、続いて `service`、さらにアプリケーションが保持する下層ストレージや複数ノード用接続を順に解放します（Memory / SQLite は `dbAdapter.dispose()`、PostgreSQL は `pool.end()` を呼び出し、複数ノード構成では Transport 解放後に Redis の `pubSub` と Ticket ストア接続を閉じます）。
+終了時は**初期化と逆の順序**でリソースを解放します。`transport.dispose()` は登録済みの Endpoint もまとめて解放します。次に `service` を解放し、アプリケーションが管理するストレージやノード間の接続を閉じます。Memory と SQLite では `dbAdapter.dispose()`、PostgreSQL では `pool.end()` を呼び出します。複数ノード構成では、Transport の解放後に Redis の `pubSub` とチケットストアの接続も閉じてください。
 
 ```ts
 await transport.dispose();
