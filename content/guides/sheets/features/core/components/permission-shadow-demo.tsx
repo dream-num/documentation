@@ -80,8 +80,8 @@ const labels: Record<string, IShadowDemoLabels> = {
     note: 'Es una ilustración: cambiar la sombra no cambia los permisos. El contenido no visible sigue oculto, incluso con none.',
   },
   'ru-RU': {
-    title: 'Предпросмотр затенения защиты',
-    description: 'Сравните отображение одних и тех же областей для текущего пользователя при разных стратегиях.',
+    title: 'Затенение защищённых диапазонов',
+    description: 'Выберите стратегию и посмотрите, как изменится вид диапазонов для текущего пользователя.',
     strategy: 'Стратегия затенения',
     areas: ['Без защиты', 'Защищено · редактирование', 'Защищено · только чтение', 'Защищено · просмотр запрещён'],
     shadow: 'С затенением',

@@ -13,7 +13,7 @@ const labels: Record<string, [string, string, string]> = {
   'ko-KR': ['이름 상자', '이름 관리자', '이름 관리자 닫기'],
   'fr-FR': ['Zone Nom', 'Gestionnaire de noms', 'Fermer le gestionnaire de noms'],
   'es-ES': ['Cuadro de nombre', 'Administrador de nombres', 'Cerrar el administrador de nombres'],
-  'ru-RU': ['Поле имени', 'Диспетчер имен', 'Закрыть диспетчер имен'],
+  'ru-RU': ['Поле имени', 'Диспетчер имён', 'Закрыть диспетчер имён'],
 }
 
 export function DefinedNamesDemo() {

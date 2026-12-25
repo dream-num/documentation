@@ -147,13 +147,13 @@ const translations = {
     channel: 'Канал',
     clearSearch: 'Очистить поиск',
     copied: 'Скопировано',
-    copyImport: 'Копировать импорт',
+    copyImport: 'Копировать строку импорта',
     double: 'Двухцветные',
-    emptyTitle: 'Значки не найдены',
+    emptyTitle: 'Иконки не найдены',
     emptyHint: 'Попробуйте другое название или смените категорию.',
     multi: 'Многоцветные',
     pickColor: 'Выбрать цвет',
-    searchPlaceholder: 'Поиск значка…',
+    searchPlaceholder: 'Поиск по названию или назначению…',
     showing: 'Показано',
     single: 'Одноцветные',
     size: 'Размер',
@@ -191,6 +191,20 @@ const subgroupNamesZh: Record<string, string> = {
 }
 
 const galleryLabels = {
+  ru: {
+    controls: 'Настройки предпросмотра иконок',
+    search: 'Поиск иконок по названию или назначению',
+    searchPlaceholder: translations['ru-RU'].searchPlaceholder,
+    colorStyle: 'Цветовой стиль',
+    category: 'Категория иконок',
+    allCategories: 'Все категории',
+    fixedStroke: 'Фиксированная толщина линий',
+    reset: 'Сбросить настройки предпросмотра',
+    download: 'Скачать метаданные в JSON ↗',
+    clipboardError:
+      'Нет доступа к буферу обмена. Составьте строку импорта вручную, используя указанное имя компонента.',
+    supportsFixedStroke: 'Поддерживает фиксированную толщину линий',
+  },
   en: {
     controls: 'Icon preview controls',
     search: 'Search icons by name or purpose',
@@ -232,6 +246,20 @@ const galleryLabels = {
   },
 }
 
+const subgroupNamesRu: Record<string, string> = {
+  general: 'Общие',
+  diagram: 'Схемы и соединители',
+  'stroke-size': 'Толщина линий',
+  brand: 'Бренды и приложения',
+  chart: 'Диаграммы',
+  currency: 'Валюты',
+  function: 'Функции',
+  formula: 'Формулы и математика',
+  shape: 'Фигуры',
+  double: 'Двухцветные',
+  multi: 'Многоцветные',
+}
+
 const subgroupNamesKo: Record<string, string> = {
   general: '일반',
   diagram: '다이어그램과 연결선',
@@ -248,9 +276,10 @@ const subgroupNamesKo: Record<string, string> = {
 
 export function IconsGallery({ locale = 'en-US' }: { locale?: Locale }) {
   const t = translations[locale]
-  const language = locale === 'ko-KR' ? 'ko' : locale === 'zh-CN' || locale === 'zh-TW' ? 'zh' : 'en'
+  const language =
+    locale === 'ru-RU' ? 'ru' : locale === 'ko-KR' ? 'ko' : locale === 'zh-CN' || locale === 'zh-TW' ? 'zh' : 'en'
   const labels = galleryLabels[language]
-  const categories = { ko: subgroupNamesKo, zh: subgroupNamesZh, en: subgroupNames }[language]
+  const categories = { ru: subgroupNamesRu, ko: subgroupNamesKo, zh: subgroupNamesZh, en: subgroupNames }[language]
   const { resolvedTheme } = useTheme()
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState('all')
