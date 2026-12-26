@@ -17,10 +17,10 @@ export function NavTreeSections({
   }
 
   return (
-    <ul className="space-y-3">
+    <ul className="space-y-3 px-1.5 home-palette">
       {sections.map((section) => (
         <li key={section.items[0].id}>
-          <ul className="space-y-0.5">{section.items.map((item) => children(item, section.heading))}</ul>
+          <ul className="space-y-px">{section.items.map((item) => children(item, section.heading))}</ul>
         </li>
       ))}
     </ul>

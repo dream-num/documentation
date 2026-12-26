@@ -1,7 +1,7 @@
 'use client'
 
-import type { ReactNode } from 'react'
-import { Check, ChevronRight, Copy } from 'lucide-react'
+import type { CSSProperties, ReactNode } from 'react'
+import { Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -22,11 +22,12 @@ export interface IConfigOption {
 interface IConfigOptionsProps {
   className?: string
   id?: string
+  label: string
   defaultLabel: string
   rows: IConfigOption[]
 }
 
-export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOptionsProps) {
+export function ConfigOptions({ label, defaultLabel, rows, className, id }: IConfigOptionsProps) {
   const t = useTranslations('config-options')
   const instanceId = useId()
   const listId = id ?? `config-${instanceId}`
@@ -37,6 +38,7 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
   )
   const [copied, setCopied] = useState('')
   const [copyError, setCopyError] = useState(false)
+  const multiple = rows.length > 1
   const parents = rows.flatMap((row, index) => (row.end > index + 1 ? [index] : []))
 
   function optionId(index: number) {
@@ -106,9 +108,14 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
       const row = rows[index]
       const parent = row.end > index + 1
       const open = !collapsed.has(index)
+      const defaultValue = row.defaultValue !== undefined && (
+        <span data-config-default>
+          {defaultLabel}: {row.defaultValue}
+        </span>
+      )
       options.push(
         <li key={row.path} id={optionId(index)} data-config-option={index} data-config-parent={parent || undefined}>
-          <div data-config-entry data-config-open={open || undefined}>
+          <div data-config-entry style={{ '--indent': Math.min(row.depth, 4) } as CSSProperties}>
             <div data-config-heading>
               <div data-config-name>
                 {parent ? (
@@ -127,20 +134,24 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
                         open && 'rotate-90',
                       )}
                     />
+                    <code>{row.name}</code>
                   </button>
                 ) : (
-                  <span aria-hidden="true" data-config-toggle-space />
+                  <>
+                    <span aria-hidden="true" data-config-toggle-space />
+                    <code>{row.name}</code>
+                  </>
                 )}
-                <code>{row.name}</code>
               </div>
               <span data-config-type>{row.type}</span>
-              {row.defaultValue !== undefined && (
-                <span data-config-default>
-                  {defaultLabel}: {row.defaultValue}
-                </span>
-              )}
+              {!multiple && defaultValue}
             </div>
-            {row.description && <div data-config-description>{row.description}</div>}
+            {(row.description || (multiple && defaultValue)) && (
+              <div data-config-details>
+                {row.description && <div data-config-description>{row.description}</div>}
+                {multiple && defaultValue}
+              </div>
+            )}
             <Button
               type="button"
               size="icon"
@@ -191,20 +202,22 @@ export function ConfigOptions({ defaultLabel, rows, className, id }: IConfigOpti
       ref={listRef}
       id={listId}
       data-config-options-list
+      data-config-multiple={multiple || undefined}
       className={clsx('my-5 overflow-hidden rounded-lg border border-(--separator) bg-card', className)}
     >
-      {parents.length > 0 && (
+      {parents.length > 1 && (
         <div
           data-config-controls
           className="flex h-9 items-center justify-between border-b border-(--separator) bg-docs-panel-head px-3"
         >
-          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{rows.length}</span>
+          <span className="text-xs font-medium text-muted-foreground">{label}</span>
           <Button
             className="h-6 rounded px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
             size="sm"
             variant="ghost"
             onClick={() => setCollapsed(collapsed.size > 0 ? new Set() : new Set(parents))}
           >
+            {collapsed.size > 0 ? <ChevronsUpDown aria-hidden="true" /> : <ChevronsDownUp aria-hidden="true" />}
             {t(collapsed.size > 0 ? 'expand-all' : 'collapse-all')}
           </Button>
         </div>

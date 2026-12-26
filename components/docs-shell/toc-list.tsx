@@ -2,13 +2,11 @@
 
 import type { TOCItemType } from 'fumadocs-core/toc'
 import type { MouseEvent } from 'react'
-import { ArrowUpIcon, ChevronRightIcon } from 'lucide-react'
+import { ArrowUpIcon, ChevronRightIcon, ListTreeIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { clsx } from '@/lib/clsx'
 
-const PROGRESS_RING_RADIUS = 6
-const PROGRESS_RING_CIRCUMFERENCE = 2 * Math.PI * PROGRESS_RING_RADIUS
 const SPY_LOCK_DURATION_MS = 550
 const BACK_TO_TOP_THRESHOLD = 0.12
 
@@ -79,15 +77,12 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
   const sections = useMemo(() => groupTocSections(headings), [headings])
 
   const navRef = useRef<HTMLElement>(null)
-  const progressRingRef = useRef<SVGCircleElement>(null)
+  const progressBarRef = useRef<HTMLDivElement>(null)
   const progressPctRef = useRef<HTMLSpanElement>(null)
-  const sectionBarRefs = useRef(new Map<string, HTMLDivElement>())
   const scrollContainerRef = useRef<HTMLElement | null>(null)
   const frameRef = useRef(0)
   const spyLockUntilRef = useRef(0)
   const isHoveringRef = useRef(false)
-  const continuousProgressRef = useRef(0)
-  const activeIndexRef = useRef(0)
   const activeSectionUrlRef = useRef<string | null>(sections[0]?.parent.url ?? null)
 
   const [activeIndex, setActiveIndex] = useState(0)
@@ -97,48 +92,6 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
   const [collapsedActiveUrl, setCollapsedActiveUrl] = useState<string | null>(null)
 
   const activeSectionIndex = useMemo(() => findSectionIndex(sections, activeIndex), [sections, activeIndex])
-
-  const updateSectionBars = useCallback(
-    (currentHeadingIndex: number, continuousProgress: number) => {
-      const currentSecIdx = findSectionIndex(sections, currentHeadingIndex)
-
-      sections.forEach((section, secIdx) => {
-        const bar = sectionBarRefs.current.get(section.parent.url)
-        if (!bar || section.children.length === 0) return
-
-        if (secIdx < currentSecIdx) {
-          bar.style.height = '100%'
-          bar.style.opacity = '0.35'
-          return
-        }
-
-        if (secIdx > currentSecIdx) {
-          bar.style.height = '0%'
-          bar.style.opacity = '0'
-          return
-        }
-
-        const firstChildIndex = section.children[0].index
-        const lastChildIndex = section.children.at(-1)?.index ?? firstChildIndex
-        const ratio =
-          currentHeadingIndex < firstChildIndex
-            ? 0.08
-            : Math.min(
-                1,
-                Math.max(0.12, (continuousProgress - firstChildIndex + 0.5) / (lastChildIndex - firstChildIndex + 1)),
-              )
-
-        bar.style.height = `${Math.round(ratio * 100)}%`
-        bar.style.opacity = '1'
-      })
-    },
-    [sections],
-  )
-
-  // Keep section progress bars in sync whenever activeIndex changes (e.g. click navigation).
-  useEffect(() => {
-    updateSectionBars(activeIndex, continuousProgressRef.current)
-  }, [activeIndex, updateSectionBars])
 
   // ScrollSpy + continuous progress tracking.
   useEffect(() => {
@@ -158,8 +111,8 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
 
     function updateProgressIndicators(fraction: number) {
       const clamped = Math.min(1, Math.max(0, fraction))
-      if (progressRingRef.current) {
-        progressRingRef.current.style.strokeDashoffset = (PROGRESS_RING_CIRCUMFERENCE * (1 - clamped)).toFixed(2)
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${clamped})`
       }
       if (progressPctRef.current) {
         progressPctRef.current.textContent = `${Math.round(clamped * 100)}%`
@@ -181,7 +134,6 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
       updateProgressIndicators(fraction)
 
       if (performance.now() < spyLockUntilRef.current) {
-        updateSectionBars(activeIndexRef.current, continuousProgressRef.current)
         return
       }
 
@@ -199,21 +151,8 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
         }
       }
 
-      let primaryHeadingIndex = entries[primaryEntryIndex].index
-      let progress = primaryHeadingIndex
-
-      if (primaryEntryIndex < entries.length - 1) {
-        const currentTop = entries[primaryEntryIndex].element.getBoundingClientRect().top
-        const nextTop = entries[primaryEntryIndex + 1].element.getBoundingClientRect().top
-        const span = Math.max(1, nextTop - currentTop)
-        const between = Math.min(1, Math.max(0, (anchorY - currentTop) / span))
-        progress = primaryHeadingIndex + between * (entries[primaryEntryIndex + 1].index - primaryHeadingIndex)
-      }
-
-      if (fraction >= 0.99) {
-        primaryHeadingIndex = entries.at(-1)?.index ?? primaryHeadingIndex
-        progress = primaryHeadingIndex
-      }
+      const primaryHeadingIndex =
+        fraction >= 0.99 ? entries[entries.length - 1].index : entries[primaryEntryIndex].index
 
       const nextSectionUrl = sections[findSectionIndex(sections, primaryHeadingIndex)]?.parent.url ?? null
       if (nextSectionUrl !== activeSectionUrlRef.current) {
@@ -221,9 +160,6 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
         setCollapsedActiveUrl(null)
       }
 
-      activeIndexRef.current = primaryHeadingIndex
-      continuousProgressRef.current = progress
-      updateSectionBars(primaryHeadingIndex, progress)
       setActiveIndex((previous) => (previous === primaryHeadingIndex ? previous : primaryHeadingIndex))
     }
 
@@ -247,7 +183,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
       scrollTarget.removeEventListener('scroll', scheduleUpdate)
       window.removeEventListener('resize', scheduleUpdate)
     }
-  }, [headings, sections, updateSectionBars])
+  }, [headings, sections])
 
   // Gently keep the active TOC link visible inside the aside when scrolling the document.
   useEffect(() => {
@@ -292,21 +228,18 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
       event.preventDefault()
       window.history.replaceState(null, '', url)
 
-      activeIndexRef.current = index
-      continuousProgressRef.current = index
       activeSectionUrlRef.current = sections[findSectionIndex(sections, index)]?.parent.url ?? null
       spyLockUntilRef.current = performance.now() + SPY_LOCK_DURATION_MS
 
       setActiveIndex(index)
       setCollapsedActiveUrl(null)
-      updateSectionBars(index, index)
 
       targetElement.scrollIntoView({
         behavior: prefersReducedMotion() ? 'auto' : 'smooth',
         block: 'start',
       })
     },
-    [sections, updateSectionBars],
+    [sections],
   )
 
   const handleToggleSection = useCallback((sectionUrl: string, isActiveSection: boolean, isCurrentlyOpen: boolean) => {
@@ -341,7 +274,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
     <nav
       ref={navRef}
       aria-label={t('docs.toc.title')}
-      className="text-sm"
+      className="px-1.5 text-sm home-palette"
       onMouseEnter={() => {
         isHoveringRef.current = true
       }}
@@ -351,46 +284,34 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
     >
       <div
         className={clsx(
-          'flex items-center justify-between gap-2',
-          compact ? 'relative max-md:min-h-11 md:mb-2.5' : 'mb-2.5',
+          'relative flex min-h-8 items-center justify-between gap-2 pb-2',
+          compact && 'max-md:min-h-11 max-md:pb-0',
         )}
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          {headings.length > 0 ? (
-            <svg aria-hidden="true" className="size-3.5 shrink-0 -rotate-90" height="14" viewBox="0 0 16 16" width="14">
-              <circle
-                className="stroke-(--separator)"
-                cx="8"
-                cy="8"
-                fill="none"
-                r={PROGRESS_RING_RADIUS}
-                strokeWidth="1.75"
-              />
-              <circle
-                ref={progressRingRef}
-                className="stroke-docs-accent transition-[stroke-dashoffset] duration-150 ease-linear motion-reduce:transition-none"
-                cx="8"
-                cy="8"
-                fill="none"
-                r={PROGRESS_RING_RADIUS}
-                strokeDasharray={PROGRESS_RING_CIRCUMFERENCE}
-                strokeDashoffset={PROGRESS_RING_CIRCUMFERENCE}
-                strokeLinecap="round"
-                strokeWidth="1.75"
-              />
-            </svg>
-          ) : null}
-          <p className="truncate text-xs font-medium text-muted-foreground">{t('docs.toc.title')}</p>
-          {headings.length > 0 ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <ListTreeIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <p className="truncate text-xs font-semibold text-foreground">{t('docs.toc.title')}</p>
+          {headings.length > 0 && (
             <span
               ref={progressPctRef}
               aria-hidden="true"
-              className="font-mono text-[11px] text-muted-foreground/75 tabular-nums"
+              className="font-mono text-[11px] text-muted-foreground tabular-nums"
             >
               0%
             </span>
-          ) : null}
+          )}
         </div>
+        {headings.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-px bg-(--edge) before:home-junction before:-top-1 before:-left-1 after:home-junction after:-top-1 after:-right-1"
+          >
+            <div
+              ref={progressBarRef}
+              className="h-full origin-left [transform:scaleX(0)] bg-foreground motion-safe:transition-transform motion-safe:duration-150"
+            />
+          </div>
+        )}
         {headings.length > 0 ? (
           <button
             aria-hidden={!showBackToTop}
@@ -427,10 +348,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
       {sections.length > 0 ? (
         <ol
           id={baseId}
-          className={clsx(
-            compact ? 'space-y-1 max-md:pb-4' : 'space-y-1.5',
-            compact && !mobileExpanded && 'max-md:hidden',
-          )}
+          className={clsx('mt-3', compact && 'max-md:pb-4', compact && !mobileExpanded && 'max-md:hidden')}
         >
           {sections.map((section, sectionIndex) => {
             const hasChildren = section.children.length > 0
@@ -446,23 +364,27 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
               <li
                 key={section.parent.url}
                 className={clsx(
-                  'rounded-lg transition-colors duration-200 motion-reduce:transition-none',
-                  compact ? 'px-1.5 py-1' : 'px-2 py-1.5',
-                  isActiveSection ? 'bg-docs-accent-soft/80' : 'hover:bg-muted/50',
+                  'relative pl-5 before:absolute before:inset-y-0 before:left-1.5 before:w-px before:bg-(--edge) first:before:top-[17px]',
+                  !isOpen && 'last:before:h-[17px] only:before:hidden',
                 )}
               >
-                <div className="flex items-center gap-1">
+                <div className="flex min-h-[34px] items-center gap-1">
+                  <span
+                    aria-hidden="true"
+                    className={clsx(
+                      'absolute top-[14px] left-[3px] size-[7px] rounded-full border transition-colors',
+                      isActiveSection ? 'border-foreground bg-foreground' : 'border-muted-foreground/55 bg-background',
+                    )}
+                  />
                   <a
                     aria-current={isParentActive ? 'location' : undefined}
                     className={clsx(
-                      'min-w-0 flex-1 rounded py-0.5 text-[13px] leading-snug transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+                      'min-w-0 flex-1 rounded py-1 text-[13px] leading-snug wrap-anywhere transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
                       '[&_code]:rounded-sm [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:font-normal',
                       '[&_code]:bg-muted [&_code]:text-muted-foreground hover:[&_code]:text-foreground',
-                      isParentActive
-                        ? 'font-semibold text-docs-accent [&_code]:bg-docs-accent-soft [&_code]:text-docs-accent'
-                        : isActiveSection
-                          ? 'font-medium text-foreground'
-                          : 'font-medium text-muted-foreground hover:text-foreground',
+                      isActiveSection
+                        ? 'font-semibold text-foreground [&_code]:text-foreground'
+                        : 'font-medium text-muted-foreground hover:text-foreground',
                     )}
                     data-toc-index={section.parentIndex}
                     data-toc-link
@@ -475,7 +397,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
                   {hasChildren && !isOpen ? (
                     <span
                       aria-hidden="true"
-                      className="shrink-0 rounded-full bg-muted/85 px-1.5 py-px font-mono text-[10px] leading-tight text-muted-foreground tabular-nums"
+                      className="shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular-nums"
                     >
                       {section.children.length}
                     </span>
@@ -486,7 +408,7 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
                       aria-controls={panelId}
                       aria-expanded={isOpen}
                       aria-label={isOpen ? t('docs.toc.collapse-section') : t('docs.toc.expand-section')}
-                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-[color,background-color] duration-150 hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+                      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-[color,background-color] duration-150 hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
                       onClick={() => handleToggleSection(section.parent.url, isActiveSection, isOpen)}
                       type="button"
                     >
@@ -510,54 +432,46 @@ function TocListContent({ headings, compact }: { headings: TOCItemType[]; compac
                     )}
                     id={panelId}
                   >
-                    <div className="overflow-hidden">
-                      <div className="relative mt-1 ml-2 border-l border-(--separator) pl-2.5">
-                        <div
-                          ref={(node) => {
-                            if (node) {
-                              sectionBarRefs.current.set(section.parent.url, node)
-                            } else {
-                              sectionBarRefs.current.delete(section.parent.url)
-                            }
-                          }}
-                          aria-hidden="true"
-                          className="pointer-events-none absolute top-0 -left-px w-0.5 rounded-full bg-docs-accent transition-[height,opacity] duration-200 ease-out motion-reduce:transition-none"
-                          style={{ height: '0%', opacity: 0 }}
-                        />
-                        <ol className="space-y-0.5 pb-0.5">
-                          {section.children.map((child) => {
-                            const isChildActive = activeIndex === child.index
+                    <div className="-ml-5 overflow-hidden pl-5">
+                      <ol className="pb-1">
+                        {section.children.map((child) => {
+                          const isChildActive = activeIndex === child.index
 
-                            return (
-                              <li key={child.item.url}>
-                                <a
-                                  aria-current={isChildActive ? 'location' : undefined}
-                                  className={clsx(
-                                    'block rounded px-1.5 py-1 text-[12.5px] leading-snug transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
-                                    '[&_code]:rounded-sm [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:font-normal',
-                                    '[&_code]:bg-muted [&_code]:text-muted-foreground hover:[&_code]:text-foreground',
-                                    isChildActive
-                                      ? 'font-medium text-docs-accent [&_code]:bg-docs-accent-soft [&_code]:text-docs-accent'
-                                      : 'text-muted-foreground hover:text-foreground',
-                                  )}
-                                  data-toc-index={child.index}
-                                  data-toc-link
-                                  href={child.item.url}
-                                  onClick={(event) => handleLinkClick(event, child.index, child.item.url)}
-                                  style={
-                                    child.subDepth > 0
-                                      ? { paddingInlineStart: `${0.375 + child.subDepth * (compact ? 0.55 : 0.65)}rem` }
-                                      : undefined
-                                  }
-                                  tabIndex={isOpen ? undefined : -1}
-                                >
-                                  {child.item.title}
-                                </a>
-                              </li>
-                            )
-                          })}
-                        </ol>
-                      </div>
+                          return (
+                            <li key={child.item.url} className="relative">
+                              {isChildActive && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute top-1/2 -left-[15px] h-4 w-[3px] -translate-y-1/2 rounded-full bg-docs-accent"
+                                />
+                              )}
+                              <a
+                                aria-current={isChildActive ? 'location' : undefined}
+                                className={clsx(
+                                  'block rounded px-1.5 py-1 text-[12.5px] leading-snug wrap-anywhere transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+                                  '[&_code]:rounded-sm [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:font-normal',
+                                  '[&_code]:bg-muted [&_code]:text-muted-foreground hover:[&_code]:text-foreground',
+                                  isChildActive
+                                    ? 'font-medium text-docs-accent [&_code]:bg-docs-accent-soft [&_code]:text-docs-accent'
+                                    : 'text-muted-foreground hover:text-foreground',
+                                )}
+                                data-toc-index={child.index}
+                                data-toc-link
+                                href={child.item.url}
+                                onClick={(event) => handleLinkClick(event, child.index, child.item.url)}
+                                style={
+                                  child.subDepth > 0
+                                    ? { paddingInlineStart: `${0.375 + child.subDepth * (compact ? 0.55 : 0.65)}rem` }
+                                    : undefined
+                                }
+                                tabIndex={isOpen ? undefined : -1}
+                              >
+                                {child.item.title}
+                              </a>
+                            </li>
+                          )
+                        })}
+                      </ol>
                     </div>
                   </div>
                 ) : null}

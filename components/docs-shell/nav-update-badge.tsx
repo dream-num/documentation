@@ -1,57 +1,34 @@
 import { useTranslations } from 'next-intl'
-import { Badge } from '@/components/ui/badge'
 import { clsx } from '@/lib/clsx'
 import { DOC_UPDATE_VERSION, UPDATED_DOC_PAGES } from '@/lib/docs/page-updates'
 import { stripLocalePrefix } from '@/lib/locale-path'
 import type { INavTreeItem } from './nav-tree'
 
-export function NavUpdateBadge({
-  item,
-  dot = false,
-  className,
-}: {
-  item: INavTreeItem
-  dot?: boolean
-  className?: string
-}) {
+export function NavUpdateBadge({ item }: { item: INavTreeItem }) {
   const t = useTranslations('navigation')
 
-  function hasUpdates(candidate: INavTreeItem = item): boolean {
-    if (candidate.external) return false
-    return (
-      Boolean(candidate.url && UPDATED_DOC_PAGES.has(stripLocalePrefix(candidate.url))) ||
-      candidate.children.some(hasUpdates)
-    )
+  function isUpdated(candidate: INavTreeItem = item) {
+    return !candidate.external && candidate.url && UPDATED_DOC_PAGES.has(stripLocalePrefix(candidate.url))
   }
 
-  if (!hasUpdates()) return null
+  function hasUpdates(candidate: INavTreeItem): boolean {
+    return Boolean(isUpdated(candidate)) || candidate.children.some(hasUpdates)
+  }
+
+  const ownUpdate = isUpdated()
+  if (!ownUpdate && !item.children.some(hasUpdates)) return null
 
   const description = t('updated-in-version', { version: DOC_UPDATE_VERSION })
-  const visibility = item.children.length > 0 && '[details[open]>summary_&]:hidden'
-
-  if (dot) {
-    return (
-      <span
-        title={description}
-        className={clsx('size-1.5 shrink-0 rounded-full bg-docs-accent ring-2 ring-sidebar', visibility, className)}
-      >
-        <span className="sr-only">{description}</span>
-      </span>
-    )
-  }
 
   return (
-    <Badge
-      variant="outline"
+    <span
       title={description}
       className={clsx(
-        'rounded border-docs-accent-border bg-docs-accent-soft px-1.5 py-0 font-mono text-[10px] leading-[17px] text-docs-accent',
-        visibility,
-        className,
+        '-ml-1 size-1.25 shrink-0 rounded-full bg-docs-accent/65',
+        !ownUpdate && '[details[open]>summary_&]:hidden',
       )}
     >
-      <span aria-hidden="true">{t('updated')}</span>
       <span className="sr-only">{description}</span>
-    </Badge>
+    </span>
   )
 }

@@ -55,7 +55,13 @@ export function DocsTable({ className, children, ...props }: ComponentProps<'tab
     }
 
     return (
-      <ConfigOptions id={props.id} className={className} defaultLabel={text(headers[2]?.props.children)} rows={rows} />
+      <ConfigOptions
+        id={props.id}
+        className={className}
+        label={text(headers[0]?.props.children)}
+        defaultLabel={text(headers[2]?.props.children)}
+        rows={rows}
+      />
     )
   }
 
