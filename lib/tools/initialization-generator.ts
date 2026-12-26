@@ -230,7 +230,6 @@ export function generateProject(options: IGeneratorOptions): Record<string, stri
     UniverCollaborationClientPlugin: '{ socketService: BrowserCollaborationSocketService, ...options.collaboration }',
     UniverCollaborationClientUIPlugin: `{ enableDocumentCollaborationUI: ${['sheets', 'docs'].includes(options.product)} }`,
     UniverExchangeClientPlugin: 'options.exchange',
-    UniverExchangeClientMobileUIPlugin: 'options.exchange',
     UniverEditHistoryPlugin: 'options.history',
   }
   const addLocale = (pkg: string, directory: 'locale' | 'locales') => {

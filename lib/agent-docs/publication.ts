@@ -10,6 +10,7 @@ import {
   getAgentDocsSourceUrl,
   getAgentMarkdownPath,
 } from '@/lib/agent-docs/links'
+import { browserSetupGuidance } from '@/lib/agent-docs/setup'
 import { resolveGuideContentSlug } from '@/lib/guides/content-placements'
 import { getContentLocale, withLocale } from '@/lib/locale-path'
 import { ai, blog, getActiveBlogPage, getActiveBlogPages, guides, overview, reference, server } from '@/lib/source'
@@ -66,7 +67,8 @@ function renderTaskGuidance(lang: Locale) {
   return [
     '## Choose a reading path',
     '',
-    `- Browser setup: read the [installation guide](${DOCS_ORIGIN}${withLocale(lang, '/guides/sheets/getting-started/installation.md')}) or call generate_setup. Start with the core preset for desktop Sheets and Docs. For other products and mobile UI, check the supported plugin setup.`,
+    `- ${browserSetupGuidance[lang]}`,
+    `- Read the [installation guide](${DOCS_ORIGIN}${withLocale(lang, '/guides/sheets/getting-started/installation.md')}). Start with the core preset for desktop Sheets and Docs. For other products and mobile UI, check the supported plugin setup.`,
     `- API lookup: search the exact [Facade member](${DOCS_ORIGIN}${withLocale(lang, '/reference/facade.md')}), then read the returned page and anchor with get_doc. Check the owning package, runtime, signature and example against the installed SDK.`,
     `- Shared editing: start with the [Server SDK collaboration quick start](${DOCS_ORIGIN}${withLocale(lang, '/server/collaboration/quick-start.md')}). Follow the matching client and server example to check identity, storage and synchronization in two sessions.`,
     `- Agent operations: use the [AI SDK content operations example](${DOCS_ORIGIN}${withLocale(lang, '/ai/content-operations.md')}#range-example). Identify the Unit, inspect the target, apply the edit, then read it back. Shared revisions and Worktree require collaboration.`,
@@ -389,6 +391,10 @@ async function renderPage(
     `- Content language: \`${contentLanguage}\``,
     `- Documentation version: \`${packageJson.version}\``,
     `- Source: [${page.path}](${sourceUrl})`,
+    (collection === 'guides' || collection === 'reference') &&
+    /(?:createUniver|new Univer|registerPlugin|loadLocales)\(/.test(bodyMarkdown)
+      ? `> ${browserSetupGuidance[lang]}`
+      : undefined,
     '---',
     bodyMarkdown,
   ]
@@ -524,6 +530,7 @@ async function renderCollectionIndex(lang: Locale, collection: AgentDocsCollecti
     `- Documentation version: \`${packageJson.version}\``,
     `- Parent index: [${DOCS_ORIGIN}${getRootIndexPath(lang)}](${DOCS_ORIGIN}${getRootIndexPath(lang)})`,
     '',
+    ...(collection === 'guides' || collection === 'reference' ? [browserSetupGuidance[lang], ''] : []),
     '## Pages',
     '',
     ...(await Promise.all(pages.map((page) => renderIndexPageEntry(lang, page)))),

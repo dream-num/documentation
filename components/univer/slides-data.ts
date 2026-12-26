@@ -248,7 +248,7 @@ export function createSlides(viewWidth: number, viewHeight: number, mobile: bool
   return {
     id: 'workshop-briefing',
     name,
-    appVersion: '1.0.3',
+    appVersion: '1.7.0',
     rev: 1,
     locale,
     defaultPageSize: { width: 840, height: 472.5 },

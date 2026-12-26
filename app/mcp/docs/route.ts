@@ -9,6 +9,7 @@ import { routing } from '@/i18n/routing'
 import { agentDocsCollections } from '@/lib/agent-docs/links'
 import { agentDocsPublication } from '@/lib/agent-docs/publication'
 import { readMarkdownSection } from '@/lib/agent-docs/section'
+import { browserSetupGuidance } from '@/lib/agent-docs/setup'
 import { searchDocumentation } from '@/lib/guides/search-server'
 import { stripLocalePrefix, withLocale } from '@/lib/locale-path'
 import {
@@ -33,8 +34,7 @@ const handler = createMcpHandler(() => {
   const server = new McpServer(
     { name: 'univer-docs', version: packageJson.version },
     {
-      instructions:
-        "Help developers integrate Univer SDK using current official guides, API references and initialization templates. First inspect the target project and its installed SDK versions. Search for the task, then read the relevant guides and API pages with get_doc; follow nextLine until you have the complete relevant content. A search snippet or a Facade method alone does not establish plugin availability. Use list_features before generate_setup for browser initialization. Generated files target their returned SDK version and are templates, not executed or tested changes to the user's project. Preserve existing versions and integration mode unless asked to change them. For Node, framework lifecycle, collaboration and file conversion, read the corresponding guides. Verify the resulting application in the user's environment. This server reads published content and generates files in memory; it does not execute user code or call a language model.",
+      instructions: `Help developers integrate Univer SDK using current official guides, API references and initialization templates. First inspect the target project and its installed SDK versions. Search for the task, then read the relevant guides and API pages with get_doc; follow nextLine until you have the complete relevant content. A search snippet or a Facade method alone does not establish plugin availability. ${browserSetupGuidance['en-US']} Generated files target their returned SDK version and are templates, not executed or tested changes to the user's project. Preserve existing versions and integration mode unless asked to change them. For Node, framework lifecycle, collaboration and file conversion, read the corresponding guides. Verify the resulting application in the user's environment. This server reads published content and generates files in memory; it does not execute user code or call a language model.`,
     },
   )
 
@@ -42,7 +42,7 @@ const handler = createMcpHandler(() => {
     'search_docs',
     {
       description:
-        'Search official Univer guides, examples and API references. Use short topic queries or an exact API name such as FUniver.createWorkbook. Set scope to reference for API signatures, guides for integration, server for backend services, or ai for agent tooling. Read matching pages with get_doc before implementing.',
+        'Search official Univer guides, examples and API references. Use short topic queries or an exact API name such as FUniver.createWorkbook. Set scope to reference for API signatures, guides for integration, server for backend services, or ai for agent tooling. Read matching pages with get_doc before implementing. For browser setup, prefer list_features then generate_setup and keep all locale registrations.',
       inputSchema: z.object({
         query: z.string().trim().min(1).max(200),
         scope: z.enum(['all', ...agentDocsCollections]).default('all'),
@@ -77,7 +77,7 @@ const handler = createMcpHandler(() => {
     'get_doc',
     {
       description:
-        'Read a published Univer page as Markdown, including code examples and source/version metadata. Pass a page path returned by search_docs, for example /guides/sheets/getting-started/installation. An anchor selects one section, with line numbers relative to that section. For Facade class methods the response includes their owning package and setup context. Continue from nextLine to read long pages. Only published documentation is readable; arbitrary URLs and local files are not accepted.',
+        'Read a published Univer page as Markdown, including code examples and source/version metadata. Pass a page path returned by search_docs, for example /guides/sheets/getting-started/installation. An anchor selects one section, with line numbers relative to that section. For Facade class methods the response includes their owning package and setup context. Feature snippets extend the existing setup. Merge their model and UI locale packs with the base packs. Continue from nextLine to read long pages. Only published documentation is readable; arbitrary URLs and local files are not accepted.',
       inputSchema: z.object({
         path: z.string().trim().startsWith('/').max(1000),
         locale: z.enum(routing.locales).default('en-US'),
@@ -126,6 +126,10 @@ const handler = createMcpHandler(() => {
           url: `${origin}${artifact.humanPath}${suffix}`,
           sourceUrl: artifact.sourceUrl,
           markdownUrl: `${origin}${artifact.canonicalPath}${suffix}`,
+          ...(section &&
+            (pathname.startsWith('/guides/') || pathname.startsWith('/reference/')) && {
+              browserSetup: browserSetupGuidance[locale],
+            }),
           ...(section?.package && {
             package: section.package,
             facadeImport: section.facadeImport,
@@ -178,7 +182,7 @@ const handler = createMcpHandler(() => {
     'generate_setup',
     {
       description:
-        'Generate the same browser starter files as the Univer initialization generator: exact dependencies, preset and plugin registration, Facade imports, CSS, locales and required configuration. Returns file contents without writing or executing them. Use list_features for IDs. Read framework guides for mounting and disposal, and Node guides for headless use. Desktop Sheets and Docs default to presets. Other products default to plugins. Mobile generation supports Sheets and PDFs in plugin mode.',
+        'Generate the same browser starter files as the Univer initialization generator: exact dependencies, preset and plugin registration, Facade imports, CSS, locales and required configuration. Returns file contents without writing or executing them. Use list_features for IDs. Pass the application language as locale. Retain all generated locale imports and the matching locales map, including model and UI packs. Read framework guides for mounting and disposal, and Node guides for headless use. Desktop Sheets and Docs default to presets. Other products default to plugins. Mobile generation supports Sheets and PDFs in plugin mode.',
       inputSchema: z.object({
         product: z.enum(PRODUCTS),
         mode: z.enum(['preset', 'plugin']).optional(),
