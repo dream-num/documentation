@@ -17,7 +17,8 @@ function getSymbolKind(title: string) {
       className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
     }
   }
-  if (title.startsWith('Enum.')) {
+  // Package enums use their named import without the Facade's Enum. prefix.
+  if (title.startsWith('Enum.') || !title.includes('.')) {
     return {
       badge: 'T',
       className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',

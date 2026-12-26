@@ -51,11 +51,13 @@ export default async function Page({ params }: IProps) {
   const { default: MDXContent, toc, structuredData } = await page.data.load()
   const navigation = createDocsNavigation(reference.pageTree[lang], page.url)
   const ReferenceLink = createDocsRelativeLink(reference, page)
+  const isPackageEnums = slug?.[0] === 'enums' && slug[1] === 'packages'
+  const hasMemberIndex = slug?.[0] === 'facade' || isPackageEnums
+  const memberPattern = isPackageEnums ? /^[A-Z]\w+$/ : /^[A-Z]\w+\.\w+$/
   const members = structuredData.headings
     .map((item) => ({ title: item.content.replaceAll('`', ''), url: `#${item.id}` }))
-    .filter((item) => /^[A-Z]\w+\.\w+$/.test(item.title))
-  const isFacade = slug?.[0] === 'facade'
-  const pageToc = isFacade && toc.length > 25 ? toc.filter((item) => item.depth === 2) : toc
+    .filter((item) => memberPattern.test(item.title))
+  const pageToc = hasMemberIndex && toc.length > 25 ? toc.filter((item) => item.depth === 2) : toc
 
   return (
     <DocsShellPageLayout lang={lang} toc={[...pageToc]} tocFooter={<SponsorCard />}>
@@ -76,7 +78,7 @@ export default async function Page({ params }: IProps) {
           {lang !== 'en-US' && !page.data.info.path.endsWith(`.${lang}.mdx`) && (
             <Callout>{t('reference-language-notice')}</Callout>
           )}
-          {isFacade && members.length > 0 && <ReferenceMemberIndex key={page.url} items={members} />}
+          {hasMemberIndex && members.length > 0 && <ReferenceMemberIndex key={page.url} items={members} />}
           <MDXContent
             components={getGuidesMDXComponents({
               a: ReferenceLink,

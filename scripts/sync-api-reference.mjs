@@ -60,222 +60,269 @@ const sharedEnums = [
 
 // Named runtime imports used by published integrations. A package export alone
 // does not imply that a value is available on univerAPI.Enum.
-const packageEnums = [
-  [
-    '@univerjs/core',
-    'InterceptorEffectEnum',
-    'Specify whether a [custom cell renderer](/reference/facade/univer#registercellcustomrender) affects styles or values.',
-  ],
-  [
-    '@univerjs/core',
-    'PermissionStatus',
-    'Check whether permission loading has finished. `DONE` describes the request state. Read the permission value separately.',
-  ],
-  ['@univerjs/protocol', 'UnitObject', 'Identify the kind of protected object in an authorization request.'],
-  [
-    '@univerjs/protocol',
-    'UnitAction',
-    'Choose the action to check on a protected object. [Authorization examples](/server/collaboration/identity-and-authorization) pair actions with object types.',
-  ],
-  [
-    '@univerjs/protocol',
-    'ErrorCode',
-    'Match the code returned by the server before choosing a recovery action. See [export errors](/server/import-export/license#export-errors).',
-  ],
-  [
-    '@univerjs/ui',
-    'MenuManagerPosition',
-    'Choose a top-level destination for a [menu item](/reference/facade/menu#appendto).',
-  ],
-  [
-    '@univerjs/ui',
-    'RibbonStartGroup',
-    'Choose a group within the Start tab of the Ribbon. Pass the path to [appendTo](/reference/facade/menu#appendto).',
-  ],
-  [
-    '@univerjs/ui',
-    'FontCategory',
-    'Group registered fonts in the font picker. See [custom fonts](/guides/sheets/ui/fonts).',
-  ],
-  ['@univerjs/ui', 'MenuItemType', 'Choose the interaction of a menu item, such as a button or a selector.'],
-  [
-    '@univerjs/ui',
-    'RibbonPosition',
-    'Identify a Ribbon location when contributing menu items. See [menu configuration](/reference/packages/plugins/univerjs/ui#menuconfig).',
-  ],
-  [
-    '@univerjs/design',
-    'TreeSelectionMode',
-    'Set `selectionMode` on a [Tree](/reference/packages/plugins/univerjs/design) to control selection behavior.',
-  ],
-  [
-    '@univerjs/engine-render',
-    'DeviceInputEventType',
-    'Inspect `eventType` on a [sheet edit event](/reference/facade/events#sheeteditstarted). Programmatic edits can omit the input event.',
-  ],
-  [
-    '@univerjs/engine-render',
-    'DOCS_EXTENSION_TYPE',
-    'Select the drawing stage for a [document render extension](/reference/packages/plugins/univerjs/engine-render).',
-  ],
-  [
-    '@univerjs/engine-formula',
-    'FormulaExecutedStateType',
-    'Check the state supplied to [calculationEnd](/reference/facade/formula#calculationend) before using the results.',
-  ],
-  [
-    '@univerjs/sheets',
-    'AUTO_FILL_APPLY_TYPE',
-    'Choose how [autoFill](/reference/facade/range#autofill) extends the source cells into the target range.',
-  ],
-  ['@univerjs/sheets', 'SplitDelimiterEnum', 'Choose a delimiter for splitting text into columns.'],
-  [
-    '@univerjs/sheets-conditional-formatting',
-    'CFTimePeriodOperator',
-    'Pass a relative date period to [whenDate](/reference/facade/conditional-formatting-builder#whendate).',
-  ],
-  [
-    '@univerjs/sheets-conditional-formatting',
-    'CFNumberOperator',
-    'Select a numeric comparison in a conditional formatting rule.',
-  ],
-  [
-    '@univerjs/sheets-conditional-formatting',
-    'CFValueType',
-    'Specify how a [data bar](/reference/facade/conditional-formatting-builder#setdatabar) or color scale interprets a threshold.',
-  ],
-  [
-    '@univerjs/sheets-conditional-formatting',
-    'IIconSetType',
-    'Choose an icon family for a conditional formatting rule.',
-  ],
-  [
-    '@univerjs-pro/exchange-client',
-    'ExchangeFormat',
-    'Choose a supported export format for the product. For example, [Sheets export](/reference/facade/univer#exportsheetbyunitidasync) accepts XLSX, CSV and TSV.',
-  ],
-  [
-    '@univerjs-pro/exchange-client',
-    'ExchangeDocType',
-    'Set `docType` when [importing a document](/reference/facade/univer#importdoctosnapshotasync).',
-  ],
-  [
-    '@univerjs-pro/exchange-client',
-    'ExchangeBaseImportMode',
-    'Select which worksheets or native tables become Base tables. See [Base conversion](/guides/bases/features/import-export).',
-  ],
-  [
-    '@univerjs-pro/exchange-client',
-    'ExchangeBaseExportMode',
-    'Choose how Base tables are organized in an exported workbook.',
-  ],
-  [
-    '@univerjs-pro/exchange-client',
-    'ExchangeBaseFormulaPolicy',
-    'Control how formulas are handled during Base conversion.',
-  ],
-  [
-    '@univerjs-pro/edit-history',
-    'HistoryOrigin',
-    'Filter a [history query](/reference/packages/plugins/univerjs-pro/edit-history) by the origin of the edits.',
-  ],
-  [
-    '@univerjs-pro/edit-history',
-    'UnitComparisonFidelity',
-    'Distinguish a comparison based on edit history from one based on saved snapshots.',
-  ],
-  [
-    '@univerjs-pro/edit-history',
-    'UnitComparisonDetailLevel',
-    'Set `detail` when querying an [FUnitComparison](/reference/facade/unit-comparison).',
-  ],
-  [
-    '@univerjs-pro/engine-chart',
-    'ChartSourceHeaderTitleType',
-    'Select literal titles or cell references when calling [setHeader](/reference/facade/sheet-chart#setheader).',
-  ],
-  [
-    '@univerjs-pro/engine-chart',
-    'ChartRenderMode',
-    'Choose an image or a DOM surface for [standalone charts](/reference/packages/plugins/univerjs-pro/engine-chart).',
-  ],
-  [
-    '@univerjs-pro/engine-chart',
-    'ChartDataSourceRuntimeStatus',
-    'Distinguish loading, availability and refresh failures for an [embedded chart](/reference/packages/plugins/univerjs-pro/chart-embed).',
-  ],
-  [
-    '@univerjs-pro/engine-chart',
-    'ChartTypeBits',
-    'Choose the chart type for [standalone rendering](/reference/packages/plugins/univerjs-pro/engine-chart). Facade builders that accept `ChartTypeString` use a separate enum.',
-  ],
-  ['@univerjs-pro/engine-chart', 'ChartBorderDashType', 'Set the dash pattern of a chart border.'],
-  [
-    '@univerjs-pro/engine-shape',
-    'SmartArtOperationTypeEnum',
-    'Identify the operation to apply to a [SmartArt diagram](/guides/docs/features/shape).',
-  ],
-  [
-    '@univerjs-pro/sheets-sparkline',
-    'SparklineExtremumTypeEnum',
-    'Set the scale for an individual sparkline or a [group](/reference/facade/sparkline-group). Supply a value for `CUSTOM_EXTREMUM`.',
-  ],
-  [
-    '@univerjs-pro/sheets-sparkline',
-    'SpacialShowAsEnum',
-    'Set `emptyShowAs` or `nonNumShowAs` on a [sparkline group](/reference/facade/sparkline-group).',
-  ],
-  [
-    '@univerjs-pro/sheets-sparkline',
-    'SparklineThemeTypeEnum',
-    'Set `themeType` when configuring [sparkline colors](/reference/facade/sparkline-group).',
-  ],
-  [
-    '@univerjs-pro/docs-table',
-    'DocsTableInsertPosition',
-    'Insert rows above or below a cell, or columns to its left or right.',
-  ],
-  [
-    '@univerjs-pro/boards-table',
-    'BoardDiagramTablePreset',
-    'Select the initial structure of a [Board diagram table](/reference/facade/board-table).',
-  ],
-  [
-    '@univerjs-pro/engine-pivot',
-    'PivotFilterCategory',
-    'Identify member, condition and value filters when checking [multiple filters](/reference/packages/plugins/univerjs-pro/engine-pivot).',
-  ],
-  [
-    '@univerjs-pro/sheets-pivot',
-    'PivotTableOperationEnum',
-    'Inspect `changeType` in the [PivotTableRendered event](/reference/facade/events#pivottablerendered).',
-  ],
-  [
-    '@univerjs-pro/slicer',
-    'TimelineDateFilterOperator',
-    'Select a comparison for a [timeline date condition](/reference/packages/plugins/univerjs-pro/slicer).',
-  ],
-  [
-    '@univerjs-pro/resources',
-    'ResourceRefErrorCode',
-    'Inspect a [resource reference error](/reference/packages/plugins/univerjs-pro/resources) to identify which part of a reference failed validation.',
-  ],
-  [
-    '@univerjs-pro/slides',
-    'SlideSceneTypeEnum',
-    'Choose the `sceneType` for [Slides UI](/reference/packages/plugins/univerjs-pro/slides-ui). The editor defaults to `EDIT`.',
-  ],
-  [
-    '@univerjs-pro/slides-print',
-    'SlidePrintLayoutType',
-    'Select full slides, handouts or notes pages for [printing](/guides/slides/features/print).',
-  ],
-  [
-    '@univerjs-pro/slides-print',
-    'SlidePrintHandoutOrder',
-    'Choose how slides fill each handout page when using `SlidePrintLayoutType.Handout`.',
-  ],
-]
+const packageEnums = {
+  '@univerjs/core': {
+    InterceptorEffectEnum:
+      'Specify whether a [custom cell renderer](/reference/facade/univer#registercellcustomrender) affects styles or values.',
+    PermissionStatus:
+      'Check whether permission loading has finished. `DONE` describes the request state. Read the permission value separately.',
+    DataValidationImeMode:
+      'Read or set `imeMode` on a validation rule. This field records the input method setting for the cell.',
+    SpecialCharacterKind: 'Identify nonbreaking and optional hyphens or fixed-width spaces in document content.',
+    ModernDocumentWidthMode: 'Choose the content width of a modern document.',
+    DocxBreakType: 'Distinguish a column break from a text wrapping break in imported document content.',
+  },
+  '@univerjs/data-validation': {
+    DataValidatorDropdownType:
+      'Set `dropdownType` on a custom validator to identify the editor used to select a value.',
+  },
+  '@univerjs/design': {
+    TreeSelectionMode:
+      'Set `selectionMode` on a [Tree](/reference/packages/plugins/univerjs/design) to control selection behavior.',
+    MessageType:
+      'Select the presentation of a message through `IMessageProps` in the [design package](/reference/packages/plugins/univerjs/design).',
+  },
+  '@univerjs/docs': {
+    HeaderFooterType:
+      "Select the first-page, even-page or default header or footer when creating a document section's header or footer.",
+    DocLayoutExecutorType: 'Identify whether document layout runs on the main thread or in a Worker.',
+    DocLayoutExecutorState: 'Observe initialization, availability and recovery of a document layout executor.',
+  },
+  '@univerjs/engine-formula': {
+    FormulaExecutedStateType:
+      'Check the state supplied to [calculationEnd](/reference/facade/formula#calculationend) before using the results.',
+    ErrorType:
+      'Identify a formula error such as division by zero or an invalid reference. Compare the result with a named member such as `ErrorType.REF`.',
+    FunctionType: 'Choose a function category when supplying formula function metadata.',
+    FormulaResultStatus:
+      'Inspect `status` on `IOtherFormulaResult` before consuming its result. A pending formula can have no result yet.',
+    FormulaExecuteStageType:
+      'Interpret calculation progress, including dependency analysis and array formula evaluation. For the final state see [FormulaExecutedStateType](#formulaexecutedstatetype).',
+  },
+  '@univerjs/engine-render': {
+    DeviceInputEventType:
+      'Inspect `eventType` on a [sheet edit event](/reference/facade/events#sheeteditstarted). Programmatic edits can omit the input event.',
+    DOCS_EXTENSION_TYPE:
+      'Select the drawing stage for a [document render extension](/reference/packages/plugins/univerjs/engine-render).',
+  },
+  '@univerjs/find-replace': {
+    FindBy: 'Set `findBy` on `IFindReplaceState` to search displayed values or formula text. The default is `VALUE`.',
+    FindDirection: 'Set `findDirection` to traverse results by row or column. The default is `ROW`.',
+    FindScope: 'Set `findScope` to search the current subunit or the entire unit. The default is `SUBUNIT`.',
+  },
+  '@univerjs/protocol': {
+    UnitObject: 'Identify the kind of protected object in an authorization request.',
+    UnitAction:
+      'Choose the action to check on a protected object. [Authorization examples](/server/collaboration/identity-and-authorization) pair actions with object types.',
+    ErrorCode:
+      'Match the code returned by the server before choosing a recovery action. See [export errors](/server/import-export/license#export-errors).',
+  },
+  '@univerjs/sheets': {
+    AUTO_FILL_APPLY_TYPE:
+      'Choose how [autoFill](/reference/facade/range#autofill) extends the source cells into the target range.',
+    SplitDelimiterEnum: 'Choose a delimiter for splitting text into columns.',
+  },
+  '@univerjs/sheets-conditional-formatting': {
+    CFTimePeriodOperator:
+      'Pass a relative date period to [whenDate](/reference/facade/conditional-formatting-builder#whendate).',
+    CFNumberOperator: 'Select a numeric comparison in a conditional formatting rule.',
+    CFValueType:
+      'Specify how a [data bar](/reference/facade/conditional-formatting-builder#setdatabar) or color scale interprets a threshold.',
+    IIconSetType: 'Choose an icon family for a conditional formatting rule.',
+    CFRuleType:
+      'Inspect `rule.type` on a [conditional formatting rule](/reference/facade/conditional-formatting-builder) before reading its type-specific configuration.',
+    CFSubRuleType:
+      'For a highlight rule, use `rule.subType` to distinguish text, number, date, formula and other conditions.',
+    CFTextOperator: 'Select the text comparison in a highlight rule whose subtype is `CFSubRuleType.text`.',
+  },
+  '@univerjs/sheets-filter': {
+    FilterBy: 'Read `FilterColumn.filterBy` to distinguish a value list, a color filter and a condition.',
+  },
+  '@univerjs/sheets-hyper-link': {
+    SheetHyperLinkType:
+      'Inspect the parsed link type before opening a worksheet, range, defined name or external URL. Handle `INVALID` separately.',
+  },
+  '@univerjs/sheets-sort': {
+    SortType: 'Use `type` in an `IOrderRule` to select ascending or descending order for `colIndex`.',
+  },
+  '@univerjs/sheets-table': {
+    TableColumnDataTypeEnum: 'Identify the `dataType` of a table column, including list and checkbox columns.',
+    SheetsTableSortStateEnum:
+      'Read whether a table column is sorted in ascending or descending order or has no active sort.',
+  },
+  '@univerjs/sheets-ui': {
+    CellAlertType: 'Choose the severity of a worksheet cell alert.',
+    SheetsUIPart: 'Select a UI extension point for the worksheet footer, formula area or filter panel.',
+    SheetMenuPosition: 'Identify the worksheet header, tab bar or footer menu targeted by a menu contribution.',
+  },
+  '@univerjs/ui': {
+    MenuManagerPosition: 'Choose a top-level destination for a [menu item](/reference/facade/menu#appendto).',
+    RibbonStartGroup:
+      'Choose a group within the Start tab of the Ribbon. Pass the path to [appendTo](/reference/facade/menu#appendto).',
+    FontCategory: 'Group registered fonts in the font picker. See [custom fonts](/guides/sheets/ui/fonts).',
+    MenuItemType: 'Choose the interaction of a menu item, such as a button or a selector.',
+    RibbonPosition:
+      'Identify a Ribbon location when contributing menu items. See [menu configuration](/reference/packages/plugins/univerjs/ui#menuconfig).',
+    RibbonInsertGroup: 'Choose a group on the Insert tab when adding a [menu item](/reference/facade/menu#appendto).',
+    RibbonFormulasGroup: 'Place an item in the basic or additional group on the Formulas tab.',
+    RibbonDataGroup: 'Choose a group on the Data tab for commands such as data analysis or organization.',
+    RibbonViewGroup: 'Place a display or visibility control on the View tab.',
+    RibbonOthersGroup: 'Identify the additional group on the Others tab.',
+    ContextMenuPosition: 'Select where a context menu opens, such as the worksheet body or a row header.',
+    ContextMenuGroup:
+      'Choose the group within a context menu. For example, pass `[ContextMenuPosition.MAIN_AREA, ContextMenuGroup.OTHERS]` to [appendTo](/reference/facade/menu#appendto).',
+    FloatingObjectToolbarPosition: 'Select the floating toolbar for a Sheet, Doc, Slide or Board.',
+    MetaKeys:
+      'Combine modifier flags with a key code in a shortcut binding. `CTRL_COMMAND` selects Command on macOS and Ctrl on other platforms.',
+    NativeTextEditorShortcutBehavior:
+      'Set `nativeTextEditorBehavior` on `IShortcutItem` to allow or override native text editing shortcuts.',
+  },
+  '@univerjs-pro/boards-table': {
+    BoardDiagramTablePreset: 'Select the initial structure of a [Board diagram table](/reference/facade/board-table).',
+  },
+  '@univerjs-pro/boards-ui': {
+    BoardContainerContextMenuPosition:
+      'Target a Board container or a child within it when contributing a context menu item.',
+    BoardElementContextMenuPosition: 'Choose the context menu for an individual Board element or a selection.',
+    BoardSwimlaneLaneContextMenuPosition: 'Target the context menu for a lane in a Board swimlane diagram.',
+  },
+  '@univerjs-pro/collaboration': {
+    SnapshotLoadStage: 'Interpret the `stage` of snapshot loading, including block loading, completion and failure.',
+  },
+  '@univerjs-pro/collaboration-client': {
+    SessionStatus:
+      'Read `sessionStatus` on a collaboration session to distinguish joining, online, offline and idle states.',
+    UnitStatus:
+      'Check whether other clients are editing the same unit. This status alone does not establish edit permission.',
+  },
+  '@univerjs-pro/docs-chart': {
+    DocChartParagraphPosition:
+      'Set `where` on a paragraph anchor to insert a chart before or after the paragraph at `index`.',
+    DocChartDataEditMode:
+      'Set `mode` on `IDocChartUpdateDataOptions` to duplicate, update or reject a shared data source when editing chart data.',
+  },
+  '@univerjs-pro/docs-formula': {
+    DocFormulaResultStatus: 'Inspect a document formula result before showing a value, pending indicator or error.',
+  },
+  '@univerjs-pro/docs-table': {
+    DocsTableInsertPosition: 'Insert rows above or below a cell, or columns to its left or right.',
+    DocsTableSelectionSource:
+      'Distinguish a rectangular cell selection from a structural or text selection in a document table.',
+  },
+  '@univerjs-pro/edit-history': {
+    HistoryOrigin:
+      'Filter a [history query](/reference/packages/plugins/univerjs-pro/edit-history) by the origin of the edits.',
+    UnitComparisonFidelity: 'Distinguish a comparison based on edit history from one based on saved snapshots.',
+    UnitComparisonDetailLevel: 'Set `detail` when querying an [FUnitComparison](/reference/facade/unit-comparison).',
+    HistorySessionStatus: 'Observe a history session while it opens, loads more versions or closes.',
+    UnitComparisonChangeKind:
+      'Filter [comparison results](/reference/facade/unit-comparison#query) with `kinds` or inspect `kind` on a returned change.',
+    UnitComparisonEntityType:
+      'Use `entityTypes` to restrict a comparison to specific entities such as cells, charts or paragraphs.',
+    UnitComparisonValueType: 'Inspect `valueType` before formatting the previous and current values of a change.',
+    UnitComparisonSegmentKind: 'Render inserted, deleted and unchanged segments of a text comparison.',
+    UnitComparisonReadiness:
+      'Check whether a comparison is ready or degraded. Inspect [diagnostic codes](#unitcomparisondiagnosticcode) for context.',
+    UnitComparisonDiagnosticCode: 'Identify why a comparison fell back to a less precise representation.',
+  },
+  '@univerjs-pro/embed': {
+    ReferencedUnitDataType:
+      'Check `dataType` in a [resource data provider](/reference/packages/plugins/univerjs-pro/embed) to handle a range or a table.',
+    EmbedErrorCode:
+      'Inspect an `EmbedError` from an [embed operation](/reference/facade/embed) before deciding whether to retry or change the reference.',
+  },
+  '@univerjs-pro/embed-unit-ui': {
+    ReferencedUnitSelectionKind:
+      'Distinguish a worksheet range selection from a Base grid selection in the referenced unit viewer.',
+    ReferencedUnitViewerStatus:
+      'Check whether the viewer is loading, ready or unavailable before acting on a selection.',
+  },
+  '@univerjs-pro/engine-chart': {
+    ChartSourceHeaderTitleType:
+      'Select literal titles or cell references when calling [setHeader](/reference/facade/sheet-chart#setheader).',
+    ChartRenderMode:
+      'Choose an image or a DOM surface for [standalone charts](/reference/packages/plugins/univerjs-pro/engine-chart).',
+    ChartDataSourceRuntimeStatus:
+      'Distinguish loading, availability and refresh failures for an [embedded chart](/reference/packages/plugins/univerjs-pro/chart-embed).',
+    ChartTypeBits:
+      'Choose the chart type for [standalone rendering](/reference/packages/plugins/univerjs-pro/engine-chart). Facade builders that accept `ChartTypeString` use a separate enum.',
+    ChartBorderDashType: 'Set the dash pattern of a chart border.',
+    DataOrientation: 'Identify whether the chart data is organized by row or by column.',
+    AxisValueType: 'Distinguish text categories, numeric values and dates when reading axis settings.',
+  },
+  '@univerjs-pro/engine-pivot': {
+    PivotFilterCategory:
+      'Identify member, condition and value filters when checking [multiple filters](/reference/packages/plugins/univerjs-pro/engine-pivot).',
+  },
+  '@univerjs-pro/engine-shape': {
+    SmartArtOperationTypeEnum: 'Identify the operation to apply to a [SmartArt diagram](/guides/docs/features/shape).',
+  },
+  '@univerjs-pro/exchange-client': {
+    ExchangeFormat:
+      'Choose a supported export format for the product. For example, [Sheets export](/reference/facade/univer#exportsheetbyunitidasync) accepts XLSX, CSV and TSV.',
+    ExchangeDocType: 'Set `docType` when [importing a document](/reference/facade/univer#importdoctosnapshotasync).',
+    ExchangeBaseImportMode:
+      'Select which worksheets or native tables become Base tables. See [Base conversion](/guides/bases/features/import-export).',
+    ExchangeBaseExportMode: 'Choose how Base tables are organized in an exported workbook.',
+    ExchangeBaseFormulaPolicy: 'Control how formulas are handled during Base conversion.',
+    ImportOutputType:
+      'Select `UNIT` for a persisted server unit or `JSON` for a converted snapshot file in an import request.',
+  },
+  '@univerjs-pro/pdfs': {
+    PdfEditorToolMode: 'Identify the active PDF tool, such as selection, text editing or annotation.',
+    PdfEditorSelectionKind:
+      'Inspect the selection kind before accessing fields specific to an object, text range or form field.',
+    PdfEditorHitTestMode: 'Choose the interaction mode used to hit-test a PDF page.',
+    PdfEditorHitKind: 'Interpret a hit-test result before selecting a page, object, text range or handle.',
+    PdfEditorSessionStatus: 'Distinguish an active editor session from a read-only, disconnected or closed session.',
+    PdfCoordinateOrigin: "Interpret the vertical axis using the coordinate system's top-left or bottom-left origin.",
+    PdfModelUnit: 'Identify the unit used for geometry in the PDF model.',
+    PdfNativeUnit: 'Identify coordinates expressed in native PDF user space before converting them to model geometry.',
+  },
+  '@univerjs-pro/pivot-cache': {
+    PivotCacheReferenceKindEnum: 'Distinguish a unit, embedded or resource reference when resolving a pivot cache.',
+    PivotCacheProviderErrorCodeEnum:
+      'Inspect provider registration, reference and missing cache errors when resolving a pivot cache.',
+  },
+  '@univerjs-pro/resources': {
+    ResourceRefErrorCode:
+      'Inspect a [resource reference error](/reference/packages/plugins/univerjs-pro/resources) to identify which part of a reference failed validation.',
+  },
+  '@univerjs-pro/sheets-chart': {
+    ChartDiagnosticSeverity: 'Distinguish a chart configuration warning from an error when inspecting a diagnostic.',
+    ChartMoveTargetType:
+      'For `MoveChartCommand`, pair `NewSheet` with a `name` or `ExistingSheet` with a `subUnitId`. [FSheetChart.moveTo](/reference/facade/sheet-chart#moveto) accepts an existing worksheet directly.',
+  },
+  '@univerjs-pro/sheets-pivot': {
+    PivotTableOperationEnum:
+      'Inspect `changeType` in the [PivotTableRendered event](/reference/facade/events#pivottablerendered).',
+  },
+  '@univerjs-pro/sheets-slicer': {
+    SlicerSourceErrorCode: 'Distinguish a missing or unsupported field from a data source that is still loading.',
+  },
+  '@univerjs-pro/sheets-sparkline': {
+    SparklineExtremumTypeEnum:
+      'Set the scale for an individual sparkline or a [group](/reference/facade/sparkline-group). Supply a value for `CUSTOM_EXTREMUM`.',
+    SpacialShowAsEnum: 'Set `emptyShowAs` or `nonNumShowAs` on a [sparkline group](/reference/facade/sparkline-group).',
+    SparklineThemeTypeEnum: 'Set `themeType` when configuring [sparkline colors](/reference/facade/sparkline-group).',
+  },
+  '@univerjs-pro/slicer': {
+    TimelineDateFilterOperator:
+      'Select a comparison for a [timeline date condition](/reference/packages/plugins/univerjs-pro/slicer).',
+    SlicerPresentationStatus: 'Read the presentation state before drawing slicer values or reporting a loading error.',
+  },
+  '@univerjs-pro/slides': {
+    SlideSceneTypeEnum:
+      'Choose the `sceneType` for [Slides UI](/reference/packages/plugins/univerjs-pro/slides-ui). The editor defaults to `EDIT`.',
+  },
+  '@univerjs-pro/slides-print': {
+    SlidePrintLayoutType: 'Select full slides, handouts or notes pages for [printing](/guides/slides/features/print).',
+    SlidePrintHandoutOrder: 'Choose how slides fill each handout page when using `SlidePrintLayoutType.Handout`.',
+  },
+  '@univerjs-pro/slides-ui': {
+    SlideContextMenuPosition: 'Choose the Slides page or drawing context menu.',
+  },
+}
 
 const fieldDescriptions = {
   ICellData: {
@@ -860,6 +907,10 @@ export function renderMember(member, anchor, checker, links = new Map()) {
               return prefix + (packKey ? `[${value}]` : value)
             })
           }
+          // These SDK examples use a declaration name or member absent from FEnum.
+          corrected = corrected
+            .replaceAll('univerAPI.Enum.DashStyleType.DASHED', 'univerAPI.Enum.DashStyleType.DASH')
+            .replaceAll('univerAPI.Enum.ST_PivotFilterOperatorEnum.', 'univerAPI.Enum.PivotFilterOperatorEnum.')
           // Some @example tags contain a single method call without a Markdown fence.
           if (/^\w+\.\w+\([^\n]*\)(?:\s*===\s*[\w.]+)?;?$/.test(corrected.trim())) {
             corrected = ['```ts', corrected.trim(), '```'].join('\n')
@@ -973,7 +1024,7 @@ export async function syncReference(
         '@univerjs-pro/bases',
         '@univerjs-pro/pdfs',
         '@univerjs-pro/engine-shape',
-        ...packageEnums.map(([name]) => name),
+        ...Object.keys(packageEnums),
       ]),
     ]
       .flatMap((name) => paths[name] ?? [])
@@ -1046,26 +1097,34 @@ export async function syncReference(
       localTypes.set(`${declarationUrl(entry.declaration)}#${entry.name}`, classUrls.get(entry.name))
 
     const enumSections = []
-    for (const [packageName, name, usage] of packageEnums) {
+    const enumAnchors = new Set()
+    for (const [packageName, entries] of Object.entries(packageEnums)) {
       const source = project.program.getSourceFile(paths[packageName][0])
       const exports = project.checker.getExportsOfModule(project.checker.getSymbolAtLocation(source))
-      const entry = exports.find((symbol) => symbol.name === name)
-      assert(entry, `Missing export ${packageName}.${name}`)
-      const symbol = entry.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(entry) : entry
-      const declaration = primaryDeclaration(symbol)
-      assert(declaration?.kind === SyntaxKind.EnumDeclaration && visible(declaration), `Expected public enum ${name}`)
-      const anchor = slug(name)
-      const definition = renderDeclaration(declaration, project.checker, name)
-      localTypes.set(
-        `${declarationUrl(declaration)}#${declaration.name.getText()}`,
-        `/reference/enums/packages#${anchor}`,
-      )
       enumSections.push(
-        `## \`${name}\` [#${anchor}]\n\n${usage}\n\n\`\`\`ts\nimport { ${name} } from '${packageName}'\n\`\`\`\n\n\`\`\`ts\n${definition}\n\`\`\`\n\n**Package:** [\`${packageName}\`](${packageLink(packageName)})`,
+        `## \`${packageName}\` [#${slug(packageName)}]\n\n[Package reference](${packageLink(packageName)})`,
       )
+      for (const [name, usage] of Object.entries(entries)) {
+        const entry = exports.find((symbol) => symbol.name === name)
+        assert(entry, `Missing export ${packageName}.${name}`)
+        const symbol = entry.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(entry) : entry
+        const declaration = primaryDeclaration(symbol)
+        assert(declaration?.kind === SyntaxKind.EnumDeclaration && visible(declaration), `Expected public enum ${name}`)
+        const anchor = slug(name)
+        assert(!enumAnchors.has(anchor), `Duplicate package enum anchor ${anchor}`)
+        enumAnchors.add(anchor)
+        const definition = renderDeclaration(declaration, project.checker, name)
+        localTypes.set(
+          `${declarationUrl(declaration)}#${declaration.name.getText()}`,
+          `/reference/enums/packages#${anchor}`,
+        )
+        enumSections.push(
+          `### \`${name}\` [#${anchor}]\n\n${usage}\n\n\`\`\`ts\nimport { ${name} } from '${packageName}'\n\`\`\`\n\n\`\`\`ts\n${definition}\n\`\`\``,
+        )
+      }
     }
 
-    console.log(`Synchronized ${enumSections.length} package enums.`)
+    console.log(`Synchronized ${enumAnchors.size} package enums.`)
 
     // Discover all composite sub-types reachable from the root data model types and group them into dedicated sub-type pages.
     const rootDomainByType = {
@@ -1576,6 +1635,13 @@ export async function syncReference(
             payload = eventPayload(member)
           } else payload = node.type
           if (payload) {
+            if (page === 'enums' && payload.kind === SyntaxKind.TypeQuery) {
+              const declaration = resolveTargetDeclaration(payload.exprName)
+              if (declaration?.kind === SyntaxKind.EnumDeclaration) {
+                const key = `${declarationUrl(declaration)}#${declaration.name.getText()}`
+                if (!localTypes.has(key)) localTypes.set(key, `/reference/facade/enums#${slug(member.name)}`)
+              }
+            }
             const type = project.checker.getTypeAtLocation(payload)
             const properties = project.checker.getPropertiesOfType(type)
             const fields = []
@@ -1598,7 +1664,21 @@ export async function syncReference(
             const url = declaration && declarationUrl(declaration)
             if (url) pieces.push(`**Payload type:** [\`${typeText(payload)}\`](${url})`)
           }
-          const examples = commentOf(member.docs, 'example')
+          let examples = commentOf(member.docs, 'example')
+          if (page === 'enums' && (member.name === 'BaseFilterConjunction' || member.name === 'BaseFilterOperator')) {
+            examples = `\`\`\`ts
+const table = univerAPI.getActiveBase()?.getTables()[0]
+const view = table?.getViewByName('Grid')
+if (!table || !view) throw new Error('The first table needs a Grid view')
+const fieldId = table.getPrimaryField().getId()
+view.setFilter({
+  conjunction: univerAPI.Enum.BaseFilterConjunction.AND,
+  conditions: [
+    { fieldId, operator: univerAPI.Enum.BaseFilterOperator.IS, operand: 'John Doe' },
+  ],
+})
+\`\`\``
+          }
           if (examples) pieces.push(`**Example**\n\n${markdown(examples)}`)
           pieces.push(
             `**Package:** [\`${packageName}\`](${packageLink(packageName)}) · [Type definitions](${member.source.typesUrl})`,
