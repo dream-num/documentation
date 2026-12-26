@@ -1,0 +1,79 @@
+---
+title: Injector and Disposable
+icon: '#ref/C'
+description: Resolve plugin dependencies, override providers and clean up owned resources.
+---
+
+Import `Inject`, `Injector`, `Disposable` and `toDisposable` from `@univerjs/core`. Import `DependencyOverride` and `IDisposable` with `import type`.
+
+## Injector [#injector]
+
+Use constructor injection for stable dependencies. Within a [Plugin](/reference/plugins/lifecycle), `this._injector.get(token)` resolves a registered service from the current container or a parent. A missing required provider throws. Within a [command handler](/reference/plugins/commands), use `accessor.get(token)`.
+
+```ts
+import { Disposable, Inject, Injector, LocaleService, Plugin } from '@univerjs/core'
+
+class LocaleObserver extends Disposable {
+  constructor(@Inject(LocaleService) locale: LocaleService) {
+    super()
+    this.disposeWithMe(locale.currentLocale$.subscribe((tag) => console.log(tag)))
+  }
+}
+
+class LocaleObserverPlugin extends Plugin {
+  static override pluginName = 'example.locale-observer'
+
+  constructor(
+    _config: undefined,
+    @Inject(Injector) protected override readonly _injector: Injector,
+  ) {
+    super()
+  }
+
+  override onStarting() {
+    this._injector.add([LocaleObserver])
+  }
+
+  override onReady() {
+    this._injector.get(LocaleObserver)
+  }
+}
+
+univer.registerPlugin(LocaleObserverPlugin)
+```
+
+The example registers a provider in `onStarting` and resolves it in `onReady`. The subscription starts when the container creates the service. Enable `experimentalDecorators` for the injected parameters.
+
+## DependencyOverride [#dependencyoverride]
+
+Pass `override` to the constructor of [Univer](/reference/classes/univer#constructor), to [createUniver](/reference/methods/create-univer), or to a plugin that exposes its own override option. Set it at the point that owns the provider. Each entry pairs a service identifier with a replacement provider or `null`. A `null` entry removes the original binding. Supply a replacement before any consumer resolves the service.
+
+```ts
+import type { DependencyOverride } from '@univerjs/core'
+import { IUndoRedoService, Univer } from '@univerjs/core'
+
+function createRuntime(history: IUndoRedoService) {
+  const override: DependencyOverride = [[IUndoRedoService, { useValue: history }]]
+  return new Univer({ override })
+}
+```
+
+Use the history implementation for the same editor session. In a collaborative host follow the [collaboration setup](/server/collaboration/quick-start) so the client owns synchronized history.
+
+## Disposable and IDisposable [#disposable]
+
+`IDisposable` has one method, `dispose(): void`. A `Disposable` owner releases resources registered through `disposeWithMe(resource)` when disposed. It accepts disposables, subscriptions and callbacks and returns an `IDisposable` for early cleanup. Use `toDisposable(callback)` to adapt a teardown function.
+
+```ts
+import { Disposable } from '@univerjs/core'
+
+const scope = new Disposable()
+scope.disposeWithMe(univerAPI.addEvent(univerAPI.Event.LifeCycleChanged, ({ stage }) => {
+  console.log(stage)
+}))
+scope.disposeWithMe(() => console.log('Listener removed'))
+// When the host surface closes
+scope.dispose()
+```
+
+Use a shorter scope for work tied to a particular unit or view. Dispose it on close or replacement. An override of `dispose()` must call `super.dispose()`.

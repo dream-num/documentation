@@ -1,0 +1,58 @@
+---
+title: ICommand and ICommandService
+icon: '#ref/T'
+description: Register and execute commands, handle results and observe command activity.
+---
+
+The following command reads the current UI language. Register it once in a [plugin](/reference/plugins/lifecycle) and bind the returned registration to the plugin lifetime.
+
+```ts
+import type { ICommand } from '@univerjs/core'
+import { CommandType, ICommandService, LocaleService } from '@univerjs/core'
+
+const readLocale: ICommand<object, string> = {
+  id: 'example.command.read-locale',
+  type: CommandType.COMMAND,
+  handler: (accessor) => accessor.get(LocaleService).getCurrentLocale(),
+}
+```
+
+Inside `onStarting()`, call `this.disposeWithMe(this._injector.get(ICommandService).registerCommand(readLocale))`. After activation, the host can run the command with `await univerAPI.executeCommand<object, string>(readLocale.id)`.
+
+## ICommand [#icommand]
+
+```typescript
+interface ICommand<P extends object = object, R = boolean> {
+  readonly id: string
+  readonly type: CommandType
+  handler(accessor: IAccessor, params?: P, options?: IExecutionOptions): Promise<R> | R
+}
+```
+
+Use a unique `id`. Validate input and permissions on the execution path. Identify all targets explicitly before changing state.
+
+| [CommandType](/reference/facade/enums#commandtype) | Responsibility |
+| --- | --- |
+| `COMMAND` | Resolve the intended edit, validate it, prepare forward and inverse changes, execute the steps and own the result. |
+| `MUTATION` | Apply one deterministic domain change to explicit targets. Keep data serializable and independent of active selection, UI, time and network access. |
+| `OPERATION` | Control transient interaction, such as a selection or panel. |
+
+For a persisted edit, dispatch flat mutations from the command. Check the result before recording [history](/reference/plugins/services#history). A mutation must never dispatch another command or mutation.
+
+## ICommandService [#icommandservice]
+
+| Call | Result |
+| --- | --- |
+| `hasCommand(id)` | Returns whether the ID is registered. |
+| `registerCommand(command)` | Returns a disposable that unregisters the command. Duplicate single-command IDs throw. |
+| `executeCommand<P, R>(id, params?, options?)` | Returns `Promise<R>`. Await it before dependent work. |
+| `syncExecuteCommand<P, R>(id, params?, options?)` | Returns `R`. Use only with a synchronous handler. |
+| `beforeCommandExecuted(listener)`, `onCommandExecuted(listener)` | Subscribe before or after dispatch. A listener receives command information and optional execution options. Dispose the returned registration when done. |
+
+The default result type is `boolean`. Handle a refused operation separately from an exception such as an unknown ID. Execution notifications do not establish success. Check the returned value.
+
+## Execution options and Facade events [#execution]
+
+`IExecutionOptions` includes `onlyLocal`, `syncOnly`, `fromCollab` and `fromChangeset`. They describe delivery and replay. Leave them unset for ordinary host calls. Never infer access rights from these flags.
+
+With the Facade, set `event.cancel = true` during [BeforeCommandExecute](/reference/facade/events#beforecommandexecute) to cancel an ordinary command before its handler runs. [CommandExecuted](/reference/facade/events#commandexecuted) is a notification after execution. Undo and redo have their own events, including [BeforeUndo](/reference/facade/events#beforeundo) and [BeforeRedo](/reference/facade/events#beforeredo).

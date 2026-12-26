@@ -3,21 +3,120 @@ title: Univer
 icon: '#ref/C'
 ---
 
-`Univer` owns the dependency container, plugins, and document units.
+`Univer` owns the plugin registry, dependency container and document units. In Preset Mode, [createUniver](/reference/methods/create-univer) returns both `univer` and [univerAPI](/reference/facade/univer). In Plugin Mode, construct the runtime yourself.
 
-```typescript
-import { Univer } from '@univerjs/core'
+```ts
+import { LocaleType, Univer, UniverInstanceType } from '@univerjs/core'
+import { UniverSheetsPlugin } from '@univerjs/sheets'
+import SheetsEnUS from '@univerjs/sheets/locale/en-US'
 
-const univer = new Univer({ undoRedoHistoryLimit: 100 })
+const univer = new Univer({
+  locale: LocaleType.EN_US,
+  locales: { [LocaleType.EN_US]: SheetsEnUS },
+  undoRedoHistoryLimit: 100,
+})
+univer.registerPlugin(UniverSheetsPlugin, { freezeSync: true })
+const workbook = univer.createUnit(UniverInstanceType.UNIVER_SHEET, { name: 'Orders' })
+console.log(workbook.getUnitId())
+univer.dispose()
 ```
 
-## Constructor parameters
+This example creates a model without a UI. For an interactive editor, register the [UI and rendering plugins](/guides/sheets/getting-started/installation) before creating the workbook.
+
+## Constructor [#constructor]
+
+```typescript
+new Univer(config?: Partial<IUniverConfig>, parentInjector?: Injector)
+```
 
 `config` `Partial<IUniverConfig>`
-: Optional. Defaults to `{}`. Set the theme, dark mode, language packs, region, layout direction, logging, undo history limit, or dependency overrides. See [`IUniverConfig`](/reference/packages/plugins/univerjs/core#iuniverconfig).
+: Optional. Defaults to `{}`. See [IUniverConfig](/reference/packages/plugins/univerjs/core#iuniverconfig) for themes, locale packs, region, direction, logging, history and dependency overrides.
 `parentInjector` `Injector`
-: Optional. Provide a parent injector to share dependencies with the host application.
+: Optional. Use a parent [injector](/reference/plugins/dependencies) to share host dependencies with the runtime.
 
-## Unit and plugin access
+## Plugin registration
 
-Use `registerPlugin()` to register plugins and the [Facade API](/reference/facade/univer) to create or access units. Call `univer.dispose()` when the application is removed to release its plugins and services.
+### `Univer.registerPlugin` [#registerplugin]
+
+```typescript
+registerPlugin<T extends PluginCtor<Plugin>>(plugin: T, config?: ConstructorParameters<T>[0]): void
+```
+
+Pass a plugin constructor and its configuration. Each `pluginName` must be unique. Register a dependency with its desired settings before another plugin can load it automatically. Duplicate registration throws, including when a preset already supplied the plugin.
+
+Register product plugins before creating the first unit of that type. Late registration can defer activation. Import the plugin's `/facade` entry separately when required. See [Plugin and DependentOn](/reference/plugins/lifecycle).
+
+### `Univer.registerPlugins` [#registerplugins]
+
+```typescript
+registerPlugins<
+    T extends readonly (
+        | readonly [PluginCtor<Plugin>]
+        | readonly [PluginCtor<Plugin>, unknown]
+    )[]
+>(
+    plugins: {
+        readonly [K in keyof T]: T[K] extends readonly [infer P]
+            ? P extends PluginCtor<Plugin>
+                ? readonly [P]
+                : T[K]
+            : T[K] extends readonly [infer P, unknown]
+                ? P extends PluginCtor<Plugin>
+                    ? readonly [P, ConstructorParameters<P>[0]?]
+                    : T[K]
+                : T[K]
+    }
+): void
+```
+
+Pass a readonly array of `[Plugin]` or `[Plugin, config]` tuples. TypeScript checks the configuration against the first constructor parameter of each plugin. The method returns `void`. Registration proceeds in order. If an entry throws, earlier registrations remain in place.
+
+```ts
+import { UniverSheetsPlugin } from '@univerjs/sheets'
+import { UniverSheetsFilterPlugin } from '@univerjs/sheets-filter'
+
+univer.registerPlugins([[UniverSheetsPlugin, { freezeSync: true }], [UniverSheetsFilterPlugin]])
+```
+
+## Units
+
+### `Univer.createUnit` [#createunit]
+
+```typescript
+createUnit<T, U extends UnitModel>(type: UniverInstanceType, data: Partial<T>): U
+```
+
+Pass the [unit type](/reference/enums/univer-instance-type) and a matching [snapshot](/reference/types). The first unit of a type starts its plugins. Creation throws if no model constructor is registered for that type. The return value is the underlying model. Use [createWorkbook](/reference/facade/univer#createworkbook) or [createDocument](/reference/facade/univer#createdocument) to obtain a Facade object and specify creation options such as `makeCurrent`.
+
+## Language and region
+
+### `Univer.setLocale` [#setlocale]
+
+```typescript
+setLocale(locale: string): void
+```
+
+Switch the UI language using a BCP 47 tag or [LocaleType](/reference/enums/locale-type). Load the matching language pack during initialization or with [loadLocales](/reference/facade/univer#loadlocales) first. The region follows the locale until you set it explicitly.
+
+### `Univer.setRegion` [#setregion]
+
+```typescript
+setRegion(region: string): void
+```
+
+Set a separate formatting region. Later locale changes preserve this region.
+
+```ts
+univer.setRegion('de-DE')
+univer.setLocale('en-US')
+```
+
+## Cleanup
+
+### `Univer.dispose` [#dispose]
+
+```typescript
+dispose(): void
+```
+
+Release the runtime when its host unmounts. Stop using its plugins, services and Facade handles. To close one unit and keep the runtime alive, use [disposeUnit](/reference/facade/univer#disposeunit).

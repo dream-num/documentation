@@ -53,7 +53,7 @@ export default async function Page({ params }: IProps) {
   const ReferenceLink = createDocsRelativeLink(reference, page)
   const members = structuredData.headings
     .map((item) => ({ title: item.content.replaceAll('`', ''), url: `#${item.id}` }))
-    .filter((item) => /^(?:F\w+|Event|Enum)\./.test(item.title))
+    .filter((item) => /^[A-Z]\w+\.\w+$/.test(item.title))
   const isFacade = slug?.[0] === 'facade'
   const pageToc = isFacade && toc.length > 25 ? toc.filter((item) => item.depth === 2) : toc
 

@@ -1,0 +1,70 @@
+---
+title: Plugin and DependentOn
+icon: '#ref/C'
+description: Register a plugin, declare its dependencies and activate it at the appropriate lifecycle stage.
+---
+
+Import `Plugin` and `DependentOn` from `@univerjs/core`. Pass the class to [registerPlugin](/reference/classes/univer#registerplugin). Univer constructs the plugin and injects its services. The example uses TypeScript parameter decorators with `experimentalDecorators` enabled.
+
+```ts
+import { DependentOn, ICommandService, Inject, Injector, Plugin, UniverInstanceType } from '@univerjs/core'
+import { UniverSheetsPlugin } from '@univerjs/sheets'
+
+interface IActivityConfig {
+  onCommand: (id: string) => void
+}
+
+@DependentOn(UniverSheetsPlugin)
+class SheetActivityPlugin extends Plugin {
+  static override pluginName = 'example.sheet-activity'
+  static override type = UniverInstanceType.UNIVER_SHEET
+
+  constructor(
+    private readonly config: IActivityConfig,
+    @Inject(Injector) protected override readonly _injector: Injector,
+  ) {
+    super()
+  }
+
+  override onStarting() {
+    const commands = this._injector.get(ICommandService)
+    this.disposeWithMe(commands.onCommandExecuted(({ id }) => this.config.onCommand(id)))
+  }
+}
+
+univer.registerPlugin(SheetActivityPlugin, { onCommand: (id) => console.log(id) })
+```
+
+The type controls when the plugin starts. The command service belongs to the entire runtime. Filter by command ID and target unit before acting on a notification.
+
+## Plugin [#plugin]
+
+| Member | Contract |
+| --- | --- |
+| `static pluginName: string` | Required unique identifier within this Univer instance. |
+| `static type: UniverInstanceType` | Defaults to `UNIVER_UNKNOWN` for a runtime-wide plugin. Product plugins start when their type first loads. |
+| `protected _injector: Injector` | Supply the injected container in the constructor. Keep configuration first. |
+| `getPluginName(): string` | Returns the registered name. |
+| `getUnitType(): UniverInstanceType` | Returns the plugin's declared type. |
+| `disposeWithMe(resource)` | Bind a subscription, callback or registration to the [plugin lifetime](/reference/plugins/dependencies#disposable). |
+
+## DependentOn [#dependenton]
+
+```typescript
+DependentOn(...plugins: PluginCtor<Plugin>[])
+```
+
+Use this class decorator for required plugins. Dependencies load before their dependent. Register configurable dependencies explicitly first so the runtime uses your options. Avoid a runtime-wide plugin depending on a product plugin. Keep dependency chains acyclic.
+
+## Lifecycle callbacks [#callbacks]
+
+| Callback | When to use it |
+| --- | --- |
+| `onStarting(): void` | Register services and commands needed before the first unit is ready. |
+| `onReady(): void` | Resolve services needed once the first model is available. |
+| `onRendered(): void` | Attach interactions that require the first rendered view. A headless host may never render. |
+| `onSteady(): void` | Start optional work after deferred initialization finishes. |
+
+The runtime calls earlier stages for a plugin loaded late. These hooks run per plugin instance. Subscribe to [unit events](/reference/plugins/services#instances) when work must run for every opened file. The runtime does not await asynchronous work started in a hook. Handle failures and stop pending work on disposal.
+
+See [LifecycleStages](/reference/enums/lifecycle-stages) and [LifeCycleChanged](/reference/facade/events#lifecyclechanged) for host-side observation.
