@@ -58,7 +58,7 @@ export async function SiteHeader({ guideItems, lang, searchScope = 'all', sideba
             lang={lang}
             defaultScope={searchScope}
             triggerLabel={searchScope === 'reference' ? t('search.label') : t('home.search')}
-            triggerClassName="size-8 shrink-0 cursor-pointer gap-2 text-xs font-normal text-(--secondary-ink) shadow-none hover:text-(--ink) @min-[17rem]/actions:mr-1 @min-[17rem]/actions:w-[min(12.5rem,100cqw-6.75rem)] @min-[17rem]/actions:justify-start @min-[17rem]/actions:border @min-[17rem]/actions:border-(--edge) @min-[17rem]/actions:bg-(--wash) @min-[17rem]/actions:hover:border-(--drawing)/50 @min-[17rem]/actions:has-[>svg]:px-2 @min-[17rem]/actions:[&>span]:block @min-[17rem]/actions:[&>kbd]:block @max-[17rem]/actions:[&>span]:hidden! @max-[17rem]/actions:[&>kbd]:hidden! [&>kbd]:border-(--edge) [&>kbd]:bg-(--paper)"
+            triggerClassName="size-8 shrink-0 cursor-pointer gap-2 text-xs font-normal text-(--secondary-ink) shadow-none hover:text-(--ink) @min-[17rem]/actions:mr-1 @min-[17rem]/actions:w-[min(12.5rem,100cqw-6.75rem)] @min-[17rem]/actions:justify-start @min-[17rem]/actions:border @min-[17rem]/actions:border-(--edge) @min-[17rem]/actions:bg-(--wash) @min-[17rem]/actions:hover:border-(--drawing)/50 @min-[17rem]/actions:has-[>svg]:px-2 @min-[17rem]/actions:[&>span]:not-sr-only @min-[17rem]/actions:[&>kbd]:block @max-[17rem]/actions:[&>span]:sr-only! @max-[17rem]/actions:[&>kbd]:hidden! [&>kbd]:border-(--edge) [&>kbd]:bg-(--paper)"
           />
           <a
             href="https://github.com/dream-num/univer"

@@ -13,6 +13,7 @@ import {
   TagIcon,
 } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
+import { preload } from 'react-dom'
 import type { Product } from '@/components/site/office-links'
 import type { Locale } from '@/i18n/routing'
 import { ClosingCTA } from '@/components/home/closing-cta'
@@ -32,9 +33,9 @@ import { CopyCodeButton } from '@/components/mdx/copy-code-button'
 import { SiteFrame } from '@/components/site/frame'
 import { sdkSections } from '@/components/site/office-links'
 import { Link } from '@/i18n/navigation'
+import { getBlogSummaries } from '@/lib/blog-index'
 import { formatLocalDate } from '@/lib/dayjs'
 import { stripLocalePrefix } from '@/lib/locale-path'
-import { getActiveBlogPages } from '@/lib/source'
 import pkg from '@/package.json'
 import iconCatalog from '@/public/assets/icons/catalog.json'
 
@@ -126,10 +127,15 @@ export default async function Page({ params }: IProps) {
   const { lang } = await params
   const t = await getTranslations({ locale: lang })
 
+  // Load the Latin characters in the heading with the CSS so mixed-script titles don't rewrap.
+  preload(new URL('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2', import.meta.url).pathname, {
+    as: 'font',
+    type: 'font/woff2',
+    crossOrigin: 'anonymous',
+  })
+
   const showcaseHref = lang === 'zh-CN' ? 'https://office.univer.ai/zh-CN' : 'https://office.univer.ai'
-  const posts = getActiveBlogPages(lang)
-    .toSorted((a, b) => new Date(b.data.date).getTime() - new Date(a.data.date).getTime())
-    .slice(0, 3)
+  const posts = getBlogSummaries(lang).slice(0, 3)
 
   function productLink(product: Product) {
     return (text: ReactNode) => (

@@ -14,6 +14,12 @@ const documentSchema = z.object({
 export default defineConfig({
   root: import.meta.dirname,
   manifests: {
+    blogIndex: {
+      collections: ['blog'],
+      output: '.amamo-mdx/blog-index.json',
+      fields: { key: 'key', frontmatter: 'frontmatter' },
+      sort: [{ field: 'key', direction: 'asc' }],
+    },
     guidesNavigation: {
       collections: ['overview', 'guides', 'server', 'ai'],
       output: '.amamo-mdx/guides-navigation.json',

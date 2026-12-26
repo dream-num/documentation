@@ -2,8 +2,8 @@ import { ArrowRightIcon, RssIcon } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
 import type { Locale } from '@/i18n/routing'
 import { Link } from '@/i18n/navigation'
+import { getBlogSummaries } from '@/lib/blog-index'
 import { stripLocalePrefix, withLocale } from '@/lib/locale-path'
-import { getActiveBlogPages } from '@/lib/source'
 
 interface IProps {
   params: Promise<{ lang: Locale }>
@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: IProps) {
 export default async function Page({ params }: IProps) {
   const { lang } = await params
   const t = await getTranslations({ locale: lang })
-  const posts = getActiveBlogPages(lang).toSorted((a, b) => b.data.date.localeCompare(a.data.date))
+  const posts = getBlogSummaries(lang)
   const postsByYear = Map.groupBy(posts, ({ data }) => data.date.slice(0, 4))
   const monthDay = new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 

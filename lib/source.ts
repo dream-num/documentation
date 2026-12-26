@@ -18,7 +18,7 @@ interface IDocumentFrontmatter {
   title: string
 }
 
-interface IBlogFrontmatter extends IDocumentFrontmatter {
+export interface IBlogFrontmatter extends IDocumentFrontmatter {
   author: string
   date: string
   deprecated?: boolean

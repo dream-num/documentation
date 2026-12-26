@@ -117,7 +117,7 @@ export async function FacadeExamples({ lang }: { lang: Locale }) {
               <pre
                 aria-label={method}
                 tabIndex={0}
-                className="scrollbar-thin overflow-x-auto font-mono text-[0.78rem]/5 saturate-50 max-[600px]:text-[0.72rem] max-[600px]:whitespace-pre-wrap max-[600px]:[&_.line>span]:inline-block max-[600px]:[&_.line>span]:whitespace-pre [&_span]:text-(--shiki-light) dark:[&_span]:text-(--shiki-dark)"
+                className="scrollbar-thin overflow-x-auto font-mono text-[0.78rem]/5 saturate-50 max-[600px]:text-[0.72rem] max-[600px]:whitespace-pre-wrap max-[600px]:[&_.line>span]:inline-block max-[600px]:[&_.line>span]:whitespace-pre [&_span]:text-[color-mix(in_srgb,var(--shiki-light)_92%,black)] dark:[&_span]:text-(--shiki-dark)"
               >
                 {await highlight(code, { lang: 'typescript', components: { pre: ({ children }) => children } })}
               </pre>

@@ -12,14 +12,25 @@ import {
 } from '@univerjs/themes'
 import { CheckIcon, ClipboardIcon, MoonIcon, SunIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import dynamic from 'next/dynamic'
 import { useMemo, useState } from 'react'
+import Spinner from '@/components/animata/spinner'
 import { ColorPickerPopover } from '@/components/color-picker-popover'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { RealUniverPreview } from './real-univer-preview'
+
+// Keep the editor SDK out of navigation prefetches until the preview actually mounts.
+const RealUniverPreview = dynamic(() => import('./real-univer-preview').then((module) => module.RealUniverPreview), {
+  ssr: false,
+  loading: () => (
+    <div className="grid h-120 place-items-center rounded-md border bg-background" aria-busy="true">
+      <Spinner />
+    </div>
+  ),
+})
 
 type ShadeKey = '50' | '100' | '200' | '300' | '400' | '500' | '600' | '700' | '800' | '900'
 type GrayShadeKey = '0' | ShadeKey | '1000'

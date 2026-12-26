@@ -133,7 +133,6 @@ export function GuidesSearch({ lang, defaultScope = 'all', triggerClassName, tri
           triggerClassName ??
           'size-8 shrink-0 gap-2 text-xs text-muted-foreground shadow-none hover:text-foreground xl:w-52 xl:justify-start xl:border xl:border-(--separator) xl:bg-(--code) xl:px-2.5'
         }
-        aria-label={triggerLabel ?? t('search.label')}
         aria-keyshortcuts="Meta+K Control+K"
         size="sm"
         type="button"
@@ -141,7 +140,9 @@ export function GuidesSearch({ lang, defaultScope = 'all', triggerClassName, tri
         onClick={() => changeOpen(!open)}
       >
         <SearchIcon aria-hidden="true" className="size-3.5" />
-        <span className="hidden min-w-0 flex-1 truncate text-left xl:block">{triggerLabel ?? t('search.label')}</span>
+        <span className="sr-only min-w-0 flex-1 text-left xl:not-sr-only">
+          <span className="block truncate">{triggerLabel ?? t('search.label')}</span>
+        </span>
         <kbd className="hidden rounded border border-(--separator) bg-card px-1 py-px font-mono text-[10px] text-muted-foreground xl:block">
           <span className="[[data-platform=mac]_&]:hidden">Ctrl K</span>
           <span className="hidden [[data-platform=mac]_&]:inline">⌘K</span>
