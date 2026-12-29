@@ -11,6 +11,7 @@ import {
   getAgentMarkdownPath,
 } from '@/lib/agent-docs/links'
 import { browserSetupGuidance } from '@/lib/agent-docs/setup'
+import { projectMarkdownContainers } from '@/lib/docs/markdown-containers'
 import { resolveGuideContentSlug } from '@/lib/guides/content-placements'
 import { getContentLocale, withLocale } from '@/lib/locale-path'
 import { ai, blog, getActiveBlogPage, getActiveBlogPages, guides, overview, reference, server } from '@/lib/source'
@@ -191,9 +192,8 @@ async function renderIndexPageEntry(lang: Locale, page: AgentDocsPage) {
     const raw = await page.data.getText('raw')
     const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
     // A lead paragraph can follow imports or a feature's package metadata.
-    const lead = body
+    const lead = projectMarkdownContainers(body, 'omit')
       .replace(/<MetaData\b[\s\S]*?\/>/g, '')
-      .replace(/<Callout\b[^>]*>[\s\S]*?<\/Callout>/g, '')
       .replace(/^import [^\n]*$/gm, '')
       .trimStart()
     const paragraph = lead.split(/\n\s*\n/, 1)[0]

@@ -3,6 +3,7 @@ import { structure } from 'fumadocs-core/mdx-plugins/remark-structure'
 import { createFromSource } from 'fumadocs-core/search/server'
 import type { Locale } from '@/i18n/routing'
 import type { SearchResultSource } from '@/lib/guides/search'
+import { projectMarkdownContainers } from '@/lib/docs/markdown-containers'
 import { indexReferenceMembers, normalizeScopedSearchResults, rankSearchResults } from '@/lib/guides/search'
 import { ai, blog, guides, overview, reference, server } from '@/lib/source'
 
@@ -22,9 +23,10 @@ function getSearchHandler(source: SearchResultSource, locale: Locale) {
         const path = page.data.info.fullPath
         let data = referenceStructures.get(path)
         if (!data) {
-          data = page.data
-            .getText('raw')
-            .then((markdown) => indexReferenceMembers(structure(markdown.replace(/^---\n[\s\S]*?\n---\n/, ''))))
+          data = page.data.getText('raw').then((markdown) => {
+            const body = markdown.replace(/^---\n[\s\S]*?\n---\n/, '')
+            return indexReferenceMembers(structure(projectMarkdownContainers(body, 'omit')))
+          })
           referenceStructures.set(path, data)
           data.catch(() => referenceStructures.delete(path))
         }

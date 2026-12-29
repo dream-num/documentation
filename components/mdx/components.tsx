@@ -1,7 +1,6 @@
 import type { MDXComponents } from 'mdx/types'
 import { PlaygroundFrame } from '@/components/playground/playground-frame'
 import { Abbreviation } from './abbreviation'
-import { Callout } from './callout'
 import { Card, Cards } from './cards'
 import { CodeBlockTab, CodeBlockTabs, CodeBlockTabsList, CodeBlockTabsTrigger, InlineCode } from './code-block'
 import { createHeading } from './heading'
@@ -33,7 +32,6 @@ export function getGuidesMDXComponents(components?: MDXComponents): MDXComponent
     Tab,
     Steps,
     Step,
-    Callout,
     Cards,
     Card,
     Mermaid,
