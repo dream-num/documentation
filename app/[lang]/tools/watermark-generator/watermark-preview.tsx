@@ -66,8 +66,8 @@ export function WatermarkPreview({ kind, settings, image, userName }: IWatermark
   }, [kind, settings, image, userName])
 
   return (
-    <div>
-      <div className="relative h-112 overflow-hidden bg-white bg-[linear-gradient(#e5e7eb_1px,transparent_1px),linear-gradient(90deg,#e5e7eb_1px,transparent_1px)] bg-size-[100%_32px,96px_100%]">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative h-[min(22svh,14rem)] overflow-hidden bg-white bg-[linear-gradient(#e5e7eb_1px,transparent_1px),linear-gradient(90deg,#e5e7eb_1px,transparent_1px)] bg-size-[100%_32px,96px_100%] @min-[52rem]/tools:flex-1">
         <canvas ref={canvasRef} className="absolute inset-0 size-full" role="img" aria-label={t('preview')} />
       </div>
       {dense && (

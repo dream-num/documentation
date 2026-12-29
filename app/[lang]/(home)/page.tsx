@@ -6,10 +6,6 @@ import {
   BookTextIcon,
   ChevronRightIcon,
   FerrisWheelIcon,
-  PaletteIcon,
-  ScanSearchIcon,
-  Settings2Icon,
-  StampIcon,
   TagIcon,
 } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
@@ -36,6 +32,7 @@ import { Link } from '@/i18n/navigation'
 import { getBlogSummaries } from '@/lib/blog-index'
 import { formatLocalDate } from '@/lib/dayjs'
 import { stripLocalePrefix } from '@/lib/locale-path'
+import { tools } from '@/lib/tools/navigation'
 import pkg from '@/package.json'
 import iconCatalog from '@/public/assets/icons/catalog.json'
 
@@ -149,13 +146,6 @@ export default async function Page({ params }: IProps) {
       </Link>
     )
   }
-
-  const tools = [
-    { href: '/tools/initialization-generator', icon: Settings2Icon, label: t('tools.initialization-generator') },
-    { href: '/tools/theme-customizer', icon: PaletteIcon, label: t('tools.theme-customizer') },
-    { href: '/tools/snapshot-inspector', icon: ScanSearchIcon, label: t('tools.snapshot-inspector') },
-    { href: '/tools/watermark-generator', icon: StampIcon, label: t('tools.watermark-generator') },
-  ]
 
   return (
     <SiteFrame lang={lang}>
@@ -363,11 +353,11 @@ export default async function Page({ params }: IProps) {
               {t('navigation.tools')}
             </h2>
             <ul className="flex flex-1 items-center justify-between gap-[0.8rem] max-[820px]:grid max-[820px]:grid-cols-2 max-[820px]:gap-x-[0.6rem] max-[820px]:gap-y-0">
-              {tools.map(({ href, icon: Icon, label }) => (
-                <li key={href}>
-                  <Link className={resourceClass} href={href}>
+              {tools.map(({ id, icon: Icon }) => (
+                <li key={id}>
+                  <Link className={resourceClass} href={`/tools/${id}`}>
                     <Icon aria-hidden="true" className="size-[1.15rem]" />
-                    {label}
+                    {t(`tools.${id}`)}
                   </Link>
                 </li>
               ))}

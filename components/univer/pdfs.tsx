@@ -8,7 +8,7 @@ import PdfsUIEnUS from '@univerjs-pro/pdfs-ui/locale/en-US'
 import { mergeLocales } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { useCallback } from 'react'
-import type { IUniverCanvasProps } from './canvas'
+import type { IEditorProps, IUniverCanvasProps } from './canvas'
 import { UniverCanvas } from './canvas'
 import { palette as c, workshop } from './workshop'
 import '@univerjs-pro/pdfs-ui/lib/index.css'
@@ -16,7 +16,7 @@ import '@univerjs-pro/pdfs/facade'
 
 const locales = mergeLocales(PdfsUIEnUS)
 
-export default function PdfsDemo() {
+export default function PdfsDemo({ theme, darkMode }: IEditorProps) {
   const seedPdf = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
     const { name, sessions } = workshop
     const pdf = univerAPI.createPdf({ id: 'pdfs-home-demo', name: name + ' · Participant guide' })
@@ -24,7 +24,7 @@ export default function PdfsDemo() {
     if (!cover) return
 
     const fontFamily = 'Helvetica'
-    const theme = univerAPI.getPdfTableThemePresets().find(({ id }) => id === 'univerNeutralSoftGrid')
+    const tableTheme = univerAPI.getPdfTableThemePresets().find(({ id }) => id === 'univerNeutralSoftGrid')
     const markup = univerAPI.Enum.PdfAnnotationType
     const left = 42
     const width = 511
@@ -57,7 +57,7 @@ export default function PdfsDemo() {
         columnCount: rows[0].length,
         cellTexts: rows.flat(),
       })
-      if (theme) grid.setTheme({ styleId: theme.id, options: { firstRow: true } })
+      if (tableTheme) grid.setTheme({ styleId: tableTheme.id, options: { firstRow: true } })
       rows.forEach((row, i) =>
         row.forEach((_, j) => {
           grid.getCell(i, j).setStyle({
@@ -313,5 +313,5 @@ export default function PdfsDemo() {
     [seedPdf],
   )
 
-  return <UniverCanvas pdf initialize={initialize} locales={locales} />
+  return <UniverCanvas theme={theme} darkMode={darkMode} pdf initialize={initialize} locales={locales} />
 }

@@ -17,7 +17,7 @@ import SlidesEnUS from '@univerjs-pro/slides/locale/en-US'
 import { BooleanNumber, mergeLocales, UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { useCallback } from 'react'
-import type { IUniverCanvasProps } from './canvas'
+import type { IEditorProps, IUniverCanvasProps } from './canvas'
 import { UniverCanvas } from './canvas'
 import { createSlides } from './slides-data'
 import { palette as c, workshop } from './workshop'
@@ -41,7 +41,7 @@ const locales = mergeLocales(
   SlidesTableUIEnUS,
 )
 
-export default function SlidesDemo() {
+export default function SlidesDemo({ theme, darkMode }: IEditorProps) {
   const seedSlides = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
     const presentation = univerAPI.getActivePresentation()!
     const { sessions, waiting } = workshop
@@ -137,5 +137,5 @@ export default function SlidesDemo() {
     [seedSlides],
   )
 
-  return <UniverCanvas initialize={initialize} locales={locales} />
+  return <UniverCanvas theme={theme} darkMode={darkMode} initialize={initialize} locales={locales} />
 }

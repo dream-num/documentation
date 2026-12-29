@@ -2,6 +2,7 @@
 
 import type { ILanguagePack } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
+import type { Theme } from '@univerjs/themes'
 import { UniverLicensePlugin } from '@univerjs-pro/license'
 import { LocaleType, mergeLocales, ThemeService, Univer } from '@univerjs/core'
 import DesignEnUS from '@univerjs/design/locale/en-US'
@@ -73,7 +74,12 @@ class WorkshopColors extends CanvasColorService {
   }
 }
 
-export interface IUniverCanvasProps {
+export interface IEditorProps {
+  theme?: Theme
+  darkMode?: boolean
+}
+
+export interface IUniverCanvasProps extends IEditorProps {
   pdf?: boolean
   initialize: (
     univer: Univer,
@@ -85,20 +91,27 @@ export interface IUniverCanvasProps {
   locales?: ILanguagePack
 }
 
-export function UniverCanvas({ initialize, locales, pdf = false }: IUniverCanvasProps) {
+export function UniverCanvas({ initialize, locales, pdf = false, theme = demoTheme, darkMode }: IUniverCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [steady, setSteady] = useState(false)
   const [error, setError] = useState<Error>()
   const { resolvedTheme } = useTheme()
 
   const apiRef = useRef<FUniver | null>(null)
-  const dark = useRef(false)
-  const themeReady = Boolean(resolvedTheme)
+  const dark = darkMode ?? resolvedTheme === 'dark'
+  const themeReady = darkMode !== undefined || Boolean(resolvedTheme)
+  const latestTheme = useRef(theme)
+  const latestDark = useRef(dark)
 
   useEffect(() => {
-    dark.current = resolvedTheme === 'dark'
-    apiRef.current?.toggleDarkMode(dark.current)
-  }, [resolvedTheme])
+    latestTheme.current = theme
+    apiRef.current?.setTheme(theme)
+  }, [theme])
+
+  useEffect(() => {
+    latestDark.current = dark
+    apiRef.current?.toggleDarkMode(dark)
+  }, [dark])
 
   useEffect(() => {
     if (!themeReady || !containerRef.current) return
@@ -116,8 +129,8 @@ export function UniverCanvas({ initialize, locales, pdf = false }: IUniverCanvas
       if (controller.signal.aborted) return
       try {
         univer = new Univer({
-          darkMode: dark.current,
-          theme: demoTheme,
+          darkMode: latestDark.current,
+          theme: latestTheme.current,
           locale: LocaleType.EN_US,
           locales: {
             [LocaleType.EN_US]: mergeLocales(DesignEnUS, UIEnUS, DocsUIEnUS, DrawingUIEnUS, locales ?? {}),
@@ -192,7 +205,15 @@ export function UniverCanvas({ initialize, locales, pdf = false }: IUniverCanvas
           steady ? 'opacity-100' : 'opacity-35',
         )}
       >
-        <div ref={containerRef} className="home-univer-demo h-full" />
+        <div
+          ref={containerRef}
+          className={clsx(
+            'home-univer-demo h-full [&_header.univer-w-screen]:w-full! [&_header.univer-w-screen]:min-w-0!',
+            pdf &&
+              dark &&
+              '[&_[data-pdf-display-page-id],&_[data-pdf-organizer-page-id]_canvas,&:has([data-pdf-scroll-container])_aside_canvas]:filter-[invert(93%)_hue-rotate(180deg)_brightness(1.09)]',
+          )}
+        />
       </div>
     </div>
   )

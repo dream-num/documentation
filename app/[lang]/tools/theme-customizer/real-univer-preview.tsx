@@ -55,7 +55,8 @@ const DEMO_WORKBOOK_DATA: Partial<IWorkbookData> = {
           2: { v: 128 },
         },
       },
-      columnCount: 8,
+      columnData: { 0: { w: 136 }, 1: { w: 124 }, 2: { w: 140 } },
+      columnCount: 12,
       id: 'theme-preview-sheet',
       name: 'Tokens',
       rowCount: 24,
@@ -196,11 +197,5 @@ export function RealUniverPreview({
     univerRef.current?.__getInjector().get(ThemeService).setDarkMode(darkMode)
   }, [darkMode])
 
-  return (
-    <div
-      className="h-120 overflow-hidden rounded-md border bg-background"
-      data-univer-preview-kind={kind}
-      ref={containerRef}
-    />
-  )
+  return <div className="size-full" ref={containerRef} />
 }
