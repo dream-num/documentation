@@ -10,15 +10,14 @@ import {
 } from '@icons-pack/react-simple-icons'
 import { ArrowRightIcon, ChevronDownIcon, MaximizeIcon, MinimizeIcon, PlayIcon, XIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import dynamic from 'next/dynamic'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Product } from '@/components/site/office-links'
-import Spinner from '@/components/animata/spinner'
 import { productIds, products } from '@/components/site/office-links'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { UniverIcon } from '@/components/univer-icon'
+import { editors } from '@/components/univer/editors'
 import { Link } from '@/i18n/navigation'
 import { ProductSketch } from './product-sketch'
 
@@ -35,23 +34,6 @@ const frameworks = [
     color: 'text-[#29abe2] dark:text-[#62c5ed]',
   },
 ]
-
-function Loading() {
-  return (
-    <div className="grid size-full place-items-center" aria-busy="true">
-      <Spinner />
-    </div>
-  )
-}
-
-const editors = {
-  sheets: dynamic(() => import('@/components/univer/sheets'), { ssr: false, loading: Loading }),
-  docs: dynamic(() => import('@/components/univer/docs'), { ssr: false, loading: Loading }),
-  slides: dynamic(() => import('@/components/univer/slides'), { ssr: false, loading: Loading }),
-  bases: dynamic(() => import('@/components/univer/bases'), { ssr: false, loading: Loading }),
-  boards: dynamic(() => import('@/components/univer/boards'), { ssr: false, loading: Loading }),
-  pdfs: dynamic(() => import('@/components/univer/pdfs'), { ssr: false, loading: Loading }),
-}
 
 const actionClass =
   'pointer-events-auto grid size-8 cursor-pointer place-items-center rounded-[0.3rem] hover:bg-(--tint) hover:text-(--accent-ink) focus-visible:bg-(--tint) focus-visible:text-(--accent-ink)'
@@ -266,7 +248,7 @@ export function Editors() {
                 <XIcon aria-hidden="true" size={16} />
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden dark:[&_[data-pdf-display-page-id],&_[data-pdf-organizer-page-id]_canvas,&:has([data-pdf-scroll-container])_aside_canvas]:filter-[invert(93%)_hue-rotate(180deg)_brightness(1.09)] [&_header.univer-w-screen]:w-full! [&_header.univer-w-screen]:min-w-0!">
+            <div className="min-h-0 flex-1 overflow-hidden">
               <Editor documentMode={layout} />
             </div>
           </div>

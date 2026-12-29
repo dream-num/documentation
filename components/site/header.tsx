@@ -9,7 +9,6 @@ import { ThemeSwitcher } from '@/components/theme-switcher'
 import { Separator } from '@/components/ui/separator'
 import { Link } from '@/i18n/navigation'
 import { routing } from '@/i18n/routing'
-import { clsx } from '@/lib/clsx'
 import { createGuideNavigation, getGuideSdkItems } from '@/lib/guides/navigation'
 import { guideNavigationSource } from '@/lib/guides/navigation-source'
 import { messagesByLocale } from '@/messages'
@@ -34,12 +33,7 @@ export async function SiteHeader({ guideItems, lang, searchScope = 'all', sideba
 
   return (
     <header className="sticky top-0 z-40 shrink-0 border-b border-(--edge) bg-(--paper) text-(--ink) home-palette demo-moving:[view-transition-name:demo-header]">
-      <div
-        className={clsx(
-          'mx-auto flex h-12 items-center gap-1 px-3 sm:gap-2 sm:px-5 lg:gap-3 lg:px-6',
-          sidebar ? 'max-w-384' : 'max-w-300',
-        )}
-      >
+      <div className="site-width flex h-12 items-center gap-1 px-3 sm:gap-2 sm:px-5 lg:gap-3 lg:px-6">
         {sidebar}
         <Link
           aria-label={t('navigation.univer-home')}

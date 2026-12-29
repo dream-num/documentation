@@ -20,7 +20,7 @@ import { BooleanNumber, HorizontalAlign, IUniverInstanceService, mergeLocales, V
 import { FUniver } from '@univerjs/core/facade'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { useCallback } from 'react'
-import type { IUniverCanvasProps } from './canvas'
+import type { IEditorProps, IUniverCanvasProps } from './canvas'
 import { UniverCanvas } from './canvas'
 import { palette as c, workshop } from './workshop'
 import '@univerjs-pro/boards-ui/lib/index.css'
@@ -28,7 +28,7 @@ import '@univerjs-pro/boards/facade'
 
 const locales = mergeLocales(ShapeEditorUIEnUS, InkUIEnUS, BoardsUIEnUS)
 
-export default function BoardsDemo() {
+export default function BoardsDemo({ theme, darkMode }: IEditorProps) {
   const seedBoard = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
     const { name, sessions, waiting } = workshop
     const board = univerAPI.createBoard({ id: 'boards-home-demo', name })
@@ -251,5 +251,5 @@ export default function BoardsDemo() {
     [seedBoard],
   )
 
-  return <UniverCanvas initialize={initialize} locales={locales} />
+  return <UniverCanvas theme={theme} darkMode={darkMode} initialize={initialize} locales={locales} />
 }

@@ -8,7 +8,7 @@ import EmbedUnitUIEnUS from '@univerjs-pro/embed-unit-ui/locale/en-US'
 import { mergeLocales } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { useCallback } from 'react'
-import type { IUniverCanvasProps } from './canvas'
+import type { IEditorProps, IUniverCanvasProps } from './canvas'
 import { UniverCanvas } from './canvas'
 import { palette, workshop } from './workshop'
 import '@univerjs-pro/bases-ui/lib/index.css'
@@ -18,7 +18,7 @@ import '@univerjs-pro/bases-ui/facade'
 
 const locales = mergeLocales(BasesEnUS, BasesUIEnUS, EmbedUnitUIEnUS)
 
-export default function BasesDemo() {
+export default function BasesDemo({ theme, darkMode }: IEditorProps) {
   const seedBase = useCallback((univerAPI: ReturnType<typeof FUniver.newAPI>) => {
     const { name, sessions } = workshop
     const field = univerAPI.Enum.BaseFieldType
@@ -270,5 +270,5 @@ export default function BasesDemo() {
     [seedBase],
   )
 
-  return <UniverCanvas initialize={initialize} locales={locales} />
+  return <UniverCanvas theme={theme} darkMode={darkMode} initialize={initialize} locales={locales} />
 }

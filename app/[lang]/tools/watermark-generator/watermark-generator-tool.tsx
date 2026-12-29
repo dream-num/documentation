@@ -1,6 +1,6 @@
 'use client'
 
-import { RotateCcwIcon } from 'lucide-react'
+import { ArrowUpRightIcon, EyeIcon, RotateCcwIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState } from 'react'
@@ -13,12 +13,15 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Link } from '@/i18n/navigation'
 import { DEFAULT_WATERMARK_SETTINGS, generateWatermarkCode } from '@/lib/tools/watermark-generator'
 
 const WatermarkPreview = dynamic(() => import('./watermark-preview').then((module) => module.WatermarkPreview), {
   ssr: false,
+  loading: () => (
+    <div aria-busy="true" className="h-[min(22svh,14rem)] animate-pulse bg-(--wash) @min-[52rem]/tools:flex-1" />
+  ),
 })
 
 export function WatermarkGeneratorTool() {
@@ -120,37 +123,42 @@ export function WatermarkGeneratorTool() {
   }
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-xl font-semibold">{tools('watermark-generator')}</h1>
-          <p className="text-sm text-muted-foreground">{tools('watermark-generator-description')}</p>
+    <div className="tool-split">
+      <section
+        aria-label={t('settings')}
+        className="tool-settings @max-[52rem]/tools:[&_*]:scroll-mt-[calc(22svh+8rem)]"
+      >
+        <div className="tool-toolbar">
+          <h2 className="font-semibold">{t('settings')}</h2>
+          <Button variant="ghost" size="sm" className="-mr-2 text-muted-foreground" onClick={reset}>
+            <RotateCcwIcon />
+            {t('reset')}
+          </Button>
         </div>
-        <Button variant="outline" size="sm" onClick={reset}>
-          <RotateCcwIcon />
-          {t('reset')}
-        </Button>
-      </header>
-      <div className="grid items-start gap-4 @min-[52rem]/tools:grid-cols-[280px_minmax(0,1fr)]">
-        <section aria-label={t('settings')} className="space-y-4 rounded-md border p-4">
-          <Tabs
-            value={kind}
-            onValueChange={(value) => {
-              setKind(value as WatermarkKind)
-              if (value === 'userInfo' && output === 'facade') setOutput('preset')
-            }}
-          >
-            <TabsList className="w-full" aria-label={t('type')}>
-              {(['text', 'image', 'userInfo'] as const).map((type) => (
-                <TabsTrigger key={type} value={type}>
-                  {t(type)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-
+        <div className="space-y-3 p-3">
+          <div className="flex gap-1 rounded-md bg-(--wash) p-1" role="radiogroup" aria-label={t('type')}>
+            {(['text', 'image', 'userInfo'] as const).map((type) => (
+              <label
+                key={type}
+                className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center justify-center rounded border border-transparent p-1 text-center text-xs text-balance wrap-anywhere text-muted-foreground hover:text-(--ink) has-checked:border-(--edge) has-checked:bg-(--paper) has-checked:font-medium has-checked:text-(--ink) has-focus-visible:outline-2"
+              >
+                <input
+                  type="radio"
+                  name="watermark-type"
+                  className="sr-only"
+                  value={type}
+                  checked={kind === type}
+                  onChange={() => {
+                    setKind(type)
+                    if (type === 'userInfo' && output === 'facade') setOutput('preset')
+                  }}
+                />
+                {t(type)}
+              </label>
+            ))}
+          </div>
           {kind === 'text' && (
-            <div className="space-y-1.5">
+            <div className="grid min-w-0 gap-1">
               <label htmlFor="watermark-content" className="text-xs font-medium">
                 {t('content')}
               </label>
@@ -174,7 +182,7 @@ export function WatermarkGeneratorTool() {
                 />
                 <label htmlFor="watermark-name">{t('name')}</label>
               </div>
-              <div className="space-y-1.5">
+              <div className="grid min-w-0 gap-1">
                 <label htmlFor="watermark-user-name" className="text-xs font-medium">
                   {t('sample-name')}
                 </label>
@@ -190,7 +198,7 @@ export function WatermarkGeneratorTool() {
 
           {kind === 'image' && (
             <div className="space-y-3">
-              <div className="space-y-1.5">
+              <div className="grid min-w-0 gap-1">
                 <label htmlFor="watermark-url" className="text-xs font-medium">
                   {t('url')}
                 </label>
@@ -206,7 +214,7 @@ export function WatermarkGeneratorTool() {
                   aria-invalid={imageFailed}
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="grid min-w-0 gap-1">
                 <label htmlFor="watermark-upload" className="text-xs font-medium">
                   {t('upload')}
                 </label>
@@ -239,7 +247,7 @@ export function WatermarkGeneratorTool() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 {(['width', 'height'] as const).map((dimension) => (
-                  <div key={dimension} className="space-y-1.5">
+                  <div key={dimension} className="grid min-w-0 gap-1">
                     <label htmlFor={`watermark-${dimension}`} className="text-xs font-medium">
                       {t(dimension)} (px)
                     </label>
@@ -276,10 +284,10 @@ export function WatermarkGeneratorTool() {
           )}
 
           {kind !== 'image' && (
-            <fieldset className="space-y-3 border-t pt-3">
-              <legend className="px-1 text-xs font-medium">{t('font')}</legend>
+            <fieldset className="grid gap-2.5 border-t pt-2">
+              <legend className="pr-2 font-semibold">{t('font')}</legend>
               <div className="flex items-end gap-3">
-                <div className="flex-1 space-y-1.5">
+                <div className="grid flex-1 gap-1">
                   <label htmlFor="watermark-font-size" className="text-xs">
                     {t('font-size')} (px)
                   </label>
@@ -299,7 +307,7 @@ export function WatermarkGeneratorTool() {
                   ariaLabel={t('color')}
                   value={font.color}
                   onValueChange={(color) => update(fontKind, { color })}
-                  className="mb-1"
+                  className="size-8"
                 />
               </div>
               <div className="flex flex-wrap gap-4">
@@ -314,7 +322,7 @@ export function WatermarkGeneratorTool() {
                   </div>
                 ))}
               </div>
-              <div className="space-y-1.5">
+              <div className="grid min-w-0 gap-1">
                 <label id="watermark-direction-label" className="text-xs">
                   {t('direction')}
                 </label>
@@ -339,8 +347,8 @@ export function WatermarkGeneratorTool() {
             </fieldset>
           )}
 
-          <fieldset className="space-y-4 border-t pt-3">
-            <legend className="px-1 text-xs font-medium">{t('layout')}</legend>
+          <fieldset className="grid gap-3 border-t pt-2">
+            <legend className="pr-2 font-semibold">{t('layout')}</legend>
             <div className="flex items-center gap-2 text-xs">
               <Checkbox
                 id="watermark-repeat"
@@ -351,7 +359,7 @@ export function WatermarkGeneratorTool() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               {(['x', 'y', 'spacingX', 'spacingY'] as const).map((property) => (
-                <div key={property} className="space-y-1.5">
+                <div key={property} className="grid min-w-0 gap-1">
                   <label htmlFor={`watermark-${property}`} className="text-xs">
                     {t(property)} (px)
                   </label>
@@ -371,7 +379,7 @@ export function WatermarkGeneratorTool() {
               ))}
             </div>
             <div className="space-y-2">
-              <div className="flex justify-between text-xs">
+              <div className="flex justify-between text-xs tabular-nums">
                 <span>{t('rotate')}</span>
                 <output>{config.rotate}°</output>
               </div>
@@ -385,7 +393,7 @@ export function WatermarkGeneratorTool() {
               />
             </div>
             <div className="space-y-2">
-              <div className="flex justify-between text-xs">
+              <div className="flex justify-between text-xs tabular-nums">
                 <span>{t('opacity')}</span>
                 <output>{Math.round(config.opacity * 100)}%</output>
               </div>
@@ -399,63 +407,65 @@ export function WatermarkGeneratorTool() {
               />
             </div>
           </fieldset>
-        </section>
-
-        <div className="min-w-0 space-y-4">
-          <section className="overflow-hidden rounded-md border" aria-label={t('preview')}>
-            <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-              <h2 className="text-sm font-medium">{t('preview')}</h2>
-              <span className="text-xs text-muted-foreground">{t('preview-note')}</span>
+        </div>
+      </section>
+      <div className="flex min-w-0 flex-col @max-[52rem]/tools:contents">
+        <section className="tool-watermark-preview" aria-label={t('preview')}>
+          <div className="tool-toolbar">
+            <h2 className="flex min-h-8 items-center gap-2 font-semibold">
+              <EyeIcon className="size-4 text-(--drawing)" aria-hidden="true" />
+              {t('preview')}
+            </h2>
+            <span className="text-xs text-muted-foreground">{t('preview-note')}</span>
+          </div>
+          {kind === 'image' && !image ? (
+            <div className="home-grid relative isolate grid h-[min(22svh,14rem)] place-items-center p-8 text-center text-sm text-pretty text-muted-foreground @min-[52rem]/tools:flex-1">
+              {t(imagePending ? 'loading' : 'image-empty')}
             </div>
-            {kind === 'image' && !image && (
-              <p className="border-b p-3 text-xs text-muted-foreground">{t('image-empty')}</p>
-            )}
+          ) : (
             <WatermarkPreview kind={kind} settings={settings} image={image} userName={userName} />
-          </section>
-          <section className="overflow-hidden rounded-md border" aria-label={t('output')}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
-              <Select value={output} onValueChange={(value) => value && setOutput(value as WatermarkOutput)}>
-                <SelectTrigger size="sm" aria-label={t('output')}>
-                  <SelectValue>
-                    {output === 'plugin' || output === 'preset'
-                      ? tools(output)
-                      : output === 'json'
-                        ? 'JSON'
-                        : 'Facade API'}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="preset">{tools('preset')}</SelectItem>
-                  <SelectItem value="plugin">{tools('plugin')}</SelectItem>
-                  <SelectItem value="facade" disabled={kind === 'userInfo'}>
-                    Facade API
-                  </SelectItem>
-                  <SelectItem value="json">JSON</SelectItem>
-                </SelectContent>
-              </Select>
-              {canExport && (
-                <FileActions key={`${output}-${code}`} content={code} downloadContent={json} name="watermark.json" />
-              )}
-            </div>
-            <p className="border-b px-3 py-2 text-xs leading-5 text-muted-foreground">
-              {t(output === 'preset' ? 'preset-note' : output === 'facade' ? 'facade-note' : 'plugin-note')}
-            </p>
-            {canExport ? (
-              <CodePreview
-                code={code}
-                language={output === 'json' ? 'json' : 'typescript'}
-                label={t('output')}
-                className="max-h-100"
-              />
-            ) : (
-              <p className="p-4 text-sm text-muted-foreground">{t('image-empty')}</p>
+          )}
+        </section>
+        <Tabs
+          className="min-w-0 shrink-0 gap-0 @min-[52rem]/tools:border-t"
+          value={output}
+          onValueChange={(value) => setOutput(value as WatermarkOutput)}
+        >
+          <div className="tool-toolbar">
+            <TabsList className="tool-tabs" aria-label={t('output')}>
+              <TabsTrigger value="preset">{tools('preset')}</TabsTrigger>
+              <TabsTrigger value="plugin">{tools('plugin')}</TabsTrigger>
+              <TabsTrigger value="facade" disabled={kind === 'userInfo'}>
+                Facade API
+              </TabsTrigger>
+              <TabsTrigger value="json">JSON</TabsTrigger>
+            </TabsList>
+            {canExport && <FileActions key={output} content={code} downloadContent={json} name="watermark.json" />}
+          </div>
+          <TabsContent key={output} value={output} className="min-w-0">
+            {canExport && (
+              <>
+                {output !== 'json' && (
+                  <p className="border-b px-3 py-1.5 text-xs leading-5 text-muted-foreground">
+                    {t(output === 'preset' ? 'preset-note' : output === 'facade' ? 'facade-note' : 'plugin-note')}
+                  </p>
+                )}
+                <CodePreview
+                  code={code}
+                  language={output === 'json' ? 'json' : 'typescript'}
+                  label={t('output')}
+                  className="h-60 @min-[52rem]/tools:h-[clamp(9rem,26dvh,20rem)]"
+                />
+              </>
             )}
-          </section>
+          </TabsContent>
+        </Tabs>
+        <div className="flex shrink-0 border-t px-3 py-2">
           <Link
             href="/guides/sheets/features/watermark"
-            className="inline-block text-xs text-muted-foreground underline underline-offset-4"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-(--ink) hover:underline"
           >
-            {t('documentation')}
+            {t('documentation')} <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
       </div>

@@ -1,83 +1,37 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { PanelLeftCloseIcon, PanelLeftOpenIcon } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useState } from 'react'
-import type { IDocsNavItem } from '@/lib/docs/navigation'
-import { Button } from '@/components/ui/button'
-import { TooltipContent, TooltipRoot, TooltipTrigger } from '@/components/ui/tooltip'
 import { Link, usePathname } from '@/i18n/navigation'
-import { clsx } from '@/lib/clsx'
 import { isPathActive } from '@/lib/locale-path'
+import { tools } from '@/lib/tools/navigation'
 
-export function ToolsWorkspace({ children, items }: { children: ReactNode; items: IDocsNavItem[] }) {
-  const t = useTranslations()
+export function ToolsWorkspace({ children }: { children: ReactNode }) {
+  const t = useTranslations('tools')
   const pathname = usePathname()
-  const [collapsed, setCollapsed] = useState(false)
+  const current = tools.find(({ id }) => isPathActive(pathname, `/tools/${id}`))
 
   return (
-    <div className="container mx-auto flex min-h-[calc(100dvh-3rem)] items-start gap-4 px-4">
-      <aside
-        data-collapsed={collapsed}
-        className="group/tools hidden w-12 shrink-0 self-stretch border-r pr-3 lg:block xl:w-44 xl:data-[collapsed=true]:w-12"
+    <main className="@container/tools tool-workspace site-width min-h-[calc(100dvh-3rem-1px)] bg-(--paper) text-[0.8125rem] text-(--ink) home-palette 2xl:border-x 2xl:border-(--edge)">
+      {current && <h1 className="sr-only">{t(current.id)}</h1>}
+      <nav
+        aria-label={t('section')}
+        className="grid grid-cols-2 gap-px border-b border-(--edge) bg-(--edge) @min-[48rem]/tools:grid-cols-4"
       >
-        <div className="sticky top-12 max-h-[calc(100dvh-3rem)] overflow-y-auto py-5">
-          <div className="mb-2 hidden h-8 items-center justify-between xl:flex">
-            <span className={clsx('px-2 text-xs font-medium text-muted-foreground', collapsed && 'hidden')}>
-              {t('tools.section')}
-            </span>
-            <TooltipRoot>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-8 text-muted-foreground"
-                    aria-label={t(collapsed ? 'tools.expand-navigation' : 'tools.collapse-navigation')}
-                    aria-expanded={!collapsed}
-                    aria-controls="tools-navigation"
-                    onClick={() => setCollapsed(!collapsed)}
-                  />
-                }
-              >
-                {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
-              </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={8}>
-                {t(collapsed ? 'tools.expand-navigation' : 'tools.collapse-navigation')}
-              </TooltipContent>
-            </TooltipRoot>
-          </div>
-          <nav id="tools-navigation" aria-label={t('tools.section')} className="space-y-1">
-            {items.map(
-              (item) =>
-                item.url && (
-                  <TooltipRoot key={item.id}>
-                    <TooltipTrigger
-                      render={
-                        <Link
-                          href={item.url}
-                          aria-label={item.name}
-                          aria-current={isPathActive(pathname, item.url) ? 'page' : undefined}
-                          className="flex min-h-9 items-center gap-2 rounded-md px-2 py-2 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground"
-                        />
-                      }
-                    >
-                      {item.icon}
-                      <span className="hidden min-w-0 group-data-[collapsed=true]/tools:hidden xl:block">
-                        {item.name}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="right" sideOffset={12}>
-                      {item.name}
-                    </TooltipContent>
-                  </TooltipRoot>
-                ),
-            )}
-          </nav>
-        </div>
-      </aside>
-      <main className="@container/tools min-w-0 flex-1 py-5">{children}</main>
-    </div>
+        {tools.map(({ id, icon: Icon }) => (
+          <Link
+            key={id}
+            title={t(`${id}-description`)}
+            href={`/tools/${id}`}
+            aria-current={current?.id === id ? 'page' : undefined}
+            className="relative flex min-h-10 items-center justify-center gap-2 bg-(--paper) px-3 py-1 text-center text-[0.815rem] leading-4 font-medium text-balance wrap-anywhere text-(--secondary-ink) transition-colors hover:bg-(--wash) hover:text-(--ink) focus-visible:z-2 focus-visible:outline-2 focus-visible:-outline-offset-2 aria-[current]:bg-(--wash) aria-[current]:text-(--ink) aria-[current]:after:absolute aria-[current]:after:inset-x-0 aria-[current]:after:bottom-0 aria-[current]:after:h-0.5 aria-[current]:after:bg-current max-sm:justify-start max-sm:gap-1.5 max-sm:px-2.5 max-sm:text-left max-sm:text-xs"
+          >
+            <Icon className="size-[1.05rem] shrink-0 stroke-[1.65]" aria-hidden="true" />
+            {t(id)}
+          </Link>
+        ))}
+      </nav>
+      {children}
+    </main>
   )
 }
