@@ -6,6 +6,7 @@ import { CodeBlockTab, CodeBlockTabs, CodeBlockTabsList, CodeBlockTabsTrigger, I
 import { createHeading } from './heading'
 import { DocsImage } from './image'
 import { InstallTabs, PackageInstallPre } from './install-tabs'
+import { DocsListItem } from './list-item'
 import { Mermaid } from './mermaid'
 import { MetaData } from './meta-data'
 import { Step, Steps } from './steps'
@@ -19,6 +20,7 @@ export function getGuidesMDXComponents(components?: MDXComponents): MDXComponent
     h4: createHeading('h4'),
     abbr: Abbreviation,
     img: DocsImage,
+    li: DocsListItem,
     table: DocsTable,
     ConfigKey,
     pre: PackageInstallPre,

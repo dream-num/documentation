@@ -101,14 +101,16 @@ export default defineConfig({
   mdx: {
     extensions: {
       abbreviations: true,
-      containers: { names: ['note', 'info', 'warning', 'error'] },
+      containers: { names: ['note', 'info', 'warning', 'error', 'details'] },
       definitionLists: true,
       emphasisDots: true,
       figures: { caption: 'title' },
       headingIds: true,
       subscripts: true,
       superscripts: true,
+      taskLists: true,
     },
-    namespaceFootnotes: false,
+    // Single dollars belong to spreadsheet references like $A$1.
+    math: { singleDollar: false },
   },
 })

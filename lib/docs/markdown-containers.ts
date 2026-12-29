@@ -1,50 +1,69 @@
 interface IOpenContainer {
   start: number
+  heading: number
   indent: string
   fence: string
-  label: string
+  type: string
+  title: string
 }
 
-// Reference search and the Markdown exporter read source text before Amamo renders its containers.
-export function projectMarkdownContainers(source: string, mode: 'omit' | 'quote') {
-  if (!source.includes(':::')) return source
-
-  const output: string[] = []
-  const containers: IOpenContainer[] = []
+// Match only closed containers outside code. Inner blocks finish first.
+function* readContainers(lines: string[]) {
+  const stack: IOpenContainer[] = []
   let codeFence: string | undefined
+  let heading = -1
 
-  for (const line of source.split('\n')) {
+  for (const [index, line] of lines.entries()) {
     const marker = line.trimStart()
     if (codeFence) {
       if (marker.startsWith(codeFence) && /^(`+|~+)\s*$/.test(marker)) codeFence = undefined
     } else if (marker.startsWith(':::')) {
-      const open = /^([ \t]*)(:{3,})[ \t]*(note|info|warning|error)(?:[ \t]+(.*))?\s*$/i.exec(line)
-      const current = containers.at(-1)
+      const open = /^([ \t]*)(:{3,})[ \t]*(note|info|warning|error|details)(?:[ \t]+(.*))?\s*$/.exec(line)
+      const current = stack.at(-1)
       if (open) {
         const [, indent, fence, type, title] = open
-        const label = [type.toUpperCase(), title?.trim()].filter(Boolean).join(': ')
-        containers.push({ start: output.length, indent, fence, label })
+        stack.push({ start: index, heading, indent, fence, type, title: title?.trim() ?? '' })
       } else if (current && marker.startsWith(current.fence) && /^:+\s*$/.test(marker)) {
-        containers.pop()
-        // Keep the original opening line until a matching closing fence is found.
-        const block = output.splice(current.start)
-        if (mode === 'quote') {
-          const { indent, label } = current
-          output.push(`${indent}> [!${label}]`)
-          const body = block
-            .slice(1)
-            .map((text) => (text.startsWith(indent) ? text.slice(indent.length) : text))
-            .join('\n')
-            .trim()
-          for (const text of body.split('\n')) output.push(`${indent}> ${text}`)
-        }
-        continue
+        stack.pop()
+        yield { ...current, end: index }
       }
     } else {
+      if (/^#{1,6}\s+/.test(marker)) heading++
       codeFence = /^(`{3,}|~{3,})/.exec(marker)?.[0]
     }
-    output.push(line)
   }
+}
 
-  return output.join('\n')
+// The compiler indexes container bodies but skips their titles. Link to the enclosing section.
+export function readContainerTitles(source: string, headings: readonly { id: string }[]) {
+  if (!source.includes(':::')) return []
+  const titles = []
+  for (const { title, heading } of readContainers(source.split('\n'))) {
+    if (title) titles.push({ content: title, heading: headings[heading]?.id })
+  }
+  return titles
+}
+
+export function projectMarkdownContainers(source: string, mode: 'omit' | 'quote') {
+  if (!source.includes(':::')) return source
+  const lines = source.split('\n')
+  const output: (string | undefined)[] = [...lines]
+  for (const { start, end, indent, title, type } of readContainers(lines)) {
+    const body = output.slice(start + 1, end).filter((line) => line !== undefined)
+    output.fill(undefined, start, end + 1)
+    if (mode === 'omit') continue
+
+    const content = body
+      .map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line))
+      .join('\n')
+      .trim()
+    if (type === 'details') {
+      const expanded = title ? `#### ${title}\n\n${content}` : content
+      output[start] = indent ? expanded.replace(/^/gm, indent) : expanded
+    } else {
+      const label = [type.toUpperCase(), title].filter(Boolean).join(': ')
+      output[start] = [`[!${label}]`, ...content.split('\n')].map((line) => `${indent}> ${line}`).join('\n')
+    }
+  }
+  return output.filter((line) => line !== undefined).join('\n')
 }
