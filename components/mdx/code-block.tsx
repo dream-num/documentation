@@ -16,6 +16,7 @@ import { CodeXml } from 'lucide-react'
 import { isValidElement } from 'react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { clsx } from '@/lib/clsx'
+import { readCodeExample } from '@/lib/docs/code-example'
 import { CollapsibleCode } from './collapsible-code'
 import { CopyCodeButton } from './copy-code-button'
 
@@ -105,17 +106,6 @@ export function CodeBlock({
   title,
   ...props
 }: CodeBlockProps) {
-  function extractText(node: ReactNode): string {
-    if (typeof node === 'string' || typeof node === 'number') return String(node)
-    if (Array.isArray(node)) return node.map(extractText).join('')
-    if (node && typeof node === 'object' && 'props' in node) {
-      const props = node.props as { children?: ReactNode; className?: string }
-      const text = extractText(props.children)
-      return props.className?.split(/\s+/).includes('line') ? `${text}\n` : text
-    }
-    return ''
-  }
-
   function findLanguage(node: ReactNode): string | undefined {
     const nodes = Array.isArray(node) ? node : [node]
 
@@ -157,7 +147,7 @@ export function CodeBlock({
     return labels[language] ?? language.toUpperCase()
   }
 
-  const code = extractText(children).trim()
+  const { code, lineCount, defaultExpanded } = readCodeExample(children)
   const languageName = dataLanguage ?? className?.match(/(?:^|\s)language-(\S+)/)?.[1] ?? findLanguage(children)
   const language = formatLanguage(languageName)
   const languageIcons: Record<string, typeof SiTypescript> = {
@@ -197,7 +187,7 @@ export function CodeBlock({
         </span>
         <CopyCodeButton code={code} />
       </div>
-      <CollapsibleCode collapsible={code.split(/\r?\n/).length > 20}>
+      <CollapsibleCode collapsible={lineCount > 20} defaultExpanded={defaultExpanded}>
         <pre
           className={clsx(
             'min-w-full overflow-x-auto py-3.5 font-mono text-[13px]/5 [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit',

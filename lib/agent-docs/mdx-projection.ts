@@ -6,9 +6,10 @@ import { mdxPreset } from 'fumadocs-core/content/mdx/preset-runtime'
 import { remarkLLMs } from 'fumadocs-core/mdx-plugins/remark-llms'
 import { replaceSource } from 'fumadocs-core/mdx-plugins/stringifier'
 import { buildInstallCommand, PACKAGE_MANAGERS } from '../../components/mdx/install-command'
+import { cleanCodeAnnotations } from '../docs/code-example'
+import { readDefinitionList } from '../docs/definition-list'
 import { projectMarkdownContainers } from '../docs/markdown-containers'
 import { PACKAGE_HEADLESS_SUPPORT } from '../docs/package-headless-support'
-import { readReferenceParameters } from '../docs/reference-parameters'
 
 type MarkdownNode = Parameters<NonNullable<LLMsOptions['filterElement']>>[0]
 type MdxElement = Extract<MarkdownNode, { type: 'mdxJsxFlowElement' | 'mdxJsxTextElement' }>
@@ -42,7 +43,6 @@ const AGENT_HTML_ELEMENTS = new Set([
   'a',
   'br',
   'code',
-  'details',
   'div',
   'figure',
   'figcaption',
@@ -53,7 +53,6 @@ const AGENT_HTML_ELEMENTS = new Set([
   'u',
   'span',
   'strong',
-  'summary',
 ])
 const AGENT_IMAGE_SOURCE = 'agent-image:'
 
@@ -139,11 +138,21 @@ function remarkAgentMdx() {
     const source = String(file)
 
     function visit(node: MarkdownNode) {
-      // CommonMark readers need a list to keep each parameter with its type and description.
-      if (node.type === 'paragraph' && node.position && node.children[0]?.type === 'inlineCode') {
-        const parameters = readReferenceParameters(source.slice(node.position.start.offset, node.position.end.offset))
-        if (parameters) {
-          replaceSource(file, node, parameters.map((parameter) => `- ${parameter}`).join('\n'))
+      if (
+        node.type === 'code' &&
+        node.position &&
+        node.value.includes('[!code ') &&
+        /^(?:ts|tsx|typescript|js|jsx|javascript)$/.test(node.lang ?? '')
+      ) {
+        const raw = source.slice(node.position.start.offset, node.position.end.offset)
+        replaceSource(file, node, cleanCodeAnnotations(raw))
+        return
+      }
+      // Keep terms and their descriptions together in CommonMark readers.
+      if (node.type === 'paragraph' && node.position) {
+        const entries = readDefinitionList(source.slice(node.position.start.offset, node.position.end.offset))
+        if (entries) {
+          replaceSource(file, node, entries.map((entry) => `- ${entry}`).join('\n'))
           return
         }
       }
@@ -570,7 +579,6 @@ function stringifyAgentMdx(node: MdxElement, stringifier: Stringifier): string {
     case 'figure':
     case 'figcaption':
     case 'p':
-    case 'details':
     case 'div':
     case 'u':
     case 'span':
@@ -583,8 +591,6 @@ function stringifyAgentMdx(node: MdxElement, stringifier: Stringifier): string {
     }
     case 'strong':
       return `**${children}**`
-    case 'summary':
-      return `#### ${children}`
     default:
       throw new Error(`Agent Markdown has no renderer for <${name}>`)
   }

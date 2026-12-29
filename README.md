@@ -65,4 +65,12 @@ Office SDK pages in `content/docs` are maintained in all eight site languages. K
 
 For notices in MDX, use an `@amamo/mdx` container. Start with `:::note`, `:::info`, `:::warning`, or `:::error` and an optional title on the same line. Close the block with `:::` on its own line. Leave a blank line after a list so the closing fence stays outside the last list item.
 
+Use `:::details` with a localized summary for optional instructions and long tables. Keep required steps and warnings visible. For an existing fragment link, keep its ID on a wrapper around the container.
+
+- Define abbreviations used in the page with `*[OT]: Operational Transformation`. Translate the explanation for each locale.
+- For a glossary, put each term on a line followed by `: ` and its definition on the next line. Keep related entries together without blank lines.
+- Use `- [ ]` for checks the reader can perform. Progress is stored in the browser for each page and item.
+- Use `$$` on separate lines around a display formula. Single dollar signs are reserved for literal text such as `$A$1`.
+- In JavaScript and TypeScript examples, use `// [!code highlight]` for a key line, `focus` for a short excerpt, and `warning` or `error` for a risk or failure path. In migration examples, mark old lines with `// [!code --]` and replacements with `// [!code ++]`. Copy and Markdown export include only the resulting code.
+
 For more information about contributing to Web SDK, see the [main repository](https://github.com/dream-num/univer).

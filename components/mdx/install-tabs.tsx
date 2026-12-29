@@ -1,5 +1,5 @@
-import type { ComponentProps, ReactNode } from 'react'
-import { isValidElement } from 'react'
+import type { ComponentProps } from 'react'
+import { readCodeExample } from '@/lib/docs/code-example'
 import type { InstallCommandOverride, PackageManager } from './install-command'
 import { CodeBlock } from './code-block'
 import { buildInstallCommand, PACKAGE_MANAGERS } from './install-command'
@@ -20,28 +20,17 @@ export function InstallTabs({ dev = false, overrides, packages }: IInstallTabsPr
 }
 
 export function PackageInstallPre({ className, children, ...props }: ComponentProps<'pre'>) {
-  function extractText(node: ReactNode): string {
-    if (typeof node === 'string' || typeof node === 'number') return String(node)
-    if (Array.isArray(node)) return node.map(extractText).join('')
-    if (!isValidElement<{ className?: unknown; children?: ReactNode }>(node)) return ''
-
-    const text = extractText(node.props.children)
-
-    return typeof node.props.className === 'string' && node.props.className.split(/\s+/).includes('line')
-      ? `${text}\n`
-      : text
-  }
-
   const isPackageInstall = className?.split(/\s+/).includes('language-package-install')
-  const packages = extractText(children)
-    .trim()
-    .split('\n')
-    .map((line) => line.match(/^npm install\s+(.+)$/)?.[1])
+  if (isPackageInstall) {
+    const packages = readCodeExample(children)
+      .code.trim()
+      .split('\n')
+      .map((line) => line.match(/^npm install\s+(.+)$/)?.[1])
 
-  if (isPackageInstall && packages.every((packageGroup): packageGroup is string => Boolean(packageGroup))) {
-    return <InstallTabs packages={packages} />
+    if (packages.every((packageGroup): packageGroup is string => Boolean(packageGroup))) {
+      return <InstallTabs packages={packages} />
+    }
   }
-
   return (
     <CodeBlock className={className} {...props}>
       {children}

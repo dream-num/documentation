@@ -7,9 +7,17 @@ import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { clsx } from '@/lib/clsx'
 
-export function CollapsibleCode({ children, collapsible }: { children: ReactNode; collapsible: boolean }) {
+export function CollapsibleCode({
+  children,
+  collapsible,
+  defaultExpanded,
+}: {
+  children: ReactNode
+  collapsible: boolean
+  defaultExpanded: boolean
+}) {
   const t = useTranslations('common')
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const contentId = useId()
 
   if (!collapsible) return children

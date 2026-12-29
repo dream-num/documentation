@@ -7,6 +7,8 @@ import type { IGeneratedDocument } from '@/.amamo-mdx/collections.mjs'
 import type { IAmamoMetaData, IFileInfo } from './amamo-metadata'
 import { renderAgentMarkdown } from './agent-docs/mdx-projection'
 import { createAmamoMetadataSource } from './amamo-metadata'
+import { readDefinitionList } from './docs/definition-list'
+import { readContainerTitles } from './docs/markdown-containers'
 
 type AmamoModule<TFrontmatter> = Awaited<ReturnType<IGeneratedDocument['load']>> & {
   default: MDXContent
@@ -25,18 +27,24 @@ export interface IAmamoDocument<TFrontmatter extends PageData> extends IGenerate
   readonly load: () => Promise<AmamoModule<TFrontmatter>>
 }
 
-function toFumadocsStructuredData(data: IStructuredData): StructuredData {
+function toFumadocsStructuredData(data: IStructuredData, source: string): StructuredData {
   return {
-    contents: data.contents.map(({ content, heading }) => ({
-      // Search uses the compiler's plain text, which retains inline MDX delimiters.
-      content: content
-        .replace(/《《([^《》\n]+)》》/g, '$1')
-        .replace(/(?<!~)~([A-Za-z0-9]+)~(?!~)/g, (_, index: string) =>
-          index.replace(/\d/g, (digit) => '₀₁₂₃₄₅₆₇₈₉'[Number(digit)]),
-        )
-        .replace(/\^([A-Za-z0-9]+)\^/g, '^$1'),
-      heading,
-    })),
+    contents: [...data.contents, ...readContainerTitles(source, data.headings)].flatMap(({ content, heading }) => {
+      const entries = readDefinitionList(content)
+      if (entries) return entries.map((entry) => ({ content: entry, heading }))
+      return [
+        {
+          // Search uses the compiler's plain text, which retains inline MDX delimiters.
+          content: content
+            .replace(/《《([^《》\n]+)》》/g, '$1')
+            .replace(/(?<!~)~([A-Za-z0-9]+)~(?!~)/g, (_, index: string) =>
+              index.replace(/\d/g, (digit) => '₀₁₂₃₄₅₆₇₈₉'[Number(digit)]),
+            )
+            .replace(/\^([A-Za-z0-9]+)\^/g, '^$1'),
+          heading,
+        },
+      ]
+    }),
     headings: data.headings,
   }
 }
@@ -66,7 +74,8 @@ export async function createAmamoSource<TFrontmatter extends PageData>(
         ...file.data,
         load,
         async structuredData() {
-          return toFumadocsStructuredData((await load()).structuredData)
+          const [page, source] = await Promise.all([load(), readSource()])
+          return toFumadocsStructuredData(page.structuredData, source)
         },
         async getText(type: 'processed' | 'raw') {
           const source = await readSource()
