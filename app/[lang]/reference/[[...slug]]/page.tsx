@@ -3,7 +3,6 @@ import { notFound } from 'next/navigation'
 import { AgentDocsLinks } from '@/components/agent-docs-links'
 import { DocsArticle } from '@/components/docs-shell/article'
 import { DocsShellPageLayout } from '@/components/docs-shell/layout'
-import { Callout } from '@/components/mdx/callout'
 import { getGuidesMDXComponents } from '@/components/mdx/components'
 import { ReferenceMemberIndex } from '@/components/reference/member-index'
 import { SponsorCard } from '@/components/sponsor-card'
@@ -76,7 +75,7 @@ export default async function Page({ params }: IProps) {
           className="[&_td:first-child_code]:break-normal [&_td:first-child_code]:whitespace-nowrap"
         >
           {lang !== 'en-US' && !page.data.info.path.endsWith(`.${lang}.mdx`) && (
-            <Callout>{t('reference-language-notice')}</Callout>
+            <div data-container="info">{t('reference-language-notice')}</div>
           )}
           {hasMemberIndex && members.length > 0 && <ReferenceMemberIndex key={page.url} items={members} />}
           <MDXContent

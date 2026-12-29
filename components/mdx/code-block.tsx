@@ -180,10 +180,7 @@ export function CodeBlock({
   const displayTitle = title ?? metadataTitle
 
   return (
-    <div
-      className="group relative my-5 overflow-hidden rounded-lg border border-(--separator) bg-(--code)"
-      data-code-block
-    >
+    <div className="group relative my-5 overflow-hidden rounded-lg border border-(--separator) bg-card" data-code-block>
       <div className="flex h-9 items-center justify-between gap-2 border-b border-(--separator) bg-docs-panel-head pr-1.5 pl-3">
         <span className="inline-flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
           <LanguageIcon aria-hidden="true" className="size-3.5 shrink-0" />

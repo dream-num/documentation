@@ -6,6 +6,7 @@ import { mdxPreset } from 'fumadocs-core/content/mdx/preset-runtime'
 import { remarkLLMs } from 'fumadocs-core/mdx-plugins/remark-llms'
 import { replaceSource } from 'fumadocs-core/mdx-plugins/stringifier'
 import { buildInstallCommand, PACKAGE_MANAGERS } from '../../components/mdx/install-command'
+import { projectMarkdownContainers } from '../docs/markdown-containers'
 import { PACKAGE_HEADLESS_SUPPORT } from '../docs/package-headless-support'
 import { readReferenceParameters } from '../docs/reference-parameters'
 
@@ -19,7 +20,6 @@ interface IEstreeNode {
 }
 
 const AGENT_MDX_ELEMENTS = new Set([
-  'Callout',
   'Card',
   'Cards',
   'CodeBlockTab',
@@ -520,12 +520,6 @@ function stringifyAgentMdx(node: MdxElement, stringifier: Stringifier): string {
   const children = stringifier.inner(node).trim()
 
   switch (name) {
-    case 'Callout': {
-      const label = [getString(attributes, 'type')?.toUpperCase() ?? 'NOTE', getString(attributes, 'title')]
-        .filter(Boolean)
-        .join(': ')
-      return `> [!${label}]\n${indent(children, '> ')}`
-    }
     case 'Card': {
       const title = getString(attributes, 'title') ?? (children || 'Documentation')
       const href = getString(attributes, 'href')
@@ -613,5 +607,5 @@ export async function renderAgentMarkdown(source: string, filePath: string) {
   if (typeof file.data.markdown !== 'string') {
     throw new Error(`Agent Markdown was not generated for ${filePath}`)
   }
-  return file.data.markdown
+  return projectMarkdownContainers(file.data.markdown, 'quote')
 }

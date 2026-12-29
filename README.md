@@ -63,4 +63,6 @@ We welcome contributions to the documentation. Please ensure your changes follow
 
 Office SDK pages in `content/docs` are maintained in all eight site languages. Keep translated feature catalogs aligned with the English source, including category order, support states, open-source flags, links, and chart previews. Preserve SDK/API identifiers and existing fragment links when translating.
 
+For notices in MDX, use an `@amamo/mdx` container. Start with `:::note`, `:::info`, `:::warning`, or `:::error` and an optional title on the same line. Close the block with `:::` on its own line. Leave a blank line after a list so the closing fence stays outside the last list item.
+
 For more information about contributing to Web SDK, see the [main repository](https://github.com/dream-num/univer).
