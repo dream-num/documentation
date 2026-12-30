@@ -40,7 +40,6 @@ const labels = {
     version: '适用版本',
     preview: '预览中，尚未发布',
     api: '相关接口或配置',
-    label: '错误码查询',
   },
   en: {
     title: 'SDK error lookup',
@@ -78,7 +77,6 @@ const labels = {
     version: 'SDK version',
     preview: 'Preview · Not released',
     api: 'Interface or setting',
-    label: 'Error codes',
   },
 } as const
 

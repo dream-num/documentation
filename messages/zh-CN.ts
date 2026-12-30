@@ -214,6 +214,7 @@ const zhCNMessages = {
     'current-locale': '当前',
     products: '产品',
     reference: 'API 参考',
+    'error-lookup': '错误码查询',
     showcase: '在线演示',
     tools: '工具',
     documentation: '文档',

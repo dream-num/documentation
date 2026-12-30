@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { FileSearchIcon } from 'lucide-react'
 import { hasLocale } from 'next-intl'
 import { getTranslations } from 'next-intl/server'
 import { notFound } from 'next/navigation'
@@ -17,6 +18,15 @@ export default async function Layout({ params, children }: IProps) {
   if (!hasLocale(routing.locales, lang)) notFound()
   const t = await getTranslations({ locale: lang })
   const navigation = createDocsNavigation(reference.pageTree[lang], '')
+  // Keep the lookup shortcut out of the previous/next sequence for API articles.
+  navigation.items.splice(1, 0, {
+    id: '/errors',
+    type: 'link',
+    name: t('navigation.error-lookup'),
+    url: '/errors',
+    icon: <FileSearchIcon />,
+    children: [],
+  })
 
   return (
     <DocsShellLayout lang={lang} navigation={navigation} searchScope="reference" title={t('navigation.reference')}>

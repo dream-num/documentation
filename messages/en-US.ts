@@ -217,6 +217,7 @@ const enUSMessages = {
     'current-locale': 'Current',
     products: 'Products',
     reference: 'API Reference',
+    'error-lookup': 'Error code lookup',
     showcase: 'Showcase',
     tools: 'Tools',
     documentation: 'Documentation',

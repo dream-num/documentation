@@ -219,6 +219,7 @@ const koKRMessages = {
     'current-locale': '현재',
     products: '제품',
     reference: 'API 참조',
+    'error-lookup': '오류 코드 조회',
     showcase: '쇼케이스',
     tools: '도구',
     documentation: '문서',

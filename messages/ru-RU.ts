@@ -220,6 +220,7 @@ const ruRUMessages = {
     'current-locale': 'Текущий',
     products: 'Продукты',
     reference: 'Справочник API',
+    'error-lookup': 'Коды ошибок',
     showcase: 'Примеры',
     tools: 'Инструменты',
     documentation: 'Документация',

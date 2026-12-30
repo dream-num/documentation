@@ -221,6 +221,7 @@ const frFRMessages = {
     'current-locale': 'Langue actuelle',
     products: 'Produits',
     reference: "Référence de l'API",
+    'error-lookup': "Codes d'erreur",
     showcase: 'Démonstrations',
     tools: 'Outils',
     documentation: 'Documentation',
