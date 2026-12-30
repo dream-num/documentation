@@ -1,9 +1,10 @@
 import type { StructuredData } from 'fumadocs-core/mdx-plugins/remark-structure'
 import type { SortedResult } from 'fumadocs-core/search'
+import type { MdxCollection } from '@/lib/agent-docs/links'
 import { readDefinitionList } from '../docs/definition-list'
 
-export type SearchScope = 'all' | 'overview' | 'guides' | 'server' | 'ai' | 'reference' | 'blog'
-export type SearchResultSource = Exclude<SearchScope, 'all'>
+export type SearchScope = 'all' | MdxCollection
+export type SearchResultSource = MdxCollection
 
 export interface IScopedSearchResult {
   id: string
@@ -104,7 +105,7 @@ export function normalizeScopedSearchResults(
   return [...pages.values()]
 }
 
-export function rankSearchResults(groups: IScopedSearchResult[][], query: string): IScopedSearchResult[] {
+export function rankSearchResults<T extends Pick<IScopedSearchResult, 'title'>>(groups: T[][], query: string): T[] {
   const term = query.toLocaleLowerCase().replace(/\(\)$/, '')
   return groups
     .flatMap((results) => results.map((result, index) => ({ result, index })))

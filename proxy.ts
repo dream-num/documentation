@@ -2,16 +2,25 @@ import type { NextRequest } from 'next/server'
 import createMiddleware from 'next-intl/middleware'
 import { NextResponse } from 'next/server'
 import { routing } from '@/i18n/routing'
+import { agentDocsCollections } from '@/lib/agent-docs/links'
 import { withHttpsAlternateLinks } from '@/lib/docs/alternate-links'
 import { resolveLegacyDocsPath } from '@/lib/docs/legacy-redirects'
+import { errorLocales } from '@/lib/errors/labels'
 import { withLocale } from '@/lib/locale-path'
 
 const intlMiddleware = createMiddleware(routing)
+const errorMiddleware = createMiddleware({
+  defaultLocale: 'en-US',
+  localeCookie: routing.localeCookie,
+  localePrefix: 'as-needed',
+  locales: errorLocales,
+})
+const errorPath = new RegExp(`^/(?:(${routing.locales.join('|')})/)?errors(?:/|$)`)
 const defaultLocalePath = new RegExp(`^/${routing.defaultLocale}(/.*)?$`)
 const guidesRootPath = new RegExp(`^/(?:(${routing.locales.join('|')})/)?guides/?$`)
 const showcasePath = new RegExp(`^/(?:(${routing.locales.join('|')})/)?((?:showcase|playground)(?:/.*)?)$`)
 const agentDocsPath = new RegExp(
-  `^/(?:(?:(${routing.locales.join('|')})/))?(llms(?:-full)?\\.txt|(?:overview|guides|server|ai|reference|blog)(?:\\.md|/llms\\.txt|/.+\\.md))$`,
+  `^/(?:(?:(${routing.locales.join('|')})/))?(llms(?:-full)?\\.txt|(?:${agentDocsCollections.join('|')})(?:\\.md|/llms\\.txt|/.+\\.md))$`,
 )
 
 export default function proxy(request: NextRequest) {
@@ -51,7 +60,15 @@ export default function proxy(request: NextRequest) {
 
   const match = request.nextUrl.pathname.match(agentDocsPath)
   if (!match) {
-    const response = intlMiddleware(request)
+    const errorRoute = request.nextUrl.pathname.match(errorPath)
+    if (errorRoute) {
+      // Normalize before Next caches a redirect beside the prerendered uppercase page.
+      const url = request.nextUrl.clone()
+      if (errorRoute[1] && errorRoute[1] !== 'zh-CN') url.pathname = url.pathname.slice(errorRoute[1].length + 1)
+      url.pathname = url.pathname.replace(/\/u(\d{5})$/, '/U$1')
+      if (url.pathname !== request.nextUrl.pathname) return NextResponse.redirect(url)
+    }
+    const response = errorRoute ? errorMiddleware(request) : intlMiddleware(request)
     const link = response.headers.get('link')
     if (link) response.headers.set('link', withHttpsAlternateLinks(link))
     return response

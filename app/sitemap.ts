@@ -1,4 +1,6 @@
 import type { MetadataRoute } from 'next'
+import { errorLocales } from '@/lib/errors/labels'
+import { codes } from '@/lib/errors/lookup'
 import { getContentLocale, stripLocalePrefix, withLocale } from '@/lib/locale-path'
 import { getActiveBlogPage, getActiveBlogParams, reference, sdkSources } from '@/lib/source'
 
@@ -33,5 +35,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
       ? [{ url: `${DOCS_ORIGIN}${withLocale(lang, stripLocalePrefix(page.url))}` }]
       : []
   })
-  return [{ url: `${DOCS_ORIGIN}/` }, ...docs, ...blog]
+  const errors = errorLocales.flatMap((lang) => {
+    const url = `${DOCS_ORIGIN}${withLocale(lang, '/errors')}`
+    return [{ url }].concat(codes.map((code) => ({ url: `${url}/${code}` })))
+  })
+  return [{ url: `${DOCS_ORIGIN}/` }, ...docs, ...blog, ...errors]
 }

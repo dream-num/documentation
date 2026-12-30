@@ -31,8 +31,9 @@ import { sdkSections } from '@/components/site/office-links'
 import { Link } from '@/i18n/navigation'
 import { getBlogSummaries } from '@/lib/blog-index'
 import { formatLocalDate } from '@/lib/dayjs'
+import { getErrorLabels } from '@/lib/errors/labels'
 import { stripLocalePrefix } from '@/lib/locale-path'
-import { tools } from '@/lib/tools/navigation'
+import { toolHref, tools } from '@/lib/tools/navigation'
 import pkg from '@/package.json'
 import iconCatalog from '@/public/assets/icons/catalog.json'
 
@@ -355,9 +356,9 @@ export default async function Page({ params }: IProps) {
             <ul className="flex flex-1 items-center justify-between gap-[0.8rem] max-[820px]:grid max-[820px]:grid-cols-2 max-[820px]:gap-x-[0.6rem] max-[820px]:gap-y-0">
               {tools.map(({ id, icon: Icon }) => (
                 <li key={id}>
-                  <Link className={resourceClass} href={`/tools/${id}`}>
+                  <Link className={resourceClass} href={toolHref(id)}>
                     <Icon aria-hidden="true" className="size-[1.15rem]" />
-                    {t(`tools.${id}`)}
+                    {id === 'error-lookup' ? getErrorLabels(lang).label : t(`tools.${id}`)}
                   </Link>
                 </li>
               ))}

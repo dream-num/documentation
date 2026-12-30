@@ -35,7 +35,8 @@ export function PrimaryNavigation({ sdks }: { sdks: INavigationItem[] }) {
     { href: '/blog', label: t('blog') },
     { href: lang === 'zh-CN' ? 'https://office.univer.ai/zh-CN' : 'https://office.univer.ai', label: t('showcase') },
   ]
-  const currentPath = pathname === '/playground/theme-customizer' ? '/tools/theme-customizer' : pathname
+  const currentPath =
+    pathname === '/playground/theme-customizer' || isPathActive(pathname, '/errors') ? '/tools' : pathname
   const current = items.find(({ activeHref, href }) => isPathActive(currentPath, activeHref ?? href))
   const close = () => setOpen(false)
 
