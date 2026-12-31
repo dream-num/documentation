@@ -691,18 +691,6 @@ export const catalog = {
     action: 'fail',
     summary: 'Invalid crosshair highlight color.',
   },
-  U15901: {
-    owner: '@univerjs/design',
-    member: 'Design.RadioOptionValueRequired',
-    action: 'fail',
-    summary: 'Radio menu option has no value.',
-  },
-  U15902: {
-    owner: '@univerjs/design',
-    member: 'Design.InvalidColorPickerValue',
-    action: 'report',
-    summary: 'Invalid color picker value.',
-  },
   U16301: {
     owner: '@univerjs/drawing',
     member: 'Drawing.InvalidAttachmentUploadResult',

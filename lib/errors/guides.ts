@@ -2001,41 +2001,6 @@ export const guides = {
     after:
       "const token = { color: '#336699', alpha: 0.5 }\ntheme.setTheme({ ...theme.getCurrentTheme(), crosshair: token })\nresolveCrosshairHighlightColor(theme, 'crosshair')",
   },
-  U15901: {
-    api: 'DropdownMenu',
-    zh: {
-      title: '单选菜单项缺少值',
-      why: '下拉菜单的单选组中有选项缺少 value。',
-      fix: '在每个可选项上显式设置 value，分隔线不需要该值。',
-    },
-    en: {
-      title: 'Radio menu option has no value',
-      why: 'A selectable item in a radio group lacks a value.',
-      fix: 'Give each option an explicit value.',
-    },
-    before:
-      "<DropdownMenu items={[{\n  type: 'radio', value: 'left', options: [{ label: 'Left' }],\n}]}>\n  <button>Align</button>\n</DropdownMenu>",
-    after:
-      "<DropdownMenu items={[{\n  type: 'radio', value: 'left',\n  options: [{ label: 'Left', value: 'left' }],\n}]}>\n  <button>Align</button>\n</DropdownMenu>",
-  },
-  U15902: {
-    api: 'ColorPicker / MobileColorPicker',
-    zh: {
-      title: '颜色值与格式不符',
-      why: 'ColorPicker 或 MobileColorPicker 的 value 无法按指定的 format 解析。',
-      outcome: '颜色选择器会在控制台输出错误并继续渲染。无效值不会更新调色面板中的颜色。',
-      fix: '使用 hex 时传入如 #336699 的颜色，使用 rgba 时传入如 rgba(51, 102, 153, 1) 的颜色。',
-    },
-    en: {
-      title: 'Invalid color picker value',
-      why: 'The value does not match the selected color format.',
-      outcome:
-        'The picker logs the error to the console and continues rendering. The invalid value does not update the color in the custom palette.',
-      fix: 'Match the value to the selected format, for example #336699 for hex or rgba(51, 102, 153, 1) for rgba.',
-    },
-    before: '<ColorPicker format="rgba" value="#336699" />',
-    after: '<ColorPicker format="hex" value="#336699" />',
-  },
   U16301: {
     api: 'IOleAttachmentIo.upload',
     zh: {
