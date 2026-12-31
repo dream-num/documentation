@@ -221,6 +221,7 @@ const jaJPMessages = {
     'current-locale': '現在',
     products: '製品',
     reference: 'API リファレンス',
+    'error-lookup': 'エラーコード検索',
     showcase: 'デモ',
     tools: 'ツール',
     documentation: 'ドキュメント',

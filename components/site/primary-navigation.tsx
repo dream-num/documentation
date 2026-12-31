@@ -30,12 +30,13 @@ export function PrimaryNavigation({ sdks }: { sdks: INavigationItem[] }) {
   const items: INavigationItem[] = [
     { href: '/overview', label: t('overview') },
     ...sdks.map(({ href, label }) => ({ href, label, panel: true })),
-    { href: '/reference', label: t('reference') },
+    { href: '/reference', label: t('reference'), panel: true },
     { href: '/tools/theme-customizer', activeHref: '/tools', label: t('tools') },
     { href: '/blog', label: t('blog') },
     { href: lang === 'zh-CN' ? 'https://office.univer.ai/zh-CN' : 'https://office.univer.ai', label: t('showcase') },
   ]
-  const currentPath = pathname === '/playground/theme-customizer' ? '/tools/theme-customizer' : pathname
+  const currentPath =
+    pathname === '/playground/theme-customizer' ? '/tools' : isPathActive(pathname, '/errors') ? '/reference' : pathname
   const current = items.find(({ activeHref, href }) => isPathActive(currentPath, activeHref ?? href))
   const close = () => setOpen(false)
 

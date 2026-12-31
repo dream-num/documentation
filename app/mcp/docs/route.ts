@@ -10,6 +10,7 @@ import { agentDocsCollections } from '@/lib/agent-docs/links'
 import { agentDocsPublication } from '@/lib/agent-docs/publication'
 import { readMarkdownSection } from '@/lib/agent-docs/section'
 import { browserSetupGuidance } from '@/lib/agent-docs/setup'
+import { errorLocale } from '@/lib/errors/labels'
 import { searchDocumentation } from '@/lib/guides/search-server'
 import { stripLocalePrefix, withLocale } from '@/lib/locale-path'
 import {
@@ -42,7 +43,7 @@ const handler = createMcpHandler(() => {
     'search_docs',
     {
       description:
-        'Search official Univer guides, examples and API references. Use short topic queries or an exact API name such as FUniver.createWorkbook. Set scope to reference for API signatures, guides for integration, server for backend services, or ai for agent tooling. Read matching pages with get_doc before implementing. For browser setup, prefer list_features then generate_setup and keep all locale registrations.',
+        'Search official Univer guides, SDK error codes, examples and API references. Use short topic queries or an exact API name such as FUniver.createWorkbook. Set scope to reference for API signatures, guides for integration, server for backend services, ai for agent tooling, or errors for a diagnostic code, UniverError member, package or API. Send only the identifier, never private logs. Read matching pages with get_doc before implementing. For browser setup, prefer list_features then generate_setup and keep all locale registrations.',
       inputSchema: z.object({
         query: z.string().trim().min(1).max(200),
         scope: z.enum(['all', ...agentDocsCollections]).default('all'),
@@ -60,7 +61,8 @@ const handler = createMcpHandler(() => {
           results: matches.slice(0, limit).map((match) => ({
             title: match.title,
             path: stripLocalePrefix(match.url),
-            url: `${origin}${withLocale(locale, stripLocalePrefix(match.url))}`,
+            url: `${origin}${withLocale(match.source === 'errors' ? errorLocale(locale) : locale, stripLocalePrefix(match.url))}`,
+            diagnostic: match.source === 'errors' ? match.diagnostic : undefined,
             excerpt: match.content,
             scope: match.source,
           })),
@@ -77,7 +79,7 @@ const handler = createMcpHandler(() => {
     'get_doc',
     {
       description:
-        'Read a published Univer page as Markdown, including code examples and source/version metadata. Pass a page path returned by search_docs, for example /guides/sheets/getting-started/installation. An anchor selects one section, with line numbers relative to that section. For Facade class methods the response includes their owning package and setup context. Feature snippets extend the existing setup. Merge their model and UI locale packs with the base packs. Continue from nextLine to read long pages. Only published documentation is readable; arbitrary URLs and local files are not accepted.',
+        'Read a published Univer page as Markdown, including code examples and source/version metadata. Pass a page path returned by search_docs, for example /guides/sheets/getting-started/installation. For SDK errors use /errors/{code}, e.g. /errors/U10036. Append #fix to read only the fix. The diagnostic field identifies Fail (throws or rejects) or Report (check the documented outcome). An anchor selects one section, with line numbers relative to that section. For Facade class methods the response includes their owning package and setup context. Feature snippets extend the existing setup. Merge their model and UI locale packs with the base packs. Continue from nextLine to read long pages. Only published documentation is readable; arbitrary URLs and local files are not accepted.',
       inputSchema: z.object({
         path: z.string().trim().startsWith('/').max(1000),
         locale: z.enum(routing.locales).default('en-US'),
@@ -123,8 +125,9 @@ const handler = createMcpHandler(() => {
         const result = {
           version: packageJson.version,
           locale: artifact.contentLanguage,
-          url: `${origin}${artifact.humanPath}${suffix}`,
+          url: `${origin}${artifact.humanPath}${pathname === '/errors' ? '' : suffix}`,
           sourceUrl: artifact.sourceUrl,
+          diagnostic: artifact.diagnostic,
           markdownUrl: `${origin}${artifact.canonicalPath}${suffix}`,
           ...(section &&
             (pathname.startsWith('/guides/') || pathname.startsWith('/reference/')) && {

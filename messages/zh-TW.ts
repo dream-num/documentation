@@ -215,6 +215,7 @@ const zhTWMessages = {
     'current-locale': '目前',
     products: '產品',
     reference: 'API 參考',
+    'error-lookup': '錯誤碼查詢',
     showcase: '線上示範',
     tools: '工具',
     documentation: '文件',

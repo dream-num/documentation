@@ -2,8 +2,11 @@ import type { StructuredData } from 'fumadocs-core/mdx-plugins/remark-structure'
 import { structure } from 'fumadocs-core/mdx-plugins/remark-structure'
 import { createFromSource } from 'fumadocs-core/search/server'
 import type { Locale } from '@/i18n/routing'
-import type { SearchResultSource } from '@/lib/guides/search'
+import type { AgentDocsCollection } from '@/lib/agent-docs/links'
+import type { IScopedSearchResult, SearchResultSource } from '@/lib/guides/search'
+import { searchErrorDocs } from '@/lib/agent-docs/errors'
 import { projectMarkdownContainers } from '@/lib/docs/markdown-containers'
+import { extractCodes } from '@/lib/errors/lookup'
 import { indexReferenceMembers, normalizeScopedSearchResults, rankSearchResults } from '@/lib/guides/search'
 import { ai, blog, guides, overview, reference, server } from '@/lib/source'
 
@@ -54,13 +57,20 @@ function getSearchHandler(source: SearchResultSource, locale: Locale) {
   return handler
 }
 
-export async function searchDocumentation(query: string, locale: Locale, requestedSources: SearchResultSource[]) {
+type DocumentationMatch = IScopedSearchResult | ReturnType<typeof searchErrorDocs>[number]
+
+export async function searchDocumentation(query: string, locale: Locale, requestedSources: AgentDocsCollection[]) {
+  // Codes are unique. A missing code must not fall back to an unrelated fuzzy match.
+  if (requestedSources.includes('errors') && extractCodes(query).length) {
+    return searchErrorDocs(query, locale).slice(0, 30)
+  }
   const groups = await Promise.all(
     requestedSources.map(async (source) => {
+      if (source === 'errors') return searchErrorDocs(query, locale)
       const term = source === 'reference' ? (query.replace(/\(\)$/, '').split('.').at(-1) ?? query) : query
       const results = await getSearchHandler(source, locale).search(term, { locale, limit: 60 })
       return normalizeScopedSearchResults(results, source, query)
     }),
   )
-  return rankSearchResults(groups, query)
+  return rankSearchResults<DocumentationMatch>(groups, query)
 }

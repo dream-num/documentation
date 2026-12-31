@@ -26,7 +26,8 @@ interface ITileProps {
 
 function Tile({ href, children, className, product, scene = product, onNavigate }: ITileProps) {
   const pathname = usePathname()
-  const active = product ? isPathActive(pathname, href) : pathname === href
+  const active =
+    product || href === '/errors' || href === '/reference/facade' ? isPathActive(pathname, href) : pathname === href
   const link = (
     <Link
       href={href}
@@ -52,6 +53,31 @@ export function NavigationPanel({ href, onNavigate }: INavigationPanelProps) {
   const sdk = sdkSections.find(({ id }) => href === `/${id}`)
   const grid =
     'grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-(--edge) bg-(--edge) @md:rounded-none @md:border-0'
+
+  if (href === '/reference') {
+    return (
+      <div className={clsx('@container', onNavigate ? 'w-full' : 'w-[29rem]')}>
+        <div className={grid}>
+          <Tile
+            href="/reference/facade"
+            onNavigate={onNavigate}
+            scene="home.examples"
+            className="min-h-21 items-start p-3 [--sdk-color:var(--green-ink)] @md:min-h-28 @md:p-4"
+          >
+            Facade API
+          </Tile>
+          <Tile
+            href="/errors"
+            onNavigate={onNavigate}
+            scene="home.inspection"
+            className="min-h-21 items-start p-3 [--sdk-color:var(--violet-ink)] @md:min-h-28 @md:p-4"
+          >
+            {t('navigation.error-lookup')}
+          </Tile>
+        </div>
+      </div>
+    )
+  }
 
   if (href === '/guides') {
     return (

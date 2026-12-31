@@ -221,6 +221,7 @@ const esESMessages = {
     'current-locale': 'Actual',
     products: 'Productos',
     reference: 'Referencia de API',
+    'error-lookup': 'Códigos de error',
     showcase: 'Demostraciones',
     tools: 'Herramientas',
     documentation: 'Documentación',

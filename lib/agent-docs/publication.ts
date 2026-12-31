@@ -1,17 +1,22 @@
 import { createHash } from 'node:crypto'
 import { flattenTree } from 'fumadocs-core/page-tree'
 import type { Locale } from '@/i18n/routing'
-import type { AgentDocsCollection } from '@/lib/agent-docs/links'
+import type { ErrorDiagnostic } from '@/lib/agent-docs/errors'
+import type { AgentDocsCollection, MdxCollection } from '@/lib/agent-docs/links'
 import { isAppLocale } from '@/i18n/locale-config'
 import { routing } from '@/i18n/routing'
+import { errorDetailMarkdown, errorIndexMarkdown } from '@/lib/agent-docs/errors'
 import {
   agentDocsCollections,
+  mdxCollections,
   getAgentDocsRawSourceUrl,
   getAgentDocsSourceUrl,
   getAgentMarkdownPath,
 } from '@/lib/agent-docs/links'
 import { browserSetupGuidance } from '@/lib/agent-docs/setup'
 import { projectMarkdownContainers } from '@/lib/docs/markdown-containers'
+import { errorLocale, getErrorLabels } from '@/lib/errors/labels'
+import { codes, knownCode } from '@/lib/errors/lookup'
 import { resolveGuideContentSlug } from '@/lib/guides/content-placements'
 import { getContentLocale, withLocale } from '@/lib/locale-path'
 import { ai, blog, getActiveBlogPage, getActiveBlogPages, guides, overview, reference, server } from '@/lib/source'
@@ -29,6 +34,7 @@ interface IAgentDocsArtifact {
   contentLanguage: Locale
   contentType: 'text/markdown; charset=utf-8' | 'text/plain; charset=utf-8'
   describedByPath: string
+  diagnostic?: ErrorDiagnostic
   digest: string
   humanPath?: string
   sourceUrl?: string
@@ -71,6 +77,7 @@ function renderTaskGuidance(lang: Locale) {
     `- ${browserSetupGuidance[lang]}`,
     `- Read the [installation guide](${DOCS_ORIGIN}${withLocale(lang, '/guides/sheets/getting-started/installation.md')}). Start with the core preset for desktop Sheets and Docs. For other products and mobile UI, check the supported plugin setup.`,
     `- API lookup: search the exact [Facade member](${DOCS_ORIGIN}${withLocale(lang, '/reference/facade.md')}), then read the returned page and anchor with get_doc. Check the owning package, runtime, signature and example against the installed SDK.`,
+    `- For SDK errors, read the Markdown for the exact code, for example [U10036](${DOCS_ORIGIN}${getAgentMarkdownPath(errorLocale(lang), '/errors/U10036')}). With MCP, call get_doc on /errors/{code} or search_docs with scope errors. Send only the code or API name. Check the documented outcome before deciding how to handle the error.`,
     `- Shared editing: start with the [Server SDK collaboration quick start](${DOCS_ORIGIN}${withLocale(lang, '/server/collaboration/quick-start.md')}). Follow the matching client and server example to check identity, storage and synchronization in two sessions.`,
     `- Agent operations: use the [AI SDK content operations example](${DOCS_ORIGIN}${withLocale(lang, '/ai/content-operations.md')}#range-example). Identify the Unit, inspect the target, apply the edit, then read it back. Shared revisions and Worktree require collaboration.`,
     '',
@@ -115,7 +122,7 @@ function parseTarget(asset: string[]): AgentDocsTarget | undefined {
   return { collection, kind: 'page', slug }
 }
 
-function getPages(collection: AgentDocsCollection, lang: Locale): AgentDocsPage[] {
+function getPages(collection: MdxCollection, lang: Locale): AgentDocsPage[] {
   switch (collection) {
     case 'blog':
       return getActiveBlogPages(lang)
@@ -132,7 +139,7 @@ function getPages(collection: AgentDocsCollection, lang: Locale): AgentDocsPage[
   }
 }
 
-function getPage(collection: AgentDocsCollection, slug: string[], lang: Locale): AgentDocsPage | undefined {
+function getPage(collection: MdxCollection, slug: string[], lang: Locale): AgentDocsPage | undefined {
   switch (collection) {
     case 'blog':
       return getActiveBlogPage(slug, lang)
@@ -149,7 +156,7 @@ function getPage(collection: AgentDocsCollection, slug: string[], lang: Locale):
   }
 }
 
-function resolveHref(collection: AgentDocsCollection, href: string, page: AgentDocsPage) {
+function resolveHref(collection: MdxCollection, href: string, page: AgentDocsPage) {
   switch (collection) {
     case 'blog':
       return blog.resolveHref(href, page as typeof blog.$inferPage)
@@ -245,7 +252,7 @@ function demoteBodyHeadings(markdown: string) {
     .trim()
 }
 
-function rewriteInternalHref(href: string, lang: Locale, collection: AgentDocsCollection, page: AgentDocsPage) {
+function rewriteInternalHref(href: string, lang: Locale, collection: MdxCollection, page: AgentDocsPage) {
   if (href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return href
 
   let candidate = href
@@ -272,6 +279,11 @@ function rewriteInternalHref(href: string, lang: Locale, collection: AgentDocsCo
   if (slug.length === 1 && slug[0] === 'llms.txt') {
     return `${DOCS_ORIGIN}${getCollectionIndexPath(lang, targetCollection)}${search}${hash}`
   }
+  if (targetCollection === 'errors') {
+    const target = resolveErrorPage(lang, slug)
+    if (!target) throw new Error(`Unknown error page in ${page.path}: ${href}`)
+    return `${DOCS_ORIGIN}${getAgentMarkdownPath(target.contentLanguage, target.url)}${search}${hash}`
+  }
   const targetPage = getPage(targetCollection, slug, lang)
   if (!targetPage) {
     throw new Error(`Agent Markdown found a broken internal link in ${page.path}: ${href}`)
@@ -281,7 +293,7 @@ function rewriteInternalHref(href: string, lang: Locale, collection: AgentDocsCo
   return `${DOCS_ORIGIN}${markdownPath}${search}${hash}`
 }
 
-function rewriteInternalLinks(markdown: string, lang: Locale, collection: AgentDocsCollection, page: AgentDocsPage) {
+function rewriteInternalLinks(markdown: string, lang: Locale, collection: MdxCollection, page: AgentDocsPage) {
   return markdown.replace(
     MARKDOWN_LINK_DESTINATION,
     (_match, prefix: string, href: string, suffix: string) =>
@@ -289,7 +301,7 @@ function rewriteInternalLinks(markdown: string, lang: Locale, collection: AgentD
   )
 }
 
-function rewriteImageSources(markdown: string, collection: AgentDocsCollection, page: AgentDocsPage) {
+function rewriteImageSources(markdown: string, collection: MdxCollection, page: AgentDocsPage) {
   const sourceDirectory = page.path.includes('/') ? page.path.slice(0, page.path.lastIndexOf('/') + 1) : ''
   const baseUrl = getAgentDocsRawSourceUrl(collection, sourceDirectory)
 
@@ -359,15 +371,7 @@ function validatePageBody(body: string, canonicalPath: string) {
   }
 }
 
-async function renderPage(
-  lang: Locale,
-  collection: AgentDocsCollection,
-  page: AgentDocsPage,
-): Promise<IAgentDocsArtifact> {
-  const humanPath = withLocale(lang, page.url)
-  const canonicalPath = getAgentMarkdownPath(lang, page.url)
-  const describedByPath = getCollectionIndexPath(lang, collection)
-  const contentLanguage = getContentLocale(page.path)
+async function renderPage(lang: Locale, collection: MdxCollection, page: AgentDocsPage): Promise<IAgentDocsArtifact> {
   const processed = restoreMarkdownDelimiters(await page.data.getText('processed'))
   const bodyMarkdown = rewriteInternalLinks(
     rewriteImageSources(demoteBodyHeadings(processed), collection, page),
@@ -375,14 +379,39 @@ async function renderPage(
     collection,
     page,
   )
-  const description = oneLine(page.data.description)
+  return renderMarkdownPage(lang, collection, {
+    url: page.url,
+    path: page.path,
+    contentLanguage: getContentLocale(page.path),
+    title: page.data.title,
+    description: oneLine(page.data.description),
+    markdown: bodyMarkdown,
+  })
+}
+
+interface IMarkdownPage {
+  url: string
+  path: string
+  contentLanguage: Locale
+  title: string
+  description?: string
+  markdown: string
+  diagnostic?: ErrorDiagnostic
+}
+
+function renderMarkdownPage(lang: Locale, collection: AgentDocsCollection, page: IMarkdownPage): IAgentDocsArtifact {
+  const { contentLanguage, description, markdown: bodyMarkdown } = page
+  const linkLocale = collection === 'errors' ? contentLanguage : lang
+  const humanPath = withLocale(linkLocale, page.url)
+  const canonicalPath = getAgentMarkdownPath(linkLocale, page.url)
+  const describedByPath = getCollectionIndexPath(linkLocale, collection)
   const fallback =
     contentLanguage === lang
       ? undefined
       : `> Language fallback: requested \`${lang}\`; content is \`${contentLanguage}\`.`
   const sourceUrl = getAgentDocsSourceUrl(collection, page.path)
   const body = [
-    `# ${page.data.title}`,
+    `# ${page.title}`,
     description ? `> ${description}` : undefined,
     fallback,
     `- Human documentation: [${DOCS_ORIGIN}${humanPath}](${DOCS_ORIGIN}${humanPath})`,
@@ -412,7 +441,24 @@ async function renderPage(
     digest: getDigest(body),
     humanPath,
     sourceUrl,
+    diagnostic: page.diagnostic,
   }
+}
+
+function resolveErrorPage(lang: Locale, slug: string[]): IMarkdownPage | undefined {
+  const contentLanguage = errorLocale(lang)
+  if (!slug.length) {
+    return {
+      url: '/errors',
+      path: 'catalog.ts',
+      contentLanguage,
+      title: getErrorLabels(lang).title,
+      markdown: errorIndexMarkdown(lang, DOCS_ORIGIN),
+    }
+  }
+  const code = slug[0].toUpperCase()
+  if (slug.length !== 1 || !knownCode(code)) return undefined
+  return { url: `/errors/${code}`, path: 'guides.ts', contentLanguage, ...errorDetailMarkdown(lang, code) }
 }
 
 async function renderRootIndex(lang: Locale): Promise<IAgentDocsArtifact> {
@@ -449,6 +495,7 @@ async function renderRootIndex(lang: Locale): Promise<IAgentDocsArtifact> {
     `- [Server SDK](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'server')}): Collaboration and import/export.`,
     `- [AI SDK](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'ai')}): Agent operations and Worktree.`,
     `- [Guides](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'guides')}): Product setup, concepts, features, UI, recipes, and server integration.`,
+    `- [SDK error codes](${DOCS_ORIGIN}${getCollectionIndexPath(errorLocale(lang), 'errors')}) lists each code by package and links to its behavior and fix.`,
     `- [API reference](${DOCS_ORIGIN}${getCollectionIndexPath(lang, 'reference')}): Packages, presets, plugins, classes, methods, types, and Facade APIs.`,
     '',
   ].join('\n')
@@ -465,12 +512,17 @@ async function renderRootIndex(lang: Locale): Promise<IAgentDocsArtifact> {
 
 async function renderRootFull(lang: Locale): Promise<IAgentDocsArtifact> {
   const canonicalPath = getRootFullPath(lang)
-  const pages = agentDocsCollections.flatMap((collection) =>
+  const pages = mdxCollections.flatMap((collection) =>
     getPages(collection, lang)
       .toSorted((a, b) => a.url.localeCompare(b.url))
       .map((page) => ({ collection, page })),
   )
   const documents = await Promise.all(pages.map(({ collection, page }) => renderPage(lang, collection, page)))
+  for (const code of codes) {
+    const page = resolveErrorPage(lang, [code])
+    if (!page) throw new Error(`Missing diagnostic guide for ${code}`)
+    documents.push(renderMarkdownPage(lang, 'errors', page))
+  }
   const body = [
     '# Univer Office SDK Documentation — Full',
     '',
@@ -490,7 +542,7 @@ async function renderRootFull(lang: Locale): Promise<IAgentDocsArtifact> {
     '',
     '## Reading this bundle',
     '',
-    '- Documents are grouped by collection in this order: Overview, Web SDK, Server SDK, AI SDK, API reference and engineering articles. Within each collection, documents are sorted by canonical URL.',
+    '- Documents are grouped by collection in this order: Overview, Web SDK, Server SDK, AI SDK, API reference, engineering articles and SDK error codes. Within each collection, documents are sorted by canonical URL.',
     '- Each document starts with its own H1 and metadata, including human documentation, Agent Markdown, requested language, content language, version, and source links.',
     '- A language fallback notice means the requested locale does not yet have a dedicated source page; rely on the declared content language for interpretation.',
     '- Use the concise index for targeted retrieval. This full bundle is intended for bulk indexing, offline use, or models with sufficiently large context windows.',
@@ -512,7 +564,7 @@ async function renderRootFull(lang: Locale): Promise<IAgentDocsArtifact> {
   }
 }
 
-async function renderCollectionIndex(lang: Locale, collection: AgentDocsCollection): Promise<IAgentDocsArtifact> {
+async function renderCollectionIndex(lang: Locale, collection: MdxCollection): Promise<IAgentDocsArtifact> {
   const canonicalPath = getCollectionIndexPath(lang, collection)
   const source = { overview, guides, server, ai, reference, blog }[collection]
   const orderedUrls = flattenTree(source.getPageTree(lang).children).map((item) => item.url)
@@ -547,13 +599,30 @@ async function renderCollectionIndex(lang: Locale, collection: AgentDocsCollecti
   }
 }
 
-async function publish({ asset, lang: langInput }: IAgentDocsRequest) {
+async function publish({ asset, lang: langInput }: IAgentDocsRequest): Promise<IAgentDocsArtifact | undefined> {
   if (!isAppLocale(langInput)) return undefined
   const lang = langInput
   const target = parseTarget(asset)
   if (!target) return undefined
 
   if (target.kind === 'full') return renderRootFull(lang)
+
+  if (target.collection === 'errors') {
+    if (target.kind === 'page') {
+      const page = resolveErrorPage(lang, target.slug)
+      return page && renderMarkdownPage(lang, 'errors', page)
+    }
+    const contentLanguage = errorLocale(lang)
+    const body = [`# ${getErrorLabels(lang).title}`, '', errorIndexMarkdown(lang, DOCS_ORIGIN), ''].join('\n')
+    return {
+      body,
+      canonicalPath: getCollectionIndexPath(contentLanguage, 'errors'),
+      contentLanguage,
+      contentType: 'text/plain; charset=utf-8',
+      describedByPath: getRootIndexPath(contentLanguage),
+      digest: getDigest(body),
+    }
+  }
 
   if (target.kind === 'index') {
     return target.collection ? renderCollectionIndex(lang, target.collection) : renderRootIndex(lang)

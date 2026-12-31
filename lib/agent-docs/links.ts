@@ -1,7 +1,9 @@
 import { withLocale } from '@/lib/locale-path'
 
-export const agentDocsCollections = ['overview', 'guides', 'server', 'ai', 'reference', 'blog'] as const
+export const mdxCollections = ['overview', 'guides', 'server', 'ai', 'reference', 'blog'] as const
 
+export type MdxCollection = (typeof mdxCollections)[number]
+export const agentDocsCollections = [...mdxCollections, 'errors'] as const
 export type AgentDocsCollection = (typeof agentDocsCollections)[number]
 
 const SOURCE_REPOSITORY = 'dream-num/documentation'
@@ -15,9 +17,11 @@ export function getAgentMarkdownPath(lang: string, pageUrl: string) {
 }
 
 export function getAgentDocsSourceUrl(collection: AgentDocsCollection, pagePath: string) {
+  if (collection === 'errors')
+    return `https://github.com/${SOURCE_REPOSITORY}/blob/${SOURCE_REF}/lib/errors/${pagePath}`
   return `https://github.com/${SOURCE_REPOSITORY}/blob/${SOURCE_REF}/content/${collection === 'overview' ? 'docs' : collection}/${pagePath}`
 }
 
-export function getAgentDocsRawSourceUrl(collection: AgentDocsCollection, pagePath: string) {
+export function getAgentDocsRawSourceUrl(collection: MdxCollection, pagePath: string) {
   return `https://raw.githubusercontent.com/${SOURCE_REPOSITORY}/${SOURCE_REF}/content/${collection === 'overview' ? 'docs' : collection}/${pagePath}`
 }
